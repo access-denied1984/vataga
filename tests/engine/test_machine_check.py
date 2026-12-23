@@ -42,6 +42,20 @@ def test_limits_that_read_are_no_cause_even_when_over_their_maximum(tmp_path):
     assert machine_check.limits(load(tmp_path), NOW, tmp_path, readers={"claude": lambda *a, **k: full, "codex": lambda *a, **k: GOOD}) == []
 
 
+def test_a_recent_reading_is_reused_so_each_poll_does_not_read_the_limits_again(tmp_path):
+    reads = []
+
+    def counted(*args, **kwargs):
+        reads.append(1)
+        return GOOD
+    loaded = load(tmp_path, "[report]\nreading_reuse = 600\n")
+    readers = {"claude": counted, "codex": lambda *a, **k: GOOD}
+    machine_check.limits(loaded, NOW, tmp_path, readers=readers)
+    assert len(reads) == 1
+    assert machine_check.limits(loaded, NOW, tmp_path, readers=readers) == []
+    assert len(reads) == 1
+
+
 # ---- the tracker's token
 
 def test_a_refused_login_is_a_cause_of_the_tracker_and_a_transient_failure_is_not():

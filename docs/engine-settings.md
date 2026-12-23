@@ -249,7 +249,7 @@ transport's request counts of the last hour.
 
 Before a repository takes a task the daemon checks the machine at each poll of the repository (`engine/machine_check.py`):
 
-- the limits of every subscription provider a role lists can be read (a reading that fails is a cause, `limits:<provider>`);
+- the limits of every subscription provider a role lists can be read (a reading that fails is a cause, `limits:<provider>`; a recorded reading younger than `report.reading_reuse` is taken, so the poll of many repositories reads each account once per that time);
 - the tracker's token works (a poll or queue read that fails with a refused login, `Bad credentials` or 401, is the cause `tracker`);
 - the state folder and the temporary folder have `daemon.disk_min_mib` MiB (shipped 512) and `daemon.inodes_min` free inodes
   (shipped 1000; a file system that counts no inodes is not looked at), and a file can be written in them (`disk:state`, `disk:tmp`); 0 turns a minimum off;
@@ -258,7 +258,7 @@ Before a repository takes a task the daemon checks the machine at each poll of t
 
 While a repository has a cause it starts no new step (a step that is running goes on to its end), and its journal 0 holds one inbox notice
 per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
-and the repository takes tasks again; nothing is to be restarted. Both settings are in the machine and settings layers.
+and the repository takes tasks again at that poll (up to one poll interval after the cause clears); nothing is to be restarted. Both settings are in the machine and settings layers.
 
 ## `report.reading_reuse`: a recent limit reading is not read again
 

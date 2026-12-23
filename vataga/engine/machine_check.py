@@ -33,7 +33,7 @@ def limits(loaded, now, state, readers=None):
     for provider in sorted(listed):
         if loaded.value(f"providers.{provider}.kind") != "subscription":
             continue
-        verdict = providers.provider_status(loaded, provider, now, readers=readers, state=state)
+        verdict = providers.provider_status(loaded, provider, now, readers=readers, state=state, cached=True)
         if verdict.reason.startswith("unreadable"):
             found.append(Cause(f"limits:{provider}", f"the limits of {provider} cannot be read ({verdict.reason.partition(': ')[2] or verdict.reason})"))
     return found
