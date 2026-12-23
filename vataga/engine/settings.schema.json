@@ -3213,6 +3213,11 @@
               "type": "integer",
               "minimum": 1,
               "description": "Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."
+            },
+            "test_place_from": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A regex with the groups `file` and `name` over a test id: the place of the test; `::` in `name` is read as `.`."
             }
           }
         },
@@ -3909,6 +3914,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "description": "Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."
+              },
+              "test_place_from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A regex with the groups `file` and `name` over a test id: the place of the test; `::` in `name` is read as `.`."
               }
             }
           },
