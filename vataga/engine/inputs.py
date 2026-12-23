@@ -152,11 +152,7 @@ def question(ctx):
     found = inbox.question_of(ctx.loaded, data, asker)
     if found is None:
         return f"{asker}: {json.dumps(data, ensure_ascii=False)}"
-    lines = [f"{asker}: {found.text}", *(f"- {o.id}: {o.label}" + (f" ({o.detail})" if o.detail else "") for o in found.options)]
-    if found.kind and found.kind in (ctx.loaded.value("repository_defaults.questions.claims", []) or ()):
-        lines.append(f'The asker claims the kind "{found.kind}": a claim of fact, not yet checked. Run the failing command again in the task\'s worktree '
-                     "(change no Git state). Escalate it only with evidence: the command, its exit code and the tail of its output.")
-    return "\n".join(lines)
+    return "\n".join([f"{asker}: {found.text}", *(f"- {o.id}: {o.label}" + (f" ({o.detail})" if o.detail else "") for o in found.options)])
 
 
 def claim(ctx):
