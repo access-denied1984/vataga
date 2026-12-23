@@ -61,6 +61,12 @@ Tracker (`tracker.<method>`): `task`, `queue`, `set_status`, `blockers`, `add_bl
 event to (`{"number", "event", "status"}`), so the program never needs the engine's event names. A task and an epic are two kinds of queue
 entry (`{"kind": "task", "task": {...}}`), a task's number and an epic's id never collide.
 
+Both a tracker and a host may also list `lists` and `answers` at `hello` (optional; the engine calls neither when they are not listed). `lists` (`{}`) returns the
+list methods of the program that a pass of the source reads whole besides the queue and the open pull requests, `[{"method", "args"}]` (a board, relations). `answers`
+(`{"method", "args", "result"}`, the answer the program gave to that list call) returns the single reads that answer holds, `[{"method", "args", "result"}]`, for example
+`{"method": "task", "args": [12], "result": {...}}` or `{"method": "blockers", "args": [12], "result": [9]}`; the engine keeps each as the answer of that call and does
+not make the call itself while it is fresh (`docs/adr/0016-a-source-reads-within-its-budget.md`).
+
 Every write the engine makes through an adapter passes the forbidden-words check of a `public` repository first, as the built-in
 adapters' do.
 

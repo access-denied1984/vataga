@@ -15,7 +15,7 @@ from ...adapters.github.issues_transport import MAX_PAGES, GitHubError
 from ...adapters.github.issues_transport import Transport as BaseTransport
 from ...ports.tracker import TrackerError, close_reason
 from ..ports import Comment, Epic, IncompleteRead, Mention, MissingLabels, Pr, QueueEntry, StaleHead, Task, Thread
-from .github import Listed, after, by_age, checked, names, statuses_of
+from .github import Listed, after, by_age, checked, names, open_prs_answers, statuses_of
 
 PAGE_SIZE = 50              # Forgejo's largest page
 MERGE_TRIES = 5             # a merge Forgejo answers 405 "try again later" (it is still checking the PR) is asked this many times
@@ -138,6 +138,17 @@ class ForgejoTracker:
         if event not in self.statuses:
             raise GitHubError(f"engine: no status is set for the event {event!r}: set repositories.<name>.statuses.{event}", reason="invalid")
         return self.statuses[event]
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        """The single reads a list answers: the task of each row of the queue that is no epic, of each task `open_labelled` lists."""
+        if method == "queue":
+            return {("task", (entry.task.number,)): entry.task for entry in result if entry.kind == "task"}
+        if method == "open_labelled":
+            return {("task", (task.number,)): task for task in result}
+        return {}
 
     def queue(self):
         rows = self._list("/issues", {"state": "open", "labels": self.prefix + self._status("queue"), "type": "issues"})
@@ -432,6 +443,12 @@ class ForgejoCodeHost:
 
     def _pr(self, number):
         return pr_of(self.http.get(self._path(f"/pulls/{number}")))
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        return open_prs_answers(self.repo, method, result)
 
     def pr(self, number):
         return self._pr(number)
