@@ -123,7 +123,7 @@ class Transport:
         self.token, self.fetch, self.api, self.size = token, fetch or urlopen_fetch, api.rstrip("/"), size
         self.cache_entries, self.stats = cache_entries, stats or Stats()
         self.cache, self.cache_lock = OrderedDict(), threading.Lock()       # url -> (etag, body, headers): the last answer of each GET
-        self.meter = None       # `meter(method, reads)` is called before each request and may raise `RateLimited`; `meter.seen(status, headers)` after it
+        self.meter = None       # `meter(method, reads)` is called before each request and may raise `RateLimited`; `meter.seen(status, headers)` after it, `meter.unchanged(method, reads)` on a 4xx
 
     def redact(self, text):
         token = self.token()
@@ -164,11 +164,11 @@ class Transport:
         if not 200 <= status < 300:
             detail = message_of(raw)
             reason = classify(status, reply, detail)
+            if status < 500 and self.meter is not None and getattr(self.meter, "unchanged", None) is not None:
+                self.meter.unchanged(method, reads)
             raise self.failure(f"{method} {path}: HTTP {status}{': ' + detail if detail else ''}", status, reason,
                                unsure(method, reads) if status >= 500 else "none",
                                until_of(status, reply, self.stats.clock()) if reason == "rate_limited" else None)
-        if self.meter is not None and getattr(self.meter, "changed", None) is not None:
-            self.meter.changed(method, reads)
         try:
             found = (json.loads(raw) if raw else None), reply
         except ValueError:
@@ -232,7 +232,11 @@ class Transport:
 
     def graphql(self, query, variables, write=False):
         """The `data` of a GraphQL answer; for a mutation (`write`) every failure has an unknown effect."""
-        data, _ = self.send("POST", "/graphql", {"query": query, "variables": variables}, reads=not write)
+        data, reply = self.send("POST", "/graphql", {"query": query, "variables": variables}, reads=not write)
         if not isinstance(data, dict) or data.get("errors") or not isinstance(data.get("data"), dict):
-            raise self.failure("POST /graphql: the answer has errors or no data", write="unknown" if write else "none")
+            errors = data.get("errors") if isinstance(data, dict) else None
+            limited = bool(errors) and (reply.get("x-ratelimit-remaining") == "0"        # GitHub answers its GraphQL limit inside a 200
+                                        or any(isinstance(error, dict) and error.get("type") == "RATE_LIMITED" for error in errors))
+            raise self.failure("POST /graphql: the answer has errors or no data", reason="rate_limited" if limited else "transient",
+                               write="unknown" if write else "none", until=until_of(200, reply, self.stats.clock()) if limited else None)
         return data["data"]

@@ -71,8 +71,6 @@ class Wire:
                 self._log.append(Request(self._kind, name, http, reads, context.writing()))
                 if name in self._stages:
                     done = self._stages[name][index](self._port, *args, **kwargs)
-                if self.meter is not None:
-                    self.meter.changed(http, reads)
             return done if name in self._stages else found(*args, **kwargs)
         return call
 
@@ -684,7 +682,6 @@ def _waits_for_room(budget_scene):
     assert outcome.decision == Wait("source github busy until " + datetime.fromtimestamp(T0 - 20 + 60).strftime("%H:%M")) and outcome.retry_at == T0 - 20 + 60
     ready = after("wait", outcome.result, outcome.more, outcome.retry_at, outcome.retry, outcome.note, T0, 0, None)
     assert (ready.ended, ready.keep, ready.due) == (False, False, T0 + 40)      # no lease is kept: the slot goes to the next task
-    assert scene.alpha.ctx.loaded.value("queue.parallel") == 1 or getattr(scene, "parallel", None) == 1
 
 
 @then("task 1 of rzd is stepped meanwhile")
@@ -813,45 +810,3 @@ def _not_unblocked(budget_scene):
 @then("the source tracko of rzd is busy")
 def _busy(budget_scene):
     assert budget_scene.rzd.store.busy("tracko:rzd") is not None
-
-
-# ---- the notice of a long busy
-
-@given(parsers.parse("sources.notice_after is {seconds:d}"))
-def _notice_after(budget_scene, seconds):
-    plan(budget_scene).notice_after = seconds
-    plan(budget_scene).extra += f"[sources]\nnotice_after = {seconds}\n"
-
-
-@when(parsers.parse("the source tracko of rzd is busy for {seconds:d} seconds"))
-def _busy_seconds(budget_scene, seconds):
-    scene = budget_scene
-    tracker = Tracko({1: card(1)}, [1])
-    alpha, rzd = two_worlds(scene, tracker, plan(scene).extra)
-    make_busy(rzd.store, "tracko:rzd", T0 + seconds, T0)
-    scene.busy_seconds = seconds
-    sync(scene)
-
-
-def sync(scene):
-    rzd = scene.rzd
-    rzd.intake.sync_notices({"rzd": rzd.engine}, rzd.engine.loaded.value("sources.notice_after"))
-
-
-def open_notices(scene):
-    return [ask["asked"] for ask in inbox.open_asks(Journal("rzd", 0, scene.rzd.engine.state).read())]
-
-
-@then(parsers.parse('the inbox holds one notice "source tracko busy until <time>" of rzd'))
-def _holds_one(budget_scene):
-    scene = budget_scene
-    assert open_notices(scene) == [f"source tracko busy until {datetime.fromtimestamp(T0 + scene.busy_seconds).strftime('%H:%M')}"]
-
-
-@when("the source reads again")
-def _reads_again(budget_scene):
-    scene = budget_scene
-    rzd = scene.rzd
-    rzd.clock[0] = T0 + scene.busy_seconds        # the time the source named has come
-    rzd.intake.through(rzd.engine, [])["tracker"].read_list("queue")
-    sync(scene)

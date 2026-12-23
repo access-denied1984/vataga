@@ -4,15 +4,13 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from vataga.engine import inbox, trackers
-from vataga.engine.journal import Journal
+from vataga.engine import trackers
 from vataga.engine.writes import context
 from vataga.engine.adapters.git import FETCHED
 from vataga.intake.adapters.account import Account
 from vataga.intake.adapters.cached import Cached
-from vataga.intake.application.budget import long_busy
 from vataga.intake.application.passes import apply_read, marked, plan_pass
-from vataga.intake.domain.budget import Budget, RateLimited, account_of, busy_text
+from vataga.intake.domain.budget import Budget, RateLimited, account_of
 from vataga.intake.domain.cache import Key
 from vataga.intake.adapters.store import FactStore
 
@@ -76,22 +74,6 @@ class Intake:
                                  poll_interval=engine.loaded.source_value(source, "poll_interval"),
                                  reference=ref.text() if ref is not None else None)
         return dataclasses.replace(engine, tracker=found["tracker"], host=found["host"], git=found["git"], intake=None)
-
-    # ---- the notice of a long busy
-
-    def sync_notices(self, engines: dict, notice_after: int) -> None:
-        """One notice in journal 0 of each repository (of `engines`, by name) whose account stays busy longer than `notice_after` seconds (ADR 0016
-        decision 7), updated when its `until` moves; the notice of an account that has read again is closed."""
-        busy = {found.account: found for found in long_busy(self.store, notice_after)}
-        for repository, engine in engines.items():
-            journal = Journal(repository, inbox.NOTICES, engine.state)
-            accounts = {self.account(engine, kind).name: self.sources(engine)[kind] for kind in ("tracker", "host")}
-            for name, source in accounts.items():
-                if name in busy:
-                    inbox.tell_busy(journal, name, busy_text(source, busy[name].until), busy[name].until)
-            for name in inbox.busy_asks(journal.read()):
-                if name in accounts and name not in busy:
-                    inbox.read_again(journal, name)
 
     # ---- the passes
 

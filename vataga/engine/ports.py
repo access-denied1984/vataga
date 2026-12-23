@@ -289,10 +289,15 @@ class Answers(Protocol):
 
 class Metered(Protocol):
     """Optional on a tracker or a host whose transport counts its own requests (ADR 0016 decision 3); one that is not is spent per port call."""
-    def set_meter(self, meter: Callable[[str, bool], None]) -> None: ...
-                                                                     # `meter(method, reads)` is called with the HTTP method and whether it reads before each
-                                                                     # request: it takes the kind from `writes.context.writing()`, counts `not reads and method !=
-                                                                     # "GET"` for the gated call, returns or raises `RateLimited`; never waits
+    def set_meter(self, meter: "Meter") -> None: ...                  # the transport reports every request it makes to `meter`
+
+
+class Meter(Protocol):
+    """What a `Metered` transport calls, `method` the HTTP method and `reads` whether the request only reads."""
+    def __call__(self, method: str, reads: bool) -> None: ...       # before each request: returns, or raises `RateLimited` and the request is not sent; never waits
+    def seen(self, status: int, headers: dict) -> None: ...         # after each answer, header names in lower case: keeps what is left of the rate, ends a busy
+    def unchanged(self, method: str, reads: bool) -> None: ...      # after an answer that proves the request wrote nothing (a 4xx, a refusal for the rate) and only
+                                                                     # then: with no answer or a 5xx the request stays counted as a change of its write
 
 
 class CodeHost(Protocol):

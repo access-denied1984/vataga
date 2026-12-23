@@ -797,7 +797,6 @@ class Core:
         for repository in sorted(self.pulled):
             self.start_job("recheck writes", repository, now, self.value("writes.recheck_after"), lambda engine, now=now: self.recheck_writes(engine, now))
             self.start_job("notice writes", repository, now, watch, lambda engine: self.notice_writes(engine))
-            self.start_job("notice busy", repository, now, watch, lambda engine: self.notice_busy(engine))
             self.start_job("close newer", repository, now, self.value("daemon.poll_interval"), lambda engine: daemon.close_newer(engine))
             self.watch_idle(repository, now)
 
@@ -818,15 +817,6 @@ class Core:
             held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock())
         except (ledger.LedgerError, OSError) as error:
             self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
-
-    def notice_busy(self, engine):
-        """One inbox notice in journal 0 for an account of the repository that stays busy longer than `sources.notice_after` seconds; closed when it has read again."""
-        if self.intake is None:
-            return
-        try:
-            self.intake.sync_notices({engine.repository: engine}, self.value("sources.notice_after"))
-        except OSError as error:
-            self.log(f"core: {engine.repository}: the notice of a busy source was not written: {error}")
 
     def watch_idle(self, repository, now):
         """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the

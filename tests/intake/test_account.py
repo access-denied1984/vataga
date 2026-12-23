@@ -45,10 +45,22 @@ def test_the_requests_of_a_gated_call_that_change_something_are_counted(store):
         meter("POST", True)         # a GraphQL query
         assert context.call_changes() == 0
         meter("PATCH", False)
-        meter.changed("PATCH", False)
         meter("POST", False)
-        meter.changed("POST", False)
-        assert context.call_changes() == 2
+        assert context.call_changes() == 2          # counted as they go: an answer that never comes may still have written
+
+
+def test_a_changing_request_the_source_refused_is_taken_back(store):
+    meter = account(store)
+    with context.calling():
+        meter("PATCH", False)
+        meter("POST", False)
+        meter.unchanged("POST", False)
+        assert context.call_changes() == 1
+        meter("GET", False)
+        meter.unchanged("GET", False)               # a read was never counted
+        meter("POST", True)
+        meter.unchanged("POST", True)
+        assert context.call_changes() == 1
 
 
 def test_a_request_the_meter_refused_is_not_counted_as_a_change(store):

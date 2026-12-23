@@ -1786,13 +1786,6 @@
             "description": "Seconds after which a cached fact that no list read since answered is stale."
           }
         }
-      },
-      "properties": {
-        "notice_after": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Seconds an account is busy before the inbox holds one notice of it (`source <name> busy until <HH:MM>`); a shorter busy is one log line."
-        }
       }
     },
     "provider_defaults": {

@@ -38,9 +38,3 @@ def make_busy(store, account: str, until: float, now: float) -> None:
 def note_reserve(store, account: str, remaining: int, reset: float, now: float) -> None:
     """GitHub's last word on how many requests of the token are left and when they come back."""
     store.set_reserve(account, remaining, reset, now)
-
-
-def long_busy(store, notice_after: int) -> list:
-    """The accounts that stay busy longer than `notice_after` seconds, from the time they were refused to the time the source names: the owner is told
-    (a shorter busy is one log line). A busy that has run out is still one until the account has read again."""
-    return [busy for busy in store.all_busy() if busy.until - busy.since > notice_after]

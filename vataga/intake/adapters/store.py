@@ -139,9 +139,6 @@ class FactStore:
         row = self.connection().execute("SELECT until, since, why FROM busy WHERE account = ?", (account,)).fetchone()
         return None if row is None else Busy(account, *row)
 
-    def all_busy(self) -> list[Busy]:
-        return [Busy(*row) for row in self.connection().execute("SELECT account, until, since, why FROM busy ORDER BY account")]
-
     def set_busy(self, account: str, until: float, since: float, why: str) -> None:
         self.connection().execute(
             "INSERT INTO busy VALUES (?, ?, ?, ?) ON CONFLICT(account) DO UPDATE SET until = excluded.until, since = excluded.since, why = excluded.why",

@@ -38,13 +38,15 @@ class Account:
 
     def __call__(self, method: str, reads: bool) -> None:
         """The meter: a request is about to be sent. A request inside a gated call is a write's, whatever its method; one that changes something
-        is counted after acceptance, so that the gate knows whether a refusal left part of the write done."""
+        is counted now, so that the gate knows whether a refusal left part of the write done: an answer that never comes may still have written."""
         self.spend("write" if context.writing() else "read")
-
-    def changed(self, method: str, reads: bool) -> None:
-        """A changing request was accepted by the source."""
         if not reads and method != "GET":
             context.count_change()
+
+    def unchanged(self, method: str, reads: bool) -> None:
+        """The source's answer proves that the request the meter let through wrote nothing (a 4xx, a refusal for the rate): it is taken back."""
+        if not reads and method != "GET":
+            context.uncount_change()
 
     def seen(self, status: int, headers: dict) -> None:
         """The source answered: GitHub's count of what is left is kept, and a busy that has run out is over."""

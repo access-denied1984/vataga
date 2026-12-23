@@ -23,6 +23,7 @@ class Server:
 class Meter:
     def __init__(self, refuse_after=None):
         self.calls, self.told, self.refuse_after = [], [], refuse_after
+        self.taken_back = []
 
     def __call__(self, method, reads):
         if self.refuse_after is not None and len(self.calls) >= self.refuse_after:
@@ -31,6 +32,9 @@ class Meter:
 
     def seen(self, status, headers):
         self.told.append((status, headers))
+
+    def unchanged(self, method, reads):
+        self.taken_back.append((method, reads))
 
 
 def transport(server, meter=None):
@@ -107,3 +111,39 @@ def test_a_write_the_source_refused_for_the_rate_wrote_nothing():
     with pytest.raises(GitHubError) as raised:
         transport(Server((429, {}, {"message": "slow"}))).send("PATCH", "/a", {})
     assert raised.value.write == "none" and raised.value.rate_limited_until is not None
+
+
+@pytest.mark.parametrize("status, back", [(200, []), (404, [("PATCH", False)]), (429, [("PATCH", False)]), (502, [])])
+def test_only_an_answer_that_proves_nothing_was_written_is_taken_back(status, back):
+    meter = Meter()
+    try:
+        transport(Server((status, {}, {})), meter).send("PATCH", "/a", {})
+    except GitHubError:
+        pass
+    assert meter.taken_back == back
+
+
+def test_a_request_with_no_answer_is_not_taken_back():
+    def lost(*args):
+        raise TimeoutError
+
+    meter = Meter()
+    with pytest.raises(GitHubError):
+        transport(lost, meter).send("PATCH", "/a", {})
+    assert meter.taken_back == []
+
+
+@pytest.mark.parametrize("headers, errors", [({"x-ratelimit-remaining": "0", "x-ratelimit-reset": "5000"}, [{"message": "limit"}]),
+                                             ({"x-ratelimit-reset": "5000", "x-ratelimit-remaining": "0"}, [{"type": "RATE_LIMITED"}])])
+def test_a_rate_limit_graphql_answers_inside_a_200_carries_the_time(headers, errors):
+    http = transport(Server((200, headers, {"errors": errors})))
+    http.stats.clock = lambda: 1000.0
+    with pytest.raises(GitHubError) as raised:
+        http.graphql("query", {})
+    assert raised.value.reason == "rate_limited" and raised.value.rate_limited_until == 5000.0
+
+
+def test_a_graphql_error_that_is_no_rate_limit_carries_no_time():
+    with pytest.raises(GitHubError) as raised:
+        transport(Server((200, {"x-ratelimit-remaining": "9"}, {"errors": [{"type": "NOT_FOUND"}]}))).graphql("query", {})
+    assert raised.value.reason == "transient" and raised.value.rate_limited_until is None

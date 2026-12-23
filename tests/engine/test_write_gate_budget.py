@@ -158,3 +158,33 @@ def test_transport_rate_refusal_settles_only_before_a_successful_change(tmp_path
         assert writer.settled == ([] if prior_change else [(writer.ops[0][0].id, 'failed', None)])
     finally:
         store.close()
+
+
+def test_a_change_with_no_answer_leaves_the_write_open_when_the_next_request_is_refused(tmp_path):
+    from vataga.adapters.github.issues_transport import GitHubError, Transport
+    from vataga.intake.adapters.account import Account
+    from vataga.intake.adapters.store import FactStore
+    from vataga.intake.domain.budget import Budget
+
+    def lost(*args):
+        raise TimeoutError
+
+    store = FactStore(tmp_path / 'facts.db')
+    transport = Transport(lambda: 'token', fetch=lost)
+    transport.meter = Account(store, 'github:account', budget=lambda: Budget(1, 60), clock=lambda: 100)
+    writer = Writer()
+    engine, _ = wrapped(writer)
+
+    def close(*args):
+        try:
+            transport.send('PUT', '/merge')
+        except GitHubError:
+            transport.send('GET', '/merge')      # the adapter reads what became of it: the window is full
+
+    engine.tracker.inner.close = close
+    try:
+        with pytest.raises(RateLimited):
+            engine.tracker.close(3, 'completed')
+        assert writer.settled == []
+    finally:
+        store.close()

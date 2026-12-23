@@ -1,4 +1,4 @@
-"""`sources.<adapter>.budget` and `sources.notice_after` (ADR 0016, Contract: Settings)."""
+"""`sources.<adapter>.budget` (ADR 0016, Contract: Settings)."""
 import pytest
 
 from vataga import shipped
@@ -26,13 +26,8 @@ def test_a_plugin_sets_its_budget_beside_its_poll_interval(tmp_path):
             loaded.source_value("tracko", "poll_interval")) == (60, 60, 120)
 
 
-def test_the_notice_after_is_shipped_and_set_in_the_sources_table(tmp_path):
-    assert load(tmp_path).value("sources.notice_after") == 600
-    assert load(tmp_path, "[sources]\nnotice_after = 30\n").value("sources.notice_after") == 30
-
-
 @pytest.mark.parametrize("text", ["[sources.github.budget]\nrequests = 0\n", "[sources.github.budget]\nwindow = 0\n",
-                                  "[sources.github.budget]\nwrites_reserve = -1\n", "[sources]\nnotice_after = -1\n",
+                                  "[sources.github.budget]\nwrites_reserve = -1\n",
                                   "[sources.github.budget]\nbogus = 1\n"])
 def test_a_budget_out_of_range_or_with_an_unknown_key_is_refused(tmp_path, text):
     with pytest.raises(settings.SettingsError):

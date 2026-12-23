@@ -64,5 +64,5 @@ def until_of(status: int, headers: dict, now: float) -> float:
 
 
 def busy_text(source: str, until: float) -> str:
-    """`source <name> busy until <HH:MM>` (local time): why a task waits for a source, and the notice of a long busy."""
+    """`source <name> busy until <HH:MM>` (local time): why a task waits for a source."""
     return f"source {source} busy until {datetime.fromtimestamp(until).strftime('%H:%M')}"

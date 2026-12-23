@@ -111,9 +111,6 @@ poll_interval = 60                # seconds between passes of a repository with 
 webhook_poll_interval = 900       # seconds between passes of a repository whose webhook is on
 max_age = 900                     # seconds after which a cached fact that no list read since answered is stale
 
-[sources]
-notice_after = 600                # seconds an account is busy before one inbox notice says so (`source <name> busy until <HH:MM>`); a shorter busy is one log line
-
 [sources.github.budget]           # per account (host and token): the requests of every repository one token serves share it; none set = no limit but the source's refusals
 requests = 4000                   # requests in one window
 window = 3600                     # seconds of the window

@@ -127,6 +127,13 @@ def count_change() -> None:
         found[0] += 1
 
 
+def uncount_change() -> None:
+    """A counted request of the current gated call turned out to have written nothing."""
+    found = _CALL.get()
+    if found is not None:
+        found[0] -= 1
+
+
 def call_changes() -> int:
     """How many requests that change something the meter let through in the current gated call: above 0, part of the write may be done."""
     found = _CALL.get()
