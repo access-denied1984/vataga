@@ -15,7 +15,7 @@ from vataga.engine import api, application, inbox, repin
 from vataga.engine.fleet import channel, relay, replica, store
 from vataga.engine.journal import Journal
 
-HUB = '[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n'
+HUB = '[machine]\nname = "alpha"\n[hub]\nport = 5\nrelay_wait = 90\n[queue]\nparallel = 1\n'
 REF = f"{HUB_REPOSITORY}#1"
 RUNNING = {"started": "worker", "handle": "h1", "runs": "agent", "source": "engine"}
 ROUTES = [("/api/task/stop", "ref", "stop"), ("/api/task/restart", "ref", "restart"), ("/api/repin", "reference", "repin")]
