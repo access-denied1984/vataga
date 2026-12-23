@@ -79,6 +79,7 @@
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py",
           "tests/engine/test_tools_choice.py",
+          "tests/engine/test_write_gate.py",
           "tests/engine/test_write_ledger.py",
           "{files}"
         ],
@@ -143,6 +144,7 @@
           "tests/engine/test_telegram_auth.py",
           "tests/engine/test_telegram_bot.py",
           "tests/engine/test_tools_choice.py",
+          "tests/engine/test_write_gate.py",
           "tests/engine/test_write_ledger.py"
         ]
       },

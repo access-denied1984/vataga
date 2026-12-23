@@ -9,7 +9,7 @@ from vataga.engine.journal import Journal
 from vataga.engine.writes import context
 from vataga.engine.adapters.git import FETCHED
 from vataga.intake.adapters.account import Account
-from vataga.intake.adapters.cached import Cached, answered_by
+from vataga.intake.adapters.cached import Cached
 from vataga.intake.application.budget import long_busy
 from vataga.intake.application.passes import apply_read, marked, plan_pass
 from vataga.intake.domain.budget import Budget, RateLimited, account_of, busy_text
