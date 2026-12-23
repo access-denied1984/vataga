@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
-from . import machine_file
+from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
 from .checks import CHECKS, TABLE as RERUN_TABLE
@@ -509,6 +509,8 @@ SPEC = Table({
                     description="Who sends the owner's notifications: nobody, the own bot, the Hermes bot, or the adapter `process:<name>` (`[adapters.<name>]`)."),
         "notify": Leaf("list", empty=True),                                  # what is sent: `all`, a step name, `gave up`
         "quiet_hours": Leaf("list", empty=True),                             # windows "HH:MM-HH:MM" (local time) in which nothing is sent; held until they end
+        "digest": Leaf("list", empty=True),                                  # the notices that go into the digest, by the name of the notice
+        "digest_at": Leaf("list", empty=True),                               # the times the digest is sent, local: "HH:MM", or "Mon HH:MM" for one weekday
         "max_age": Leaf("int", minimum=1),                                   # seconds: Mini App initData older than this is refused
         "poll_timeout": Leaf("int", minimum=1, maximum=50),                  # seconds one long poll of the own bot's `getUpdates` waits for a tap
         "token_file": Leaf("str", machine=True),                             # the bot token (the Mini App's initData is checked against it)
@@ -1534,6 +1536,9 @@ class Settings:
             for window in self.value(key, []):
                 if not WINDOW.fullmatch(window) or any(int(h) > 23 or int(m) > 59 for h, m in re.findall(r"(\d\d):(\d\d)", window)):
                     self.fail(key, f"has {window!r}, which is not a window of hours and minutes like \"22:00-07:00\"")
+        for moment in self.value("telegram.digest_at", []):
+            if not notify.DIGEST_TIME.fullmatch(moment):
+                self.fail("telegram.digest_at", f"has {moment!r}, which is not a time like \"09:00\" or \"Mon 09:00\"")
 
     def check_web(self):
         for key in ("web.page", "web.api_url"):

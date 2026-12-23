@@ -216,6 +216,22 @@ def handle_answer(daemon, args):
     return "ok", {"status": 200, "body": {"ok": True, **found}}
 
 
+def handle_told(daemon, args):
+    """Close a delivered notice in the owning machine's journal."""
+    from .. import inbox
+    qid = args.get("qid")
+    try:
+        repository, name, _ = inbox.parse_qid(qid)
+        if name != "0" or repository not in daemon.served():
+            return "refused", {"reason": "not a served notice"}
+        inbox.close_told(daemon.state, qid, daemon.value("inbox.answer_wait"))
+    except (ValueError, AttributeError):
+        return "refused", {"reason": "invalid notice"}
+    except inbox.AnswerError:
+        raise Pending() from None
+    return "ok", {}
+
+
 def settings_server(daemon):
     """What `api.get_settings` and `api.put_settings` read of a server, for a command of the hub."""
     if daemon.event_log is None:
@@ -369,7 +385,7 @@ def handle_update(daemon, args):
     return "updated", {"commit": commit}
 
 
-HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "told": handle_told, "start": handle_start, "wake": handle_wake, "release": handle_release,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "provider.stop": handle_provider_stop, "chat": handle_chat}
 
