@@ -5,7 +5,7 @@ on:
     # A task's branch (`feat/**`): the engine opens its pull request only after its checks passed. `develop`: tasks are delivered
     # into it, and a release is made of a commit of it that passed (daily-release.yml).
     branches: [master, develop, "feat/**"]
-  workflow_dispatch:     # daily-release.yml runs it on master: its results are the cache every new branch starts from
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -31,7 +31,22 @@ jobs:
       - run: pip install -e .[test]
       # Every suite, as tools/test-affected runs them: a suite or a test file whose inputs an earlier run already checked is
       # taken from that result, not run again. The results and the maps of what each test file ran live in the git directory
-      # and are carried between runs: a pull request starts from the newest of its own and of master's.
+      # and are carried between runs: a branch starts from the newest of `develop`'s and of its own. That takes two steps and two
+      # names: one step restores one cache, a branch's own before the default branch's, and a task that took `develop` in needs
+      # the results of both. A result is named by the content it was made from, so the two never contradict each other.
+      - id: develop
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .git/test-affected-results
+            .git/test-affected-files
+            .git/test-affected-maps
+            .git/test-affected-inputs
+            .git/test-affected-units
+            .git/test-affected-times
+          key: test-affected-develop-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            test-affected-develop-${{ runner.os }}-
       - id: cache
         uses: actions/cache/restore@v4
         with:
@@ -55,7 +70,7 @@ jobs:
         with:
           name: test-affected-logs
           path: .git/test-affected-logs
-      - if: always() && steps.cache.outputs.cache-hit != 'true'    # a red run keeps the results of its green suites too
+      - if: always() && steps.develop.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'    # a red run keeps the results of its green suites too
         uses: actions/cache/save@v4
         with:
           path: |
@@ -65,7 +80,7 @@ jobs:
             .git/test-affected-inputs
             .git/test-affected-units
             .git/test-affected-times
-          key: test-affected-${{ runner.os }}-${{ github.sha }}
+          key: ${{ github.ref == 'refs/heads/develop' && 'test-affected-develop' || 'test-affected' }}-${{ runner.os }}-${{ github.sha }}
   # The lowest Python the code declares (.python-version, requires-python): the code compiles and imports, and the tests outside
   # the engine and product suites pass. The whole suite runs in `tests`, on a newer Python.
   lowest-python:
