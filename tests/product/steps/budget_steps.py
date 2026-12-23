@@ -17,13 +17,12 @@ from pytest_bdd import given, parsers, then, when
 
 from vataga.adapters.github.issues_transport import Transport
 from vataga.dispatch.application.ready import after
-from vataga.engine import application, daemon, inbox, run, settings
+from vataga.engine import inbox, run, settings
 from vataga.engine.adapters.github import GitHubTracker
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
-from vataga.engine.ports import QueueEntry, Task
 from vataga.engine.refs import Ref
-from vataga.engine.writes import context, gate, ledger, scopes, verify
+from vataga.engine.writes import context, gate, ledger, verify
 from vataga.intake.adapters.store import FactStore
 from vataga.intake.adapters.wrapped import Intake
 from vataga.intake.application.budget import make_busy
@@ -32,8 +31,8 @@ from vataga.intake.domain.cache import Key
 from vataga.ports.tracker import TrackerError
 from tests.product.steps import cache_steps
 from tests.product.steps.cache_steps import PassTracker, QuietHost, card, discovery, settle, step_of, waits_for_facts, warm
-from tests.product.steps.workflow_steps import REFERENCE, journal, serve, settings_of, step_until_it_waits
-from tests.product.world import REPOSITORY, Tracker, World
+from tests.product.steps.workflow_steps import REFERENCE, journal
+from tests.product.world import REPOSITORY, Tracker, build
 
 T0 = datetime(2026, 12, 23, 14, 0).timestamp()      # 14:00 local time: the scenarios name 14:05
 T1405 = T0 + 300
@@ -148,7 +147,7 @@ def at(clock):
 
 
 def install(scene, ctx, plans=None, stages=None, split=False):
-    """The cache, the budget and the wires on the engine of `ctx` (the daemon over the fake world): its ports become `Hold(Gated(Wire))`."""
+    """The cache, the budget and the wires on the engine of `ctx` over the fake world: its ports become `Hold(Gated(Wire))`."""
     engine, clock = ctx.engine, [T0]
     store = FactStore(scene.tmp / "core" / "core.db")
     wires = []
@@ -205,15 +204,24 @@ SPLIT_PATH = (Path(__file__).parents[2] / "fixtures" / "split_path.toml").read_t
 
 
 def world(scene, verdicts=None, queue=True, extra=""):
-    """The daemon over the fake world with the budget of the scenario's settings, its ports made by `install`."""
-    scene.ctx = serve(scene.tmp, verdicts or plan(scene).verdicts, extra=extra)
+    """Build the engine directly over the fake world."""
+    scene.tmp.mkdir(parents=True, exist_ok=True)
+    (scene.tmp / "machine.toml").write_text("")
+    (scene.tmp / "engine.toml").write_text(
+        f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n' + extra
+    )
+    loaded = settings.load(None, machine_file=scene.tmp / "machine.toml", shipped=cache_steps.shipped.DIR)
+    fake, engine = build(scene.tmp, verdicts or plan(scene).verdicts, loaded=loaded)
+    scene.ctx = SimpleNamespace(engine=engine, world=fake, folder=scene.tmp, loaded=loaded)
     return scene.ctx
 
 
 def begin(cw, scene):
-    """The scenario's settings (its budget) take effect from here: what the scene did to get to its start is not counted against them."""
+    """Apply the scenario's budget after preparing its starting state."""
     if plan(scene).extra:
-        settings_of(cw.ctx, plan(scene).extra)
+        file = scene.tmp / "engine.toml"
+        file.write_text(file.read_text() + plan(scene).extra)
+        cw.engine.loaded = settings.load(None, machine_file=scene.tmp / "machine.toml", shipped=cache_steps.shipped.DIR)
     return cw
 
 
@@ -366,14 +374,20 @@ def resume(cw):
 def at_the_ask(scene, **options):
     """The task of the scene's world reviewed and waiting for the owner's yes, then behind the cache, the budget and the wires, with the cache warm."""
     scene.ctx = world(scene)
-    step_until_it_waits(scene)
+    for _ in range(80):
+        before = len(journal(scene.ctx).read())
+        run.step(scene.ctx.engine, Ref(REPOSITORY, "task", "1", ""))
+        if len(journal(scene.ctx).read()) == before:
+            break
+    else:
+        pytest.fail("the task did not settle")
     cw = install(scene, scene.ctx, **options)
     warm(cw)
     return cw
 
 
 def owner_says_yes(cw):
-    application.answer_option(cw.ctx, inbox.qid_of(REFERENCE, journal(cw.ctx).read()) or "", "yes", None)
+    inbox.apply_answer(cw.engine, inbox.qid_of(REFERENCE, journal(cw.ctx).read()) or "", {"option": "yes", "text": None})
     pr = next(iter(cw.ctx.world.prs.values()))
     cache_steps.read_into(cw.store, "github", cw.engine.host, Key("host", "branch_head", (pr.base,)), cw.ctx.world.remote.get(pr.base), T0)
     cw.pr = pr
@@ -655,7 +669,7 @@ def rzd_engine(scene, intake, clock, tracker, extra=""):
 
 
 def two_worlds(scene, tracker, extra=""):
-    """Alpha (the daemon over the fake world, GitHub) and rzd (tracko) over one intake and one clock."""
+    """Alpha (the engine over the fake world, GitHub) and rzd (tracko) over one intake and one clock."""
     gathered = plan(scene)
     alpha = begin(install(scene, world(scene)), scene)
     rzd = rzd_engine(scene, alpha.intake, alpha.clock, tracker, extra)
