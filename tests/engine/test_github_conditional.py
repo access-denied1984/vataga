@@ -186,6 +186,24 @@ def test_under_the_reserve_the_poll_reads_nothing_shows_one_notice_and_steps_sti
     assert until
 
 
+def test_first_paused_look_replaces_a_legacy_notice(machine):
+    from vataga.engine import inbox
+    from vataga.engine.journal import Journal
+
+    machine.set(QUIET)
+    stats = Stats(clock=lambda: machine.time)
+    found = machine.daemon(stats=stats)
+    journal = Journal(REPOSITORY, 0, machine.state)
+    journal.append({"asked": "GitHub rate limit: old pause", "options": {}, "source": "daemon"})
+    stats.record("200", {"x-ratelimit-remaining": "499", "x-ratelimit-reset": str(int(machine.time) + 1800)})
+    assert found.pause_reads()
+    opened = [entry for _, entry in inbox._open(journal.read())]
+    assert len(opened) == 1 and opened[0].get("token") == "rate limit"
+    machine.time += 1801
+    assert not found.pause_reads()
+    assert inbox._open(journal.read()) == []
+
+
 # ---- the whole way: the daemon over the GitHub adapter and a host that answers 304
 
 import hashlib  # noqa: E402

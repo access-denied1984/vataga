@@ -937,7 +937,7 @@ class Daemon:
         if until == self.paused_until and (until is not None or self.pause_looked):
             return until is not None
         engines = self.looped_engines()
-        if until is None:       # reads are not paused: a notice of a pause, whoever asked it, is closed (an earlier daemon's too, at the first look)
+        if until is None or not self.pause_looked:  # first look also closes earlier notices before asking again
             self.pause_looked = True
             closing = list(engines)
         else:
