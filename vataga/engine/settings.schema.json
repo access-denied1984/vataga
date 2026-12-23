@@ -1733,7 +1733,7 @@
           },
           "result_schema": {
             "type": "object",
-            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
+            "description": "The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
           },
           "tail_lines": {
             "type": "integer",

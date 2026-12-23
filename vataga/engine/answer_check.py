@@ -27,6 +27,15 @@ def open_question(ctx):
     return asker, questions.question_of(asker, data, ctx.loaded)
 
 
+def asked(ctx):
+    """`(option ids, whether it is an ask of the scheme)` of the open question the run answers, None for a run that answers none."""
+    found = open_question(ctx)
+    if found is None:
+        return None
+    question = found[1]
+    return ([o.id for o in question.options], question.scheme) if question else ([], False)
+
+
 def select(ctx, role, folder):
     found = open_question(ctx)
     if found is None:
