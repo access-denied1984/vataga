@@ -154,6 +154,7 @@ RULES = Table({
     "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
     "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
     "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
+    "wait_notice_after": Leaf("int", minimum=60, description="Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."),
 })
 
 # `repository_defaults.checks` and `repositories.<r>.checks`: how the failed tests of a check command are read and run again (docs/engine-settings.md, "checks").
