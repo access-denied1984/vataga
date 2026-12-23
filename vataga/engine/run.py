@@ -894,22 +894,46 @@ def expected_remote(ctx):
     return first["data"]["remote"] if first else ctx.host.branch_head(ctx.branch)
 
 
+def last_pushed(ctx):
+    """The head the engine pushed last (ADR 0020): `data.commit` of the latest `ok` of a step tagged `publishes`, after the last restart on a fresh branch; None before the first."""
+    since = ctx.entries[branches.cut_of(ctx.entries) or 0:]
+    found = flow_module.tagged(ctx.flow, since, "publishes", "ok")
+    return (found[-1].get("data") or {}).get("commit") if found else None
+
+
 def git_push(ctx, step):
     folder = workspace(ctx)
     commit = ctx.git.commit(ctx.branch)
     answer = owner_yes(ctx, step)
-    if answer is not None and answer.get("commit") is not None and answer["commit"] != commit:
-        return Done("changed", {"approved": answer["commit"], "commit": commit}, head=ctx.facts.head)
-    remote = ctx.host.branch_head(ctx.branch)
-    if remote and remote != commit and ctx.args.get("fast_forward") and ctx.git.sync_branch(folder, ctx.branch, ctx.source()[1]) == "synced":
-        taken = ctx.git.commit(ctx.branch)          # ADR 0018, decision 6: a commit somebody else pushed on top is taken in; it is reviewed as any new commit
-        return Done("ok", {"commit": taken, "taken": True}, head=taken)
+    approved = None if answer is None else answer.get("commit")
+    if approved is not None and approved != commit:
+        return Done("changed", {"approved": approved, "commit": commit}, head=ctx.facts.head)
+    if ctx.args.get("take_in"):
+        last = last_pushed(ctx)
+        found, remote = ctx.git.take_in(folder, ctx.branch, last)
+        if found == "conflict":     # left open in the folder for the role the settings route it to
+            return Aborted(f"the commits somebody else pushed to {ctx.branch} conflict: the merge is left unfinished in the worktree")
+        commit = ctx.git.commit(ctx.branch)
+        if found in ("rewritten", "dropped"):
+            side = "the remote branch was written anew without" if found == "rewritten" else "the worktree took out"
+            return Done(found, {"commit": commit, "remote": remote, "pushed": last}, head=ctx.facts.head,
+                        note=f"{side} the head the engine pushed last ({last}): the worktree is at {commit}, the remote branch at {remote}")
+        if found == "forward":      # a commit somebody else pushed on top is taken in; it is reviewed as any new commit
+            return Done("ok", {"commit": commit, "taken": True}, head=commit)
+        if approved is not None and approved != commit:     # the merge is a commit the owner's yes was not to
+            return Done("changed", {"approved": approved, "commit": commit}, head=ctx.facts.head)
+        expected = remote
+    else:
+        remote = ctx.host.branch_head(ctx.branch)
+        expected = expected_remote(ctx)
     if remote == commit:                                   # published already (the engine died after the push)
         return head_shown(ctx, commit)
     try:
-        ctx.git.push(folder, expected_remote(ctx))
-    except RemoteMoved as error:
-        return Done("moved", {"reason": str(error)}, head=ctx.facts.head)
+        ctx.git.push(folder, expected)
+    except (RemoteMoved, PushRefused) as error:
+        # without `take_in` (`pr comments`) a refused push is `moved` too: the fixer takes it from there
+        refused = isinstance(error, PushRefused) and ctx.args.get("take_in")
+        return Done("refused" if refused else "moved", {"reason": str(error)}, head=ctx.facts.head)
     ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
     return head_shown(ctx, commit)
 
@@ -1877,9 +1901,11 @@ metadata, the task and the answer below are what count.
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
-MERGE = ("The worktree holds an unfinished merge of the base with conflicts: resolve it. Edit the conflicting files so the "
-         "task's change and the base's both stay, `git add` them and commit the merge (`git commit --no-edit`); do not "
+MERGE = ("The worktree holds an unfinished merge of {merged} with conflicts: resolve it. Edit the conflicting files so the "
+         "task's change and {whose} both stay, `git add` them and commit the merge (`git commit --no-edit`); do not "
          "abort the merge. ")
+MERGED_BASE = {"merged": "the base", "whose": "the base's"}
+MERGED_PUSHED = {"merged": "the commits somebody else pushed to the branch", "whose": "theirs"}      # ADR 0020: `push` took them in
 DETACHED = "(none: a detached checkout of the PR's head)"
 WORKS = "Commit your work in the folder; do not push it and do not touch the tracker."
 READS = ("Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD). "
@@ -2152,12 +2178,19 @@ def not_committed_part(ctx, role):
             f"Commit what is work (`git add`, `git commit`); remove or ignore the rest. Before you say done, `git status --short` lists nothing.\n")
 
 
+def merging_pushed(ctx):
+    """Whether the open merge is of commits somebody else pushed to the branch (`push` aborted at it), not of the base (`merge base` did)."""
+    stopped = next((e["aborted"] for e in reversed(ctx.journal.read()) if isinstance(e.get("aborted"), str)), None)
+    return stopped == "push"
+
+
 def role_prompt(ctx, role, folder, selection=None, given=None):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
-    work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
+    merge = MERGE.format(**(MERGED_PUSHED if merging_pushed(ctx) else MERGED_BASE)) if ctx.facts.conflict else ""
+    work = ((merge + WORKS) if writes else READS).format(**words)
     rules = rules_part(ctx, role)
     facts, part = ctx.facts, ""
     if given:           # the run holds the step, not the task: the card without its plan, and the one step (ADR 0013, decision 6)
@@ -2975,7 +3008,7 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", "not shown", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push": action("git", git_push, "ok", "changed", "moved", "refused", "rewritten", "dropped", "not shown", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
     "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
     "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,

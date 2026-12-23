@@ -243,6 +243,40 @@ class GitAdapter:
             return "diverged"
         return "synced"
 
+    def take_in(self, folder, branch, last):
+        """ADR 0020: the remote branch read now and taken into the worktree `folder`, before a push. `(answer, remote head)`; the head is None when the branch is gone.
+        `last` is the head the engine pushed last (None before its first push). `missing`: no remote branch (nothing is touched); `rewritten`: the worktree holds `last`
+        and the remote does not; `dropped`: the remote holds it and the worktree does not (nothing is touched in both); `current`: the worktree has what the remote has;
+        `forward`: the worktree moved forward to the remote head; `merged`: the remote head merged into the worktree; `conflict`: that merge is open in the folder."""
+        found = run_git(folder, "ls-remote", self.remote, f"refs/heads/{branch}").split()
+        ref = f"refs/remotes/{self.remote}/{branch}"
+        if not found:
+            subprocess.run(["git", "-C", str(self.repo), "update-ref", "-d", ref], capture_output=True)
+            return "missing", None
+        self.fetch(f"+refs/heads/{branch}:{ref}")
+        remote = run_git(folder, "rev-parse", ref).strip()
+        head = run_git(folder, "rev-parse", "HEAD").strip()
+        if self._unfinished(folder):
+            return "conflict", remote
+        if last:
+            ours, theirs = self._ancestor(last, head), self._ancestor(last, remote)
+            if ours and not theirs:
+                return "rewritten", remote
+            if theirs and not ours:
+                return "dropped", remote
+        if self._ancestor(remote, head):
+            return "current", remote
+        if self._ancestor(head, remote):
+            run_git(folder, "merge", "--ff-only", ref)
+            return "forward", remote
+        try:
+            run_git(folder, *self._identity(), "merge", "--no-edit", ref)
+        except subprocess.CalledProcessError:
+            if self._unfinished(folder):
+                return "conflict", remote
+            raise
+        return "merged", remote
+
     def worktree(self, branch, folder, start, fetch=True):
         """The folder of the worktree of `branch`: the one it has already (wherever it is), else `folder` made on it, from the remote
         branch when there is one, else from `start`, else from the remote base."""
@@ -430,7 +464,7 @@ class GitAdapter:
         try:     # no force of any kind: git itself refuses a push that is not a fast-forward
             run_git(folder, "push", self.remote, f"HEAD:refs/heads/{branch}")
         except subprocess.CalledProcessError as error:
-            raise RemoteMoved(f"{branch}: the push was refused: {rejection(branch, error)[-200:]}") from error
+            raise self._rejected(folder, branch, expected_remote_head, rejection(branch, error)) from error
         return True
 
     # ---- delivery into a target branch: every write to a target runs under the integration lock
@@ -599,13 +633,17 @@ class GitAdapter:
             text = rejection(name, error)
             if "protected branch" in text or "GH006" in text or "hook declined" in text:
                 raise PushRefused(f"{name}: the remote refuses direct pushes: {text[-200:]}") from error
-            found = subprocess.run(["git", "-C", str(self.repo), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-            if found.returncode == 0:
-                seen = found.stdout.split()[0] if found.stdout.split() else None
-                if seen == (expected or None):     # the ref is what the push expected: the remote refused for a reason of its own
-                    raise PushRefused(f"{name}: the remote refused the push: {text[-200:]}") from error
-            raise RemoteMoved(f"{name}: the push was refused: {text[-200:]}") from error
+            raise self._rejected(self.repo, name, expected, text) from error
         return True
+
+    def _rejected(self, cwd, name, expected, text):
+        """What a push of `name` over `expected` that the server rejected with `text` raises: PushRefused when the remote branch still holds `expected`
+        (the remote refused for a reason of its own), RemoteMoved when it holds another head. A failed read raises its error."""
+        found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
+        found.check_returncode()
+        if (found.stdout.split() or [None])[0] == (expected or None):
+            return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
+        return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")
 
     def remove(self, branch, folder):
         """Remove the worktree of `branch` (else at `folder`) and the local `branch`; a detached worktree has `branch` None."""

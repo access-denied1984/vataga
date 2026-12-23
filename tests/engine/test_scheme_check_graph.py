@@ -245,3 +245,14 @@ def test_a_return_of_a_merge_on_a_move_of_the_target_needs_no_limit(result):
     assert [p for p in run(t) if "cycle" in p.message] == []
     t["nodes"]["gate"]["do"] = "checks"
     assert [p for p in run(t) if "cycle" in p.message]
+
+
+def test_a_push_that_takes_in_returns_to_itself_on_moved_with_no_limit():
+    """ADR 0020: each turn of `push: moved` needs a new push of somebody else; a push that takes nothing in, or another action, is a loop."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "push", "passes": ["ok"], "next": "review", "args": {"take_in": True}}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: moved"] = {"from": "gate", "to": "gate", "when": "result == 'moved'"}
+    assert [p for p in run(t) if "cycle" in p.message] == []
+    del t["nodes"]["gate"]["args"]
+    assert [p for p in run(t) if "cycle" in p.message]
