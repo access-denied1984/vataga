@@ -162,10 +162,9 @@ def take(state, loaded, executor: Executor, slots: dict[str, int], repositories:
         free = {} if lost else {repository: count for repository, count in slots.items()
                 if repository in repositories and repository in loaded.names("repositories") and settings.pulled(loaded, repository)}
         found = problems.open_problems(state)
-        leased = {lease.reference for lease in store.leases()}
 
         def may(reference, taken):
-            return (problem_cases.may_ask(found, reference, leased | taken)
+            return (problem_cases.may_ask(found, reference, taken)
                     and may_take(state, loaded, store, executor.machine, reference))
 
         taken = take_ready(store, executor, free, now, may=may)
@@ -195,7 +194,9 @@ def done(state, loaded, executor: Executor, reference: str, generation: Generati
                             outcome.get("retry_at"), outcome.get("retry", True), outcome.get("note", ""), now, outcome.get("running", 0))
     finally:
         store.close()
-    if taken and outcome["decision"] != "wait":     # the step got through, so the services it waited for answer
+    if taken and outcome.get("own_failure", False):
+        problems.leave(state, reference, datetime.fromtimestamp(now, timezone.utc))
+    elif taken and outcome["decision"] != "wait":
         problems.passed(state, reference, datetime.fromtimestamp(now, timezone.utc))
     return taken
 

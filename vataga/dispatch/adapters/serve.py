@@ -597,10 +597,9 @@ class Core:
             return
         on_hub = hub.is_hub(self.loaded)
         state = self.state if self.state is not None else state_root()
-        away = {lease.reference for lease in self.store.leases() if lease.executor.machine != self.machine} if on_hub else set()
 
         def may(reference, taken):
-            return (problem_cases.may_ask(found, reference, {*self.flights, *away, *taken})
+            return (problem_cases.may_ask(found, reference, {*self.flights, *taken})
                     and (not on_hub or hub.may_take(state, self.loaded, self.store, self.machine, reference)))
 
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
@@ -660,7 +659,7 @@ class Core:
             return
         self.unreported[lease.reference] = {"reference": lease.reference, "generation": list(lease.generation), "outcome": {
             "decision": decision, "result": outcome.result, "more": outcome.more, "retry_at": outcome.retry_at, "retry": outcome.retry,
-            "note": outcome.note, "running": running}}
+            "note": outcome.note, "running": running, "own_failure": outcome.own_failure}}
         self.send_reports()
 
     def send_reports(self):

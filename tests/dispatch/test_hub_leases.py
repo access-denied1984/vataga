@@ -279,7 +279,7 @@ def test_a_runner_is_given_one_of_the_tasks_that_wait_for_a_down_service(world):
     waits_for_github(world, 1, 2)
     taken = [row["reference"] for row in world.take(slots=3)[1]["leases"]]
     assert sorted(taken) == ["app#1", "app#3"]
-    assert world.take(slots=3) == (200, {"leases": []})     # app#2 waits while another machine asks
+    assert [row["reference"] for row in world.take(slots=3)[1]["leases"]] == ["app#2"]
 
 
 @pytest.mark.parametrize("decision, open_after", [("end", []), ("wait", ["service:github"])])
@@ -290,3 +290,14 @@ def test_a_runners_step_that_got_through_answers_the_service_of_the_hub(world, d
     world.post("done", executor={"machine": "beta", "epoch": 1}, reference="app#1", generation=held["generation"],
                outcome={"decision": decision})
     assert [found.key for found in problems.open_problems(world.state)] == open_after
+
+
+def test_a_runners_own_failure_leaves_without_answering_the_service(world):
+    world.ready(1)
+    waits_for_github(world, 1, 2)
+    held = world.take()[1]["leases"][0]
+    world.post("done", executor={"machine": "beta", "epoch": 1}, reference="app#1", generation=held["generation"],
+               outcome={"decision": "ask", "own_failure": True})
+    found = problems.open_problems(world.state)[0]
+    assert found.waiting == ("app#2",)
+    assert found.answered_at is None
