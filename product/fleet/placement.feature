@@ -14,6 +14,15 @@ Feature: A machine takes its tasks
       And a repository only the hub is on for keeps its task on the hub
       And a runner with no model for a role is named as the reason the task waits
 
+    @target @task-1298
+    Scenario: A runner takes the tasks of a repository whose settings do not say core
+      Given the hub and the runner beta are on for the repository app, whose settings do not say core
+      When the hub loads its settings
+      Then the settings load
+      When task 1 of app is ready and only beta has a free slot
+      Then beta holds the lease of task 1 and steps it
+      And a write of beta for task 1 is admitted
+
     @task-1297
     Scenario: A task cannot be moved to another machine by hand
       Given the hub and the runner beta are on for a repository

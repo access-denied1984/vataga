@@ -1,23 +1,28 @@
 Feature: The core serves the repositories
   The core is the one process of the engine on a machine: it reads and steps every repository that is handed over to the engine, and
-  answers the API, the bot and the chats. Nothing in the settings chooses who serves a repository.
+  answers the API, the bot and the chats. A repository is handed over with `engine = "new"`; nothing else chooses who serves it.
 
   Rule: The core serves every repository that is handed over
 
     @target @task-1298
     Scenario: A repository is served by the core with nothing said of it
       Given the repositories alpha and beta each have a queued task
-      And the settings of alpha and beta do not say core
+      And alpha and beta are handed over and their settings do not say core
       When the core runs for a while
       Then the core found and stepped task 1 of alpha
       And the core found and stepped task 1 of beta
 
     @target @task-1298
-    Scenario: The key that chose the core is read and changes nothing
-      Given the settings of alpha still say core = "pull"
-      When the settings are loaded
-      Then they load
-      And the log says once that "repositories.alpha.core" does nothing and can be removed
+    Scenario Outline: A key that went with the loop of the daemon is read and changes nothing
+      Given the settings still say <key>
+      When the core starts and later reads the settings again
+      Then the settings load
+      And the log of the core says once that <key> does nothing and can be removed
+
+      Examples:
+        | key                            |
+        | repositories.alpha.core        |
+        | daemon.orphan_grace            |
 
     @target @task-1298
     Scenario: A run goes on however long the core is gone
@@ -27,6 +32,14 @@ Feature: The core serves the repositories
       When the worker ends and a new core starts
       Then the result of the worker of task 1 is recorded once
       And the journal of task 1 holds no stop
+
+    @target @task-1298
+    Scenario: The watcher an earlier release left stops no run
+      Given the watcher of an earlier release still runs
+      And task 1 is in work and its worker runs
+      When the core starts and serves for longer than the watcher waited
+      Then no watcher is left
+      And the worker of task 1 still runs
 
   Rule: What the owner or a service says to a task is an event of the core
 
@@ -176,7 +189,7 @@ Feature: The core serves the repositories
 
     @target @task-1298
     Scenario: The core answers the API, the bot and the chats when every repository is pulled
-      Given every repository of the machine says core = "pull"
+      Given the machine serves the repositories alpha and beta
       When the machine's engine is installed and started
       Then the core answers the API, the bot and the chats
 
@@ -201,3 +214,10 @@ Feature: The core serves the repositories
       When the machine's engine is installed
       Then only the unit of the core is written
       And the command that ran the daemon's loop is gone
+
+    @target @task-1298
+    Scenario: An install takes away the unit of the daemon
+      Given the machine has the unit of the daemon of an earlier release, enabled and running
+      When the machine's engine is installed and started
+      Then the unit of the daemon is stopped, disabled and removed
+      And no run was stopped
