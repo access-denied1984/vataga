@@ -593,6 +593,27 @@ def test_a_step_cut_off_by_a_service_opens_its_problem_though_the_repository_has
     assert (found.name, found.waiting) == ("github", ("demo#1",))
 
 
+@pytest.mark.parametrize("gave_up, decision", [(True, "ask"), (False, "step")])
+def test_a_runner_reports_a_step_that_raised_of_its_task_as_the_tasks_own_failure(tmp_path, gave_up, decision):
+    """Without the mark the hub takes the report for a step that got through, and answers the service's problem."""
+    from types import SimpleNamespace
+
+    from vataga.dispatch.adapters.serve import Core, Flight
+
+    error = RuntimeError("boom")
+    error.failed_step = ("push", None)
+    ref = SimpleNamespace(repository="demo", name=lambda: "1")
+    lease = SimpleNamespace(reference="demo#1", generation=(1, 1))
+    core = SimpleNamespace(state=tmp_path, log=lambda line: None, value=lambda key: 60, started_at=None,
+                           give_up=lambda *args: gave_up, remote=object(), unreported={}, send_reports=lambda: None)
+
+    outcome = Core.failed(core, Flight(lease, ref, engine_at(tmp_path), None, 0), error, NOON.timestamp())
+    Core.applied(core, lease, outcome, NOON.timestamp())
+
+    report = core.unreported["demo#1"]["outcome"]
+    assert (report["decision"], report["own_failure"]) == (decision, True)
+
+
 def test_the_row_of_a_problem_one_task_waits_for_says_so_of_one_task(tmp_path):
     from vataga.engine import inbox
 

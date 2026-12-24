@@ -801,8 +801,8 @@ class Core:
                         **({"engine": self.started_at} if self.started_at else {}),
                         **({"place": place} if (place := run.error_place(error)) else {})})
         if self.give_up(flight, journal, name, repr(error)):
-            return run.Outcome(Ask(name, {}), None, "gave up")
-        return run.Outcome(Step(name), None, repr(error))
+            return run.Outcome(Ask(name, {}), None, "gave up", own_failure=True)
+        return run.Outcome(Step(name), None, repr(error), own_failure=True)
 
     def count_refusal(self, flight, outcome):
         """A step that was refused or lost, or a `failed` result of a node tagged `retries`, is counted as `Daemon.settle` counts it."""
