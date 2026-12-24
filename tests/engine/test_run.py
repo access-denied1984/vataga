@@ -1471,9 +1471,8 @@ def test_no_role_before_setup(tmp_path):
     world, agent, engine = setup_engine(tmp_path, "exit 1")
     drive(engine, 3)
     for _ in range(3):
-        until_setup_done(engine)
-        assert label(engine_step(engine)) == ("setup", "started")
-        engine_step(engine)
+        until_setup_done(engine)        # steps on to the next failure, whether a command ends before the next step or after it
+    assert label(engine_step(engine)) == ("wait for repair", None)          # the third failure: the task waits
     assert agent.started == [] and not [e for e in journal(tmp_path).read() if e.get("step") in ("worker", "merge base")]
 
 

@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.engine.numbered import Numbered, read_queue
+from tests.engine.older_scheme import pin_older
 from tests.engine import test_run
 from tests.engine.pr_comments_trim import trimmed
 from tests.engine.test_command_node import table
@@ -685,6 +686,10 @@ def test_the_safety_pass_wakes_every_task_after_its_interval(machine):
 
 # ---- failing the same step again and again
 
+def older_round(machine, number=1):
+    pin_older(machine.journal(number), machine.daemon().loaded, REPOSITORY)
+
+
 def failing(machine, kind):
     def behaviour(engine, number):
         journal = Journal(engine.repository, number, engine.state)
@@ -700,6 +705,7 @@ def failing(machine, kind):
 def test_the_same_step_failing_n_times_is_an_inbox_entry_not_a_retry_loop(machine, kind):
     machine.set("[daemon]\nfailures = 3\n")
     machine.tracker.add(1)
+    older_round(machine)
     failing(machine, kind)
     found = machine.daemon()
     for _ in range(10):
@@ -740,6 +746,7 @@ def test_a_permanent_github_error_still_counts(machine):
     from vataga.adapters.github.issues_transport import GitHubError
     machine.set("[daemon]\nfailures = 3\n")
     machine.tracker.add(1)
+    older_round(machine)
     github_failing(machine, lambda: GitHubError("GitHub: no", 403, "scope"))
     found = machine.daemon()
     for _ in range(10):
@@ -802,6 +809,7 @@ def test_a_failure_after_a_transient_one_is_tried_again_at_the_next_poll(machine
 def test_the_entry_offers_retry_and_stop_and_a_retry_answer_lets_the_daemon_go_on(machine):
     machine.set("[daemon]\nfailures = 2\n")
     machine.tracker.add(1)
+    older_round(machine)
     failing(machine, "aborted")
     found = machine.daemon()
     for _ in range(5):
@@ -809,7 +817,7 @@ def test_the_entry_offers_retry_and_stop_and_a_retry_answer_lets_the_daemon_go_o
         machine.time += 61
     engine = machine.connect(found.loaded, REPOSITORY)
     item = inbox.find(engine, REF1)
-    assert item.step == "merge: gave up" and item.options == ["retry", "stop"]
+    assert item.step == "merge: gave up" and item.options == ["retry", "stop", "repin"]      # the older pin may be left
     machine.behaviour = machine.script
     inbox.record(engine, REF1, "retry")
     daemon.wake(machine.state, f"{REPOSITORY}#1")
@@ -1821,6 +1829,7 @@ def test_stop_without_running_agent(machine):
 def test_setup_failing_n_times_is_tried_again_then_gave_up(machine):
     machine.set("[daemon]\nfailures = 3\n")
     machine.tracker.add(1)
+    older_round(machine)
 
     def behaviour(engine, number):
         journal = Journal(engine.repository, number, engine.state)
@@ -3565,6 +3574,7 @@ def test_settings_wait_ignores_poll_and_starts_after_reload(machine):
 
 def test_a_lost_run_is_woken_at_once_not_at_the_next_poll(machine):
     machine.tracker.add(1)
+    older_round(machine)
 
     def losing(engine, number):
         Journal(engine.repository, number, engine.state).append({"aborted": "merge", "lost": "process gone", "source": "engine"})
@@ -3663,3 +3673,90 @@ def test_a_wake_in_a_watch_pass_makes_the_next_step_look_at_the_journal_again(ma
     assert list(found.looked_at(engine, reference, known.ref)[0]) == before         # the pass looked at it already
     found.wake(reference, "stopped by the owner")           # what a step of the pass that wrote to the journal does
     assert "h-late" in found.looked_at(engine, reference, known.ref)[0]
+
+
+# ---- a task that waits for repair
+
+def repairing(machine, keys):
+    """A step of task N records that it comes to wait for the cause `keys[N]`, or, once `keys[N]` is None, that its step passed."""
+    def behaviour(engine, number):
+        journal = Journal(engine.repository, number, engine.state)
+        if keys[number] is None:
+            journal.append({"step": "push", "result": "ok", "source": "engine"})
+            return Outcome(Wait("owner yes on merge"))
+        journal.append({"repair": "push", "cause": "error", "key": keys[number], "source": "engine"})
+        return Outcome(Wait("wait for repair"))
+    machine.behaviour = behaviour
+
+
+def repair_notices(machine):
+    return {ask["token"]: ask["asked"] for ask in inbox.open_asks(machine.journal(0).read()) if ask.get("token", "").startswith("repair:")}
+
+
+def look_again(machine, found, *numbers):
+    for number in numbers:
+        found.wake(f"{REPOSITORY}#{number}", "a test")
+    machine.time += 61
+    found.tick()
+
+
+def test_tasks_that_wait_for_repair_for_one_cause_give_one_notice(machine):
+    machine.set("[queue]\nparallel = 3\n")
+    for number in (1, 2, 3):
+        machine.tracker.add(number)
+    keys = {1: "OSError:run.push", 2: "OSError:run.push", 3: "stands down:refused"}
+    repairing(machine, keys)
+    found = machine.daemon()
+    found.tick()
+    assert repair_notices(machine) == {
+        "repair:OSError:run.push": f"waits for repair: OSError:run.push: {REPOSITORY}#1, {REPOSITORY}#2",
+        "repair:stands down:refused": f"waits for repair: stands down:refused: {REPOSITORY}#3"}
+    written = len(machine.journal(0).read())
+    look_again(machine, found, 1, 2, 3)
+    assert len(machine.journal(0).read()) == written                # nothing new: nothing is told again
+    keys[1] = None
+    look_again(machine, found, 1)
+    assert "repair:OSError:run.push" in repair_notices(machine)     # task 2 waits on
+    assert len(machine.journal(0).read()) == written
+    keys[2] = None
+    look_again(machine, found, 2)
+    assert list(repair_notices(machine)) == ["repair:stands down:refused"]
+
+
+def test_a_task_that_joins_a_cause_is_named_in_its_one_notice_and_a_seen_notice_stays_seen(machine):
+    machine.set("[queue]\nparallel = 3\n")
+    machine.tracker.add(1)
+    keys = {1: "push:refused", 2: "push:refused"}
+    repairing(machine, keys)
+    found = machine.daemon()
+    found.tick()
+    [ask] = [a for a in inbox.open_asks(machine.journal(0).read()) if a.get("token") == "repair:push:refused"]
+    machine.journal(0).append(inbox.closing_step(ask, "owner", "seen"))
+    look_again(machine, found, 1)
+    assert repair_notices(machine) == {}
+    machine.tracker.add(2)
+    machine.time += 61
+    found.tick()
+    assert repair_notices(machine) == {"repair:push:refused": f"waits for repair: push:refused: {REPOSITORY}#1, {REPOSITORY}#2"}
+
+
+def test_a_new_daemon_tells_of_a_task_that_already_waits_and_not_twice(machine):
+    machine.tracker.add(1)
+    repairing(machine, {1: "push:refused"})
+    machine.journal(1).append({"repair": "push", "cause": "refused", "key": "push:refused", "source": "engine"})
+    machine.daemon().tick()
+    machine.daemon().tick()
+    assert len([e for e in machine.journal(0).read() if e.get("token") == "repair:push:refused"]) == 1
+
+
+@pytest.mark.parametrize("text, named", [("", []), ("[daemon]\nfailures = 10\n", ["daemon.failures"]),
+                                         ("[daemon]\nlost_limit = 10\nfailures = 10\n", ["daemon.failures", "daemon.lost_limit"])])
+def test_the_load_says_once_that_new_rounds_do_not_read_a_set_failure_limit(tmp_path, text, named):
+    machine, lines = Machine(tmp_path, text), []
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=Inline(), log=lines.append)
+    found.engine(REPOSITORY)        # the repository's own load reads the same file
+    found.reload(force=True)
+    found.engine(REPOSITORY)
+    said = [line for line in lines if "new rounds do not read" in line]
+    assert [line.split(": ")[2].split()[0] for line in said] == named
+    assert all(str(machine.engine_file) in line for line in said)

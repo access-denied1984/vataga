@@ -1473,6 +1473,11 @@
                   "type": "integer",
                   "minimum": 1
                 },
+                "recheck": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "A `wait` node: seconds after which it is decided again."
+                },
                 "repeat": {
                   "type": "string",
                   "minLength": 1,
@@ -4725,6 +4730,11 @@
                       "max_visits": {
                         "type": "integer",
                         "minimum": 1
+                      },
+                      "recheck": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "A `wait` node: seconds after which it is decided again."
                       },
                       "repeat": {
                         "type": "string",

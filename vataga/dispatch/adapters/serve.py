@@ -150,6 +150,7 @@ class Core:
         self.started_at, self.moved_to, self.moved_at, self.next_head, self.chat_gate = self.checkout.head(), None, None, 0.0, None   # the commit the code runs at
         self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
+        self.repairs, self.stepped = daemon.RepairNotices(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
 
@@ -271,6 +272,7 @@ class Core:
         self.read_events(now)
         self.read_changes(now)
         self.harvest(now)
+        self.watch_repairs()
         self.finish_rounds()
         self.look_at_code(now)
         self.watch_runs(now)
@@ -698,6 +700,7 @@ class Core:
                 outcome = self.failed(flight, error, now)
             else:
                 outcome = self.count_refusal(flight, outcome)
+            self.stepped.append(flight.ref)
             self.log(f"core: {reference}: {run.render(outcome)}")
             entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
             running = daemon.agents_running(flight.engine, daemon.handles_of(entries))
@@ -712,6 +715,17 @@ class Core:
             self.mark(reference, flight.engine, flight.ref)
             self.applied(flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
 
+    def watch_repairs(self):
+        """The notices of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""
+        engines = {repository: engine for repository in self.pulled if (engine := self.engine(repository)) is not None}
+        if not (self.stepped or self.repairs.due(engines)):
+            return
+        stepped, self.stepped = self.stepped, []
+        try:
+            self.repairs.sync(engines, stepped, self.state, "core")
+        except Exception as error:      # a notice that cannot be written must not stop the core
+            self.log(f"core: the notices of the waits for repair were not kept: {error}")
+
     def failed(self, flight, error, now):
         """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a transient error of the code host is
         waited out instead (as `Daemon.wait_out` does)."""
@@ -725,7 +739,8 @@ class Core:
         name, token = node
         transient = daemon.transient_reason(error)
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
-                        **({"transient": True} if transient else {}), **({"engine": self.started_at} if self.started_at else {})})
+                        **({"transient": True} if transient else {}), **({"engine": self.started_at} if self.started_at else {}),
+                        **({"place": place} if (place := daemon.error_place(error)) else {})})
         if transient:
             retry_at = daemon.transient_retry_at(journal.read(), name, transient, now, self.value("daemon.poll_interval"), github.STATS.reset)
             return run.Outcome(Step(name), None, repr(error), retry_at=retry_at)
@@ -748,11 +763,13 @@ class Core:
         return replace(outcome, more=True) if lost else outcome      # a lost run is run again at once
 
     def give_up(self, flight, journal, name, reason):
-        """At `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of it that ended outside the model) the owner is asked;
-        True when the question was written now. Nothing is written while a step or an answer holds the task."""
+        """For a round whose scheme says nothing of a failure: at `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of
+        it that ended outside the model) the owner is asked; True when the question was written now. Nothing is written while a step or an answer holds the task."""
         try:
             with inbox.step_lock(journal, self.value("inbox.answer_wait")):     # the same lock an answer takes
                 entries = journal.read()
+                if run.waits_out_failures(flight.engine, flight.ref, entries):
+                    return False        # the scheme holds the task, and nobody is asked
                 lost = daemon.just_again(entries, name)
                 count = daemon.again_in_a_row(entries, name) if lost else daemon.failures(entries, name, run.retries_of(flight.engine, flight.ref, entries))
                 if count < self.value("daemon.lost_limit" if lost else "daemon.failures") or daemon.gave_up(entries):

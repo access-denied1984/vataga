@@ -74,6 +74,32 @@ def last(entries, retries):
     return None
 
 
+def waiting(entries, retries):
+    """The `repair` entry of the wait for repair that still stands, else None. It stands until its step has a result, its read works, the
+    owner answers or acts, or the round stops or ends: a try that fails again is the same wait."""
+    found = None
+    for entry in entries:
+        if "repair" in entry:
+            found = entry
+        elif found and (entry.get("source") == "owner" or "stopping" in entry or "ended" in entry or entry.get("read") == found["repair"]
+                        or (_result(entry) and entry["step"] == found["repair"] and not failure(entry, retries))):
+            found = None
+    return found
+
+
+def key(entry, step, cause):
+    """The key of the cause of a failure `entry`: tasks with one key wait for one cause. A raised step: the place recorded with it (the
+    type of the error and the function), whatever the step; else the step and the cause."""
+    return (cause == ERROR and entry.get("place")) or f"{step}:{cause}"
+
+
+def untold(waits, told):
+    """What the notices of the causes need. `waits`: `{key: tasks that wait}`; `told`: `{key: tasks the standing notice named}`. Returns
+    `(tell, over)`: the keys whose notice is to be written, for a task it did not name, and the keys no task waits for any more."""
+    return (sorted(k for k, tasks in waits.items() if set(tasks) - set(told.get(k, ()))),
+            sorted(k for k in told if not waits.get(k)))
+
+
 def words_in_row(entries, node):
     """The results `forbidden word` of `node` since its last other result."""
     found = 0
