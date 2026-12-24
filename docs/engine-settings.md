@@ -262,7 +262,8 @@ The tasks that wait for one account of a service (the code host with its git rem
 
 `sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's.
 `providers.<p>` takes the same three keys, with `sources.default` as their shipped values. A hold of a provider is a problem of
-this kind: its tasks are those whose role has no open model, and it closes when the hold ends or a run of the provider succeeds. `GET /api/problems`
+this kind: its tasks are those whose role has no open model, and it closes when the hold ends or a run of the provider succeeds. `release` on its row (also
+`vataga engine answer <question> release`) lets go every hold of its account. `GET /api/problems`
 answers the problems `show.queue` shows now. In the inbox `seen` puts a row away until it is a new problem. `telegram.quiet_hours` holds
 for the message; `telegram.notify` does not filter it.
 

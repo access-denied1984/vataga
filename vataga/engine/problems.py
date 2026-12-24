@@ -14,7 +14,7 @@ from vataga.dispatch.application import problems as cases
 from vataga.intake.application.budget import busy_text
 from vataga.intake.start import GIT, account_name
 
-from . import providers, trackers
+from . import holds, providers, trackers
 from .decisions import Wait
 
 from .journal import state_root
@@ -103,6 +103,12 @@ def held_providers(state, loaded, waits, hold_of, now):
     wanted = {_key_of_account(account): (name, reason, refs, loaded.provider_problem_value(name, "settle"))
               for account, (name, reason, refs) in found.items()}
     return cases.held(File(state), wanted, provider_keys(loaded), now)
+
+
+def _held_keys(state):
+    """The keys of the open problems of held providers."""
+    held = set(holds.providers_held(state).values())
+    return {problem.key for problem in open_problems(state) if problem.name in held}
 
 
 def open_problems(state):
@@ -220,4 +226,4 @@ def stepped(engine, intake, ref, outcome, now):
     if waits in ("busy", "stopping") or waits.startswith(("write held:", "write refused:", "branch busy:")):
         return
     if not (waits.startswith(("source ", "waits for facts")) or waits.endswith(" does not answer")):
-        passed(engine.state, ref, now, provider_keys(engine.loaded))
+        passed(engine.state, ref, now, _held_keys(engine.state))

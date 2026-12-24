@@ -8,8 +8,9 @@ import pytest
 
 from vataga.dispatch.application import problems as cases
 from vataga.dispatch.domain import problems as rules
-from vataga import shipped
-from vataga.engine import problems, settings
+from vataga import cli, shipped
+from vataga.engine import holds, inbox, problems, settings
+from vataga.engine.journal import state_root
 from vataga.engine.decisions import Wait
 from vataga.engine.run import Outcome
 
@@ -796,3 +797,91 @@ def test_the_problem_of_a_provider_is_shown_by_its_own_table(tmp_path, reason, s
     problems.show_by(tmp_path, loaded_with(tmp_path, NOUS), at(3))
 
     assert [found.name for found in problems.visible(tmp_path, "inbox")] == shown
+
+
+# ---- the release of a hold from the row of its problem
+
+SHARED = NOUS + 'account = "me"\n[providers.backup]\nkind = "api_key"\nbudget = 10\nspent = 0\naccount = "me"\n' \
+    + '[providers.laptop]\nkind = "api_key"\nbudget = 10\nspent = 0\n'
+
+
+def hold_models(state, loaded, *models):
+    for model in models:
+        holds.hold(state, loaded, model, {"kind": "auth", "scope": "model" if ":" in model else "provider", "detail": "401"}, "h", NOON)
+
+
+def wait_for_nous(state, key):
+    problems.wait(state, key, "service", "nous", "the login is refused", "sp-1", NOON, 600)
+
+
+def refused_login(tmp_path):
+    """The problem of the account `me`, its two providers held, and a hold of another account beside it; the daemon to answer through."""
+    loaded = loaded_with(tmp_path, SHARED)
+    hold_models(tmp_path, loaded, "nous:solar", "backup", "laptop")
+    wait_for_nous(tmp_path, "service:me")
+    daemon = SimpleNamespace(state=tmp_path, loaded=loaded, inbox_changed=False)
+    [found] = problems.open_problems(tmp_path)
+    return daemon, inbox.problem_qid(found)
+
+
+def held_keys(state):
+    return [one.key for one in holds.all_holds(state, NOON)]
+
+
+def test_the_row_of_a_held_provider_offers_release_and_of_another_service_only_seen(tmp_path):
+    loaded = loaded_with(tmp_path, NOUS)
+    hold_models(tmp_path, loaded, "nous:solar")
+    for key, name in (("service:nous", "nous"), (GITHUB, "github")):
+        problems.wait(tmp_path, key, "service", name, "the login is refused", "demo#1", NOON, 600)
+    problems.show(tmp_path, lambda problem: {"inbox": 0}, NOON)
+
+    rows = {row.title: row.options for row in inbox.problem_items(tmp_path, "inbox")}
+
+    assert rows == {"nous": ["release", "seen"], "github": ["seen"]}
+
+
+def test_release_lets_go_the_holds_of_every_provider_of_the_account(tmp_path):
+    daemon, qid = refused_login(tmp_path)
+
+    inbox.answerer_of(qid)(daemon, qid, "release", None)
+
+    assert held_keys(tmp_path) == ["laptop"] and daemon.inbox_changed
+    problems.held_providers(tmp_path, daemon.loaded, [("sp-1", ["nous:solar"])], lambda model: holds.held(tmp_path, model, NOON), at(5))
+    assert problems.open_problems(tmp_path) == []
+
+
+def test_release_of_an_earlier_problem_keeps_the_holds(tmp_path):
+    daemon, qid = refused_login(tmp_path)
+    problems.answered(tmp_path, "service:me", at(1))
+    problems.wait(tmp_path, "service:me", "service", "nous", "rate limited", "sp-1", at(1000), 600)
+
+    with pytest.raises(inbox.AnswerError, match="already answered"):
+        inbox.answer_problem(daemon, qid, "release")
+
+    assert held_keys(tmp_path) == ["backup", "laptop", "nous:solar"]
+
+
+def test_release_is_no_option_of_a_problem_with_no_hold(tmp_path):
+    wait(tmp_path, "sp-1")
+    [found] = problems.open_problems(tmp_path)
+    daemon = SimpleNamespace(state=tmp_path, loaded=loaded_with(tmp_path, NOUS), inbox_changed=False)
+
+    with pytest.raises(inbox.BadOption) as refused:
+        inbox.answer_problem(daemon, inbox.problem_qid(found), "release")
+
+    assert refused.value.options == ["seen"]
+
+
+def test_the_command_releases_the_holds_of_a_problem(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    state = state_root()
+    loaded = loaded_with(tmp_path, NOUS)
+    hold_models(state, loaded, "nous:solar")
+    wait_for_nous(state, "service:nous")
+    [found] = problems.open_problems(state)
+
+    code = cli.run_engine_answer(SimpleNamespace(reference=inbox.problem_qid(found), config=tmp_path / "machine.toml",
+                                                 option="release", text=None, words=None))
+
+    assert code == 0, capsys.readouterr().err
+    assert held_keys(state) == []

@@ -155,6 +155,11 @@ def release(state, key):
     return True
 
 
+def providers_held(state):
+    """`{key: provider}` of every key kept, in force or not."""
+    return {key: key.partition(":")[0] for key in _read(_path(state))}
+
+
 def all_holds(state, now_):
     """Every hold in force, by key."""
     found = [_of(key, row) for key, row in sorted(_read(_path(state)).items())]

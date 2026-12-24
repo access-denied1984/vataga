@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
 from vataga.engine import daemon, inbox, providers, run
+from vataga.engine.journal import Journal as JournalFile
 from vataga.engine.journal import state_root
 
 DAEMON = {"asked": "newer runs", "options": {}, "head": None, "source": "daemon"}
@@ -85,3 +86,33 @@ def test_the_daemon_looks_at_the_holds_in_the_state_folder_of_the_machine(machin
 def test_a_wait_for_held_models_names_them():
     _, pending = waiting(["nous:solar: held: limit: HTTP 429", "laptop:qwen: banned"])
     assert pending.wait["held_models"] == ["nous:solar"]
+
+
+def test_a_notice_of_a_hold_an_earlier_engine_left_open_is_closed(machine):  # noqa: F811
+    notices = JournalFile(REPOSITORY, 0, machine.state)
+    for entry in (DAEMON, HOLD):
+        notices.append(entry)
+
+    machine.daemon().close_hold_notices(REPOSITORY, machine.state)
+
+    assert inbox.open_ask_of(notices.read(), "hold:nous") is None
+    assert inbox.open_ask_of(notices.read()) is not None
+
+
+def test_a_repository_whose_journals_cannot_be_read_does_not_stop_the_problems_of_another(machine, monkeypatch):  # noqa: F811
+    lines, looked = [], []
+    found = machine.daemon()
+    found.log = lines.append
+    monkeypatch.setattr(found, "engines", lambda: {name: SimpleNamespace(state=None) for name in ("broken", "fine")})
+
+    def close(repository, state):
+        if repository == "broken":
+            raise OSError("unreadable")
+        looked.append(repository)
+
+    monkeypatch.setattr(found, "close_hold_notices", close)
+
+    found.watch_holds()
+
+    assert looked == ["fine"]
+    assert [line for line in lines if "broken" in line and "unreadable" in line]

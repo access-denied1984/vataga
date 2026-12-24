@@ -2083,10 +2083,12 @@ class Daemon:
     def watch_holds(self):
         """Once per tick: one problem of the store for each provider whose hold tasks wait for, answered when none does (ADR 0024)."""
         waits, held = [], {}
-        try:
-            for repository, engine in self.engines().items():
+        for repository, engine in self.engines().items():
+            try:
                 state = engine.state if engine.state is not None else self.state
                 self.close_hold_notices(repository, state)
+                if not holds_.all_holds(state, engine.now()):
+                    continue        # nothing is held: no journal is read
                 for reference, known in list(self.known.items()):
                     if known.repository != repository or known.ended or not self.fleet.here(reference):
                         continue
@@ -2096,6 +2098,9 @@ class Daemon:
                         for model in models:
                             if found := holds_.held(state, model, engine.now()):
                                 held[model] = found
+            except Exception as error:      # one repository that cannot be read must not stop the problems of the others
+                self.log(f"engine: {repository}: the waits for held providers were not read: {error}")
+        try:
             if problems.held_providers(self.state, self.loaded, waits, held.get, self.moment()):
                 self.inbox_changed = True
         except Exception as error:      # a problem that cannot be kept must not stop the queue
