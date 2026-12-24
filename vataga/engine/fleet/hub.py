@@ -9,12 +9,12 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
 from ...plan.domain import plan_of
-from .. import providers, settings
+from .. import problems, providers, settings
 from ..journal import Journal, state_root
 from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
@@ -152,6 +152,35 @@ class Hub:
         except UNREADABLE as error:
             daemon.log(f"fleet: the former hub is not told: {error}")
         reconcile.step(self, self.name, daemon.log)
+
+    # the problems of the runners
+
+    def runner_problems(self):
+        """ADR 0024: what the online runners reported with their latest polls, which joins the hub's own problems."""
+        reports = {}
+        for name, machine in store.machines(self.state).items():
+            if name == self.name or machine.hub or not channel.online(machine, self.loaded):
+                continue
+            found = [problem for row in machine.problems if (problem := problems.of_report(row)) is not None]
+            reports[name] = [replace(problem, waiting=tuple(ref for ref in problem.waiting if self.still_waits(ref, name)))
+                             for problem in found]
+        return reports
+
+    def still_waits(self, reference, machine):
+        """Whether the task `reference` can still wait at the runner `machine`, which does not learn that another took it: no other
+        machine holds its lease, and none recorded anything of it after the runner did."""
+        if self.holder(reference) not in (None, machine):
+            return False
+        repository, _, name = reference.rpartition("#")
+        last = {}
+        for other, root in replica.roots(self.state):
+            try:
+                entries = Journal(repository, name, root).read()
+            except (ValueError, OSError):
+                continue
+            if entries:
+                last[other or self.name] = str(entries[-1].get("at", ""))
+        return machine not in last or max(last.values()) <= last[machine]
 
     # the hub this machine replaced
 

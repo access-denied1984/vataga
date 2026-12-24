@@ -885,3 +885,79 @@ def test_the_command_releases_the_holds_of_a_problem(tmp_path, monkeypatch, caps
 
     assert code == 0, capsys.readouterr().err
     assert held_keys(state) == []
+
+
+# ---- the problems runners report
+
+def of_runner(key=GITHUB, kind="service", name="github", reason="502", seconds=0, waiting=("sp-9",)):
+    return cases.Problem(key, kind, name, reason, at(seconds), waiting=tuple(waiting))
+
+
+def reported(state, reports, seconds=0, settle=600):
+    return cases.reported(problems.File(state), reports, lambda problem: settle, at(seconds))
+
+
+def test_a_service_runners_report_is_one_problem_with_the_tasks_of_all_of_them(tmp_path):
+    reported(tmp_path, {"beta": [of_runner(seconds=30)], "gamma": [of_runner(seconds=10, waiting=("sp-7",),
+                                                                                reason="the login is refused: 401")]}, 40)
+
+    [found] = problems.open_problems(tmp_path)
+
+    assert (found.key, found.name, found.since, found.reason) == (GITHUB, "github", at(10), "the login is refused: 401")
+    assert found.waiting == () and found.tasks == ("sp-9", "sp-7")
+
+
+@pytest.mark.parametrize("kind", ["machine", "engine", "settings"])
+def test_a_problem_of_another_kind_is_one_for_each_machine_and_names_it(tmp_path, kind):
+    one = of_runner(key="disk", kind=kind, name="disk")
+
+    reported(tmp_path, {"beta": [one], "gamma": [one]})
+
+    assert [(found.key, found.name) for found in problems.open_problems(tmp_path)] == [("disk:beta", "disk on beta"),
+                                                                                      ("disk:gamma", "disk on gamma")]
+
+
+def test_a_problem_no_runner_reports_any_more_is_answered(tmp_path):
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    assert reported(tmp_path, {}, 10)
+
+    assert problems.open_problems(tmp_path) == []
+    assert stored(tmp_path)[GITHUB]["answered_at"] == at(10).isoformat()
+
+
+def test_what_answers_here_does_not_close_the_problem_a_runner_still_reports(tmp_path):
+    wait(tmp_path, "sp-1")
+    reported(tmp_path, {"beta": [of_runner(seconds=5)]}, 5)
+
+    problems.answered(tmp_path, GITHUB, at(10))
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.waiting, found.tasks) == (NOON, (), ("sp-9",))
+
+
+def test_a_problem_here_stays_when_the_runner_stops_reporting_it(tmp_path):
+    wait(tmp_path, "sp-1", reason="timeout")
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    reported(tmp_path, {}, 10)
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.reason, found.tasks) == ("timeout", ("sp-1",))
+
+
+@pytest.mark.parametrize("after, since, shown", [(599, 0, {"queue": NOON.isoformat()}), (600, 700, {})])
+def test_a_report_within_settle_is_the_same_problem(tmp_path, after, since, shown):
+    reported(tmp_path, {"beta": [of_runner()]})
+    problems.show(tmp_path, lambda problem: {"queue": 0}, NOON)
+    reported(tmp_path, {}, 100)
+
+    reported(tmp_path, {"beta": [of_runner(seconds=700)]}, 100 + after)
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.shown) == (at(since), shown)
+
+
+def test_the_same_report_again_changes_nothing(tmp_path):
+    assert reported(tmp_path, {"beta": [of_runner()]})
+    assert not reported(tmp_path, {"beta": [of_runner()]}, 10)

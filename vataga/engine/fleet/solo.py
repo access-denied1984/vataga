@@ -11,6 +11,7 @@ class Solo:
     def discovers(self, repository): return True
     def root_of(self, reference): return None
     def notifies(self): return True
+    def runner_problems(self): return {}
     def tick(self, daemon): pass
     def start(self, daemon): pass
     def stop(self): pass

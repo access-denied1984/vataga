@@ -18,7 +18,7 @@ Feature: A service that does not answer
       When GitHub answers for a minute and then does not answer for an hour
       Then the owner's phone got no other message
 
-    @target @task-1472
+    @task-1472
     Scenario: A problem of a runner is shown on the hub
       Given a hub and a runner "beta" whose provider refuses its login
       When a task of "beta" waits for that provider

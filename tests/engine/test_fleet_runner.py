@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine.test_daemon import Held, Machine
-from vataga.engine import daemon as daemon_, refs
+from vataga.engine import daemon as daemon_, holds, problems, refs
 from vataga.engine.fleet import begun, clock, keys, runner as runner_
 from vataga.engine.fleet.ports import Hold
 from vataga.engine.journal import Journal
@@ -715,3 +715,65 @@ def test_capabilities_local_external_unchanged(world, hub):
     providers.record_check(world.machine.state, "p2", "http://localhost:1234",
                            SimpleNamespace(up=True, reason="ok"), datetime(2026, 1, 1, tzinfo=timezone.utc))
     assert local_reported(world, hub) == {"p2": {"up": True, "at": "2026-01-01T00:00:00+00:00"}}
+
+
+# the problems a runner reports with its poll (ADR 0024)
+
+def held_task(world, number=1, ends=()):
+    """The journal of a task of this machine that waits for claude, whose login is refused."""
+    holds.hold(world.machine.state, world.daemon().loaded, "claude:sonnet", {"kind": "auth", "detail": "401"}, "h1", datetime.now(timezone.utc))
+    journal = Journal(REPOSITORY, number, world.machine.state)
+    journal.append({"waiting": "work", "waiting_for": "pool", "held_models": ["claude:sonnet"], "reason": "held", "source": "engine"})
+    for entry in ends:
+        journal.append(entry)
+
+
+def reported_by(daemon):
+    daemon.watch_holds()
+    daemon.fleet.publish(daemon)
+    return daemon.fleet.snapshot["problems"]
+
+
+def test_the_poll_reports_the_open_problems_of_the_runner(world, hub):
+    daemon = world.daemon()
+    since = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    problems.wait(world.machine.state, "service:github", "service", "github", "502", f"{REPOSITORY}#1", since, 600)
+    problems.wait(world.machine.state, "service:gone", "service", "gone", "502", f"{REPOSITORY}#2", since, 600)
+    problems.answered(world.machine.state, "service:gone", since)
+    daemon.fleet.publish(daemon)
+    daemon.fleet.start(daemon)
+
+    until(daemon, lambda: hub.polls)
+
+    assert hub.polls[0][1]["problems"] == [{"key": "service:github", "kind": "service", "name": "github", "reason": "502",
+                                            "since": since.isoformat(), "waiting": [f"{REPOSITORY}#1"], "repair": None}]
+
+
+def test_a_pulled_task_that_waits_for_a_held_provider_is_reported(world):
+    with world.machine.engine_file.open("a") as file:
+        file.write('core = "pull"\n')       # the table of the repository is the last one
+    held_task(world)
+
+    [found] = reported_by(world.daemon())
+
+    assert (found["key"], found["waiting"]) == ("service:claude", [f"{REPOSITORY}#1"])
+    assert found["reason"].startswith("the login is refused")
+
+
+def test_a_pulled_task_that_ended_waits_for_no_provider(world):
+    with world.machine.engine_file.open("a") as file:
+        file.write('core = "pull"\n')
+    held_task(world, ends=[{"ended": "stopped", "source": "engine"}, {"step": "cleanup", "result": "ok", "source": "engine"}])
+
+    assert reported_by(world.daemon()) == []
+
+
+def test_a_runner_that_was_a_hub_forgets_what_runners_reported_to_it(world):
+    since = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    problems.cases.reported(problems.File(world.machine.state), {"gamma": [problems.cases.Problem(
+        "service:github", "service", "github", "502", since, waiting=(f"{REPOSITORY}#1",))]}, lambda problem: 600, since)
+    daemon = world.daemon()
+
+    daemon.show_problems()
+
+    assert problems.open_problems(world.machine.state) == []

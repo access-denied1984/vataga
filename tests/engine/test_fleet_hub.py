@@ -1,4 +1,5 @@
 """The hub machine places the tasks of the repositories only it runs on itself: no lease, no runner."""
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from tests.engine import held_leases
 from vataga.engine.fleet import placement, replica, store
 from vataga.engine.fleet.hub import Hub
 from vataga.engine.fleet.ports import Here, Hold
+from vataga.engine.journal import Journal
 from vataga.engine.writes import context, ledger
 
 REF = f"{REPOSITORY}#1"
@@ -134,10 +136,10 @@ class FakeRunner:
         self.caps, self.slots = CAPS if caps is None else caps, slots
         store.save_machine(self.state, store.Machine(name, "synthetic", store.now_text(), None))
 
-    def poll(self):
-        from datetime import datetime, timezone
+    def poll(self, problems=()):
         from vataga.engine.fleet import channel
-        channel.heartbeat(self.state, self.name, "synthetic", {"slots_free": self.slots, "slots_total": 1, "capabilities": self.caps},
+        channel.heartbeat(self.state, self.name, "synthetic", {"slots_free": self.slots, "slots_total": 1, "capabilities": self.caps,
+                                                               "problems": list(problems)},
                           datetime.now(timezone.utc))
 
 
@@ -389,3 +391,118 @@ def test_after_every_step_passed_the_whole_task_counts_too(machine, caps):
 def test_with_no_passed_step_whole_task_counts_for_answers_and_excursions(machine):
     found, engine, ref = sized(machine, ["s", "m"], caps=NO_SONNET)
     assert lacking(found) == "worker"
+
+
+# the problems the runners report with their polls (ADR 0024)
+
+def problem_row(machine, **fields):
+    since = datetime.fromtimestamp(machine.time, timezone.utc).isoformat()
+    return {"key": "service:claude", "kind": "service", "name": "claude", "reason": "the login is refused: 401",
+            "since": since, "waiting": [REF], "repair": None, **fields}
+
+
+def answered_problems(found):
+    from vataga.engine import api
+    status, rows = api.ROUTES[("GET", "/api/problems")](SimpleNamespace(daemon=found), {}, {}, b"")
+    assert status == 200
+    return rows
+
+
+def turned(found):
+    """The part of a hub's turn that takes the reports of its runners and shows the problems."""
+    found.show_problems()
+    return answered_problems(found)
+
+
+def test_a_problem_of_a_runner_is_answered_by_the_hub(machine):
+    found = machine.daemon()
+    FakeRunner(machine).poll([problem_row(machine)])
+
+    assert turned(found) == [problem_row(machine)]
+
+
+def test_a_service_account_is_one_row_for_all_machines_and_the_other_kinds_name_their_machine(machine):
+    found = machine.daemon()
+    other = f"{REPOSITORY}#2"
+    disk = problem_row(machine, key="disk", kind="machine", name="disk", reason="full", waiting=[])
+    FakeRunner(machine).poll([problem_row(machine), disk | {"waiting": [REF]}])
+    FakeRunner(machine, "gamma").poll([problem_row(machine, waiting=[other])])
+
+    rows = turned(found)
+
+    assert [(row["name"], row["waiting"]) for row in rows] == [("disk on beta", [REF]), ("claude", [REF, other])]
+
+
+def test_the_hub_applies_its_show_to_a_problem_of_a_runner(machine):
+    machine.set(HUB + '[sources.default]\nshow_login = { queue = 60 }\n')
+    found = machine.daemon()
+    FakeRunner(machine).poll([problem_row(machine)])
+    assert turned(found) == []
+
+    machine.time += 60
+
+    assert [row["name"] for row in turned(found)] == ["claude"]
+
+
+def test_a_runner_that_went_offline_reports_no_problem(machine):
+    from vataga.engine.fleet import channel
+    found = machine.daemon()
+    FakeRunner(machine).poll([problem_row(machine)])
+    assert turned(found)
+
+    channel.SEEN["beta"] -= 100000
+
+    assert turned(found) == []
+
+
+def test_a_task_another_machine_holds_waits_for_no_runner_any_more(machine):
+    machine.set('core = "pull"\n' + HUB)
+    found = machine.daemon()
+    FakeRunner(machine).poll([problem_row(machine)])
+    assert turned(found)
+
+    held_leases.hold(machine.state, REF, "gamma")
+
+    assert turned(found) == []
+
+
+def test_a_task_another_machine_ran_later_waits_for_no_runner_any_more(machine):
+    found = machine.daemon()
+    FakeRunner(machine).poll([problem_row(machine)])
+    journal = Journal(REPOSITORY, 1, replica.root_of(machine.state, "beta"))
+    journal.path.parent.mkdir(parents=True)
+    journal.path.write_text('{"waiting": "work", "at": "2026-01-01T00:00:00+00:00"}\n')
+    assert turned(found)
+
+    machine.journal(1).path.parent.mkdir(parents=True, exist_ok=True)
+    machine.journal(1).path.write_text('{"step": "work", "at": "2026-01-02T00:00:00+00:00"}\n')
+
+    assert turned(found) == []
+
+
+@pytest.mark.parametrize("row", [None, "x", {}, {"key": 1}, {"since": "no time"}, {"since": "2026-01-01T00:00:00"},
+                                 {"waiting": "x"}, {"waiting": [1]}, {"repair": 1}])
+def test_a_report_that_is_no_problem_is_left_out(machine, row):
+    found = machine.daemon()
+    FakeRunner(machine).poll([problem_row(machine, **row) if isinstance(row, dict) and row else row, problem_row(machine, key="service:other")])
+
+    assert [one["key"] for one in turned(found)] == ["service:other"]
+
+
+def test_settings_that_do_not_load_on_a_runner_are_a_row_of_the_inbox_and_anew_after_they_load(machine):
+    from vataga.engine import inbox
+    found = machine.daemon()
+    broken = problem_row(machine, key=f"settings:{REPOSITORY}", kind="settings", name=REPOSITORY, reason="no such key", waiting=[])
+    beta = FakeRunner(machine)
+    beta.poll([broken])
+    assert [row["name"] for row in turned(found)] == [f"{REPOSITORY} on beta"]
+    [item] = inbox.problem_items(machine.state, "inbox")
+    assert item.reference == f"{REPOSITORY}#0"
+    beta.poll([])
+    assert turned(found) == []
+
+    machine.time += 1
+    beta.poll([broken | {"since": datetime.fromtimestamp(machine.time, timezone.utc).isoformat()}])
+
+    [row] = turned(found)
+    assert row["since"] == datetime.fromtimestamp(machine.time, timezone.utc).isoformat()
