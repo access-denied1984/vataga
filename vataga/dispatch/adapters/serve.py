@@ -414,7 +414,7 @@ class Core:
     def wait_for_the_queue(self):
         """A task not begun was ready by what the old settings listed: it waits until a pass under the new ones lists it. A runner makes no
         pass, so its tasks are its hub's to choose."""
-        if self.remote:
+        if self.remote or self.store is None:       # no store: a core not started has made nothing ready
             return
         for item in self.store.ready():
             if item.repository not in self.pulled or self.begun(item.reference):
