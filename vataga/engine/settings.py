@@ -411,9 +411,7 @@ SPEC = Table({
         "poll_wait": Leaf("int", minimum=1, own=True),
         "retry_wait": Leaf("int", minimum=1, own=True),
         "request_timeout": Leaf("int", minimum=1, own=True),
-        "lease_ttl": Leaf("int", minimum=10),
-        "on_lost": Leaf("str", enum=("ask", "wait")),
-        "fallback": Leaf("str", enum=("own", "none", "all"), own=True),
+        "lease_ttl": Leaf("int", minimum=10, description="The old name of `lease.ttl`, read as it while it is set."),
         "follow": Leaf("bool", own=True),
         "join_code_ttl": Leaf("int", minimum=60),
         "update_requires_checks": Leaf("bool"),
@@ -1050,6 +1048,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
         elif key == "chat_send" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: a chat message is a turn of the adapter's own run; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif path == "hub" and key in ("on_lost", "fallback"):
+            raise SettingsError(f"{file}: {here} is gone: a lease that expires returns its task", here, toml_key(found))
         elif moved(here):
             raise SettingsError(f"{file}: {here} moved to {moved(here)}", here, toml_key(found))
         elif here.endswith("findings.queue_at_once"):
@@ -1644,6 +1644,7 @@ class Settings:
         self.check_answered_by()
         self.check_no_progress_roles()
         self.check_pulled()
+        self.check_runners_pull()
         self.check_budgets()
         self.check_rules()
         self.check_role_effort()
@@ -1769,16 +1770,24 @@ class Settings:
                 self.fail(path, f"names the tool {parts[3]!r}, which is not one of {', '.join(TOOLS)}")
 
     def check_pulled(self):
-        """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
-        never hold one repository."""
+        """A pulled repository is handed over (`engine = "new"`)."""
         for repository in self.names("repositories"):
             path = f"repositories.{repository}.core"
             if self.values.get(path, (None,))[0] != PULLED:
                 continue
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
-            if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
-                self.fail(path, f'= "{PULLED}" needs the leases of the hub', repository)
+
+    def check_runners_pull(self):
+        """On a hub a runner is on only for a pulled repository: it takes its tasks under a lease, from the core's store."""
+        if not self.value("hub.port") or self.value("hub.url"):
+            return
+        hub_name = machine_name(self)
+        for repository in self.names("repositories"):
+            path = f"repositories.{repository}.on"
+            if any(name != hub_name for name in self.value(path) or ()) and not pulled(self, repository):
+                raise SettingsError(f'{self.where(path)}: {path}: a runner takes tasks only of a repository that says core = "{PULLED}"',
+                                    path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
     def check_budgets(self):
         """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""
@@ -2177,6 +2186,8 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
                 raise SettingsError(f"{file}: {path} is this machine's own key; the hub may not send it", path, key)
             values[path] = (value, layer)
             history.setdefault(path, []).append((layer, value))
+    if "hub.lease_ttl" in values and values["lease.ttl"][1] == SHIPPED:
+        values["lease.ttl"] = values["hub.lease_ttl"]
     from .fleet import known        # the fleet package imports settings
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,

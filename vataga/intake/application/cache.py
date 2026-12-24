@@ -50,3 +50,9 @@ def facts_of(store, reference: str) -> dict | None:
     if not keys:
         return None
     return {key.text(): entry.value for key in keys if (entry := store.entry(key)) is not None}
+
+
+def task_of(store, number: int):
+    """What the cache holds of the tracker's task `number`, however old; None when it was not read."""
+    entry = store.entry(Key("tracker", "task", (number,)))
+    return None if entry is None else entry.value

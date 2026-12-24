@@ -8,11 +8,10 @@ from datetime import datetime, timezone
 
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, daemon, epics, pin, run
+from vataga.engine import application, daemon, epics, inbox, pin, run
 from vataga.engine.agent import RUNNING
 from vataga.engine.journal import Journal
-from tests.product.real_git import SHARED, commit, git
-from tests.product.steps import target_taken_in_steps as real_git_steps
+from tests.product.steps import target_taken_in_steps as conflict_steps
 from tests.product.steps.workflow_steps import journal as journal_of_task, step_until_it_waits
 from tests.product.update_world import UpdateWorld
 from tests.product.world import REPOSITORY as EPIC_REPOSITORY
@@ -36,6 +35,7 @@ def journal(world, number=1):
 
 def until_it_waits(world, number=1, done=lambda: False):
     """Turns of the daemon, each past the poll interval, every run ended, until the journal stops growing (or `done()`)."""
+    # Daemon acceptance: bounded condition waits, not sleeps; test_what_holds_a_task tests the hold rule.
     quiet, size = 0, -1
     for _ in range(200):
         world.advance(world.poll_interval + 1)
@@ -114,6 +114,84 @@ def _waits(scene):
     waits_for_repair(scene.update)
 
 
+# ---- a repository that wants to be asked
+
+ASK = "step failed"
+ASKS = f"""
+[workflows.task.interrupts."step fails"]
+to = "{ASK}"
+[workflows.task.nodes."wait for repair"]
+disabled = true
+[workflows.task.nodes."{ASK}"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+[workflows.task.edges."{ASK}: stop"]
+from = "{ASK}"
+to = "stop"
+"""
+TO_THE_ORCHESTRATOR = f"""
+[workflows.task.edges."{ASK}: orchestrator"]
+from = "{ASK}"
+to = "orchestrator"
+when = "role_answers('{ASK}') && visits('{ASK}') < 2"
+"""
+
+
+@given('the settings lead the interrupt "step fails" of the workflow task to an ask')
+def _asks(scene):
+    world_of(scene, engine_extra=ASKS)
+
+
+@given('the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers')
+def _asks_the_orchestrator(scene):
+    world_of(scene, engine_extra=ASKS + TO_THE_ORCHESTRATOR, repository_extra='questions = {answered_by = "orchestrator"}\n')
+
+
+def orchestrator_starts(world):
+    return [handle for role, number, handle in world.agent.starts if role == "orchestrator" and number == 1]
+
+
+@given("the orchestrator cannot be started")
+def _cannot_start(scene, monkeypatch):
+    agent = scene.update.agent
+    start, scene.refused_starts = agent.start, []
+
+    def refusing(spec, handle=None, **options):
+        if spec.role != "orchestrator":
+            return start(spec, handle=handle, **options)
+        scene.refused_starts.append(handle)
+        raise RuntimeError("no orchestrator")
+    monkeypatch.setattr(agent, "start", refusing)
+
+
+@given(parsers.parse('the step "{step}" of task 1 raised 3 times and works again'))
+def _raised_and_works(scene, monkeypatch, step):
+    world = scene.update
+    broken(scene, monkeypatch, step)
+    until_it_waits(world, done=lambda: bool(orchestrator_starts(world)))
+    assert failed_runs(world, step) == 3 and orchestrator_starts(world), journal(world).read()
+    scene.works = True
+
+
+def orchestrator_answers(scene, option):
+    """The run of the orchestrator that is going ends with `option`."""
+    world = scene.update
+    [handle] = orchestrator_starts(world)
+    world.agent.results[handle] = {"verdict": "answer", "data": {"option": option, "text": "try it again"}, "session": "s"}
+    world.agent.finish(handle)
+    until_it_waits(world, done=lambda: passed(world, "push"))
+
+
+@then("the inbox holds that ask of task 1 once")
+def _holds_the_ask(scene):
+    entries = journal(scene.update).read()
+    assert [e["asked"] for e in inbox.open_asks(entries)] == [ASK], entries
+    assert not [e for e in entries if "repair" in e], entries
+    if hasattr(scene, "refused_starts"):
+        assert len(scene.refused_starts) == 1, entries
+
+
 # ---- a slot
 
 @given("one task may run at a time")
@@ -162,6 +240,7 @@ def worker_starts(world):
 @given(parsers.parse("task 1 waits for repair after its worker was lost {count:d} times"))
 def _waits_after_losses(scene, monkeypatch, count):
     world = world_of(scene)
+    # Daemon acceptance uses bounded condition waits; test_what_holds_a_task tests the hold rule directly.
     lost = set()
     monkeypatch.setattr(world.agent, "lost", lambda handle: "process gone" if handle in lost else None)
     for _ in range(200):
@@ -219,12 +298,23 @@ def _an_hour(scene):
     until_it_waits(world, done=lambda: passed(world, "push"))
 
 
+@when(parsers.parse('the owner answers task 1 with "{option}"'))
+def _owner_answers(scene, option):
+    world = scene.update
+    inbox.answer_task(world.engine("alpha"), world.ref("alpha", 1), option)
+
+    def stepped():      # the clock stands still: only the answer can bring the next try
+        world.tick()
+        return passed(world, "push")
+    world.wait_until(stepped, what="the try the owner asked for")
+
+
 @then('the step "push" of task 1 passes')
 def _push_passes(scene):
     assert passed(scene.update, "push"), journal(scene.update).read()
 
 
-# ---- a conflict, over a real git
+# ---- a conflict, over the fake git
 
 EPIC = f"{EPIC_REPOSITORY}#epic-9"
 
@@ -239,20 +329,13 @@ def epic_questions(scene):
 
 @given("the epic branch and the target change the same line")
 def _epic_conflicts(scene):
-    real_git_steps.real(scene, 'epic_branch = true\nenabled_workflows = ["task", "epic"]\n')
+    conflict_steps.scripted(scene, 'epic_branch = true\nenabled_workflows = ["task", "epic"]\n')
     step_until_it_waits(scene, EPIC)        # the epic branch is made; the epic waits for its members
-    engine, repository = scene.ctx.engine, scene.repository
-    branch = epics.pair(engine, "9")[1]
-    git(repository.other, "fetch", "-q", "origin")
-    git(repository.other, "checkout", "-q", "-B", "delivered", f"origin/{branch}")
-    commit(repository.other, SHARED, "of the epic\n")
-    git(repository.other, "push", "-q", "origin", f"HEAD:{branch}")
-    git(repository.other, "checkout", "-q", "main")
-    repository.move_target(SHARED)
-    git(repository.work, "fetch", "-q", "origin")      # the engine asks its own checkout what a head holds
+    branch = epics.pair(scene.ctx.engine, "9")[1]
+    scene.ctx.world.move_target()
     for number in (1, 2):       # what `epics.members_in` reads
         journal_of_task(scene.ctx, number).append({"step": "merge", "result": "ok", "head": f"head-{number}", "source": "engine",
-                                                    "data": {"target": branch, "merged": repository.head(branch)}})
+                                                    "data": {"target": branch, "merged": scene.ctx.world.remote[branch]}})
 
 
 @given('the owner answers "retry" to the conflict and nobody mends it')
@@ -278,14 +361,16 @@ def _asked_again(scene):
 
 @given(parsers.parse("the worker of task 1 does not finish the merge in its first {count:d} runs for it"))
 def _does_not_finish(scene, count):
+    world, agent = scene.ctx.world, scene.ctx.engine.agent
     left_open = []
 
     def act(folder, run_):
-        if git(folder, "diff", "--name-only", "--diff-filter=U") and len(left_open) < count:
+        branch = world.worktrees[folder]
+        if branch in world.unresolved and len(left_open) < count:
             left_open.append(run_)
-        else:
-            real_git_steps.work(scene, folder, run_, 1)
-    scene.ctx.engine.agent.acts[("worker", 1)] = [act]
+            world.made[branch] = world.unresolved[branch]      # the fake commits for a run that is done: taken back, the merge stays open
+    agent.acts[("worker", 1)] = [act]
+    agent.effects[("worker", 1, 0)] = lambda world: world.move_target()      # the target moves while the first run writes the line
 
 
 @then(parsers.parse("the worker of task 1 was run {count:d} times for the conflict"))
@@ -293,4 +378,5 @@ def _conflict_runs(scene, count):
     entries = journal_of_task(scene.ctx).read()
     assert len([e for e in entries if e.get("started") == "worker" and e.get("handle") and e.get("via") == "conflict"]) == count, entries
     assert not [e for e in entries if "repair" in e], entries
-    assert not git(scene.repository.adapter.worktree_of(real_git_steps.branch(1)), "diff", "--name-only", "--diff-filter=U")
+    [branch] = scene.ctx.world.unresolved       # the one merge that was left with a conflict
+    assert not scene.ctx.engine.git.conflict(branch), entries

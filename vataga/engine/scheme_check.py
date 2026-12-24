@@ -17,8 +17,9 @@ RUNS = ("role", "action", "command")      # the node kinds that run a step
 VIRTUAL = ("xor", "wait", "fork", "join")      # the node kinds the token passes or holds at without a step
 ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
 APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
-# what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
+# the facts that say how often a step failed: an interrupt that reads one says what a failure does
 FAILURE_COUNTS = frozenset({"failures_in_row", "aborts_in_row"})
+# what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
 JOURNAL_ALONE = FAILURE_COUNTS | {"failure_cause", "failure_age", "failed_on", "words_in_row", "engine_commit"}
 
 
@@ -482,13 +483,18 @@ def _stands_for(edge, ask):
                                     for e in _walk(expr))
 
 
-def _needs_stands(expr, ask):
-    """Whether `expr` can hold only while `stands(<ask>)` holds: the call itself, either side of `&&`, both sides of `||`."""
+def _needs_call(expr, name, args):
+    """Whether `expr` can hold only while `<name>(<args>)` holds: the call itself, either side of `&&`, both sides of `||`."""
     if isinstance(expr, cel.And):
-        return _needs_stands(expr.left, ask) or _needs_stands(expr.right, ask)
+        return _needs_call(expr.left, name, args) or _needs_call(expr.right, name, args)
     if isinstance(expr, cel.Or):
-        return _needs_stands(expr.left, ask) and _needs_stands(expr.right, ask)
-    return isinstance(expr, cel.Call) and expr.name == "stands" and any(isinstance(a, cel.Lit) and a.value == ask for a in expr.args)
+        return _needs_call(expr.left, name, args) and _needs_call(expr.right, name, args)
+    return isinstance(expr, cel.Call) and expr.name == name and [a.value for a in expr.args if isinstance(a, cel.Lit)] == list(args)
+
+
+def _goes_back(scheme, edge, guard):
+    """Whether `edge` only returns the answering role's answer to the node that asked: it opens no path that node does not have itself."""
+    return answers_questions(scheme.nodes[edge.from_]) and _needs_call(guard, "came_from", (edge.from_, edge.to))
 
 
 def _dominated(scheme, ask, target):
@@ -502,7 +508,8 @@ def _dominated(scheme, ask, target):
 
 def _published_unreviewed(scheme, live, err):
     """Nothing a role wrote is published before its review. No path leads from a role that writes code to a node tagged `publishes` without
-    passing a node tagged `pr_review`, where the workflow has one; an edge whose guard needs `stands(<that node>)` to hold passes it."""
+    passing a node tagged `pr_review`, where the workflow has one; an edge whose guard needs `stands(<that node>)` to hold passes it. An answer of
+    the answering role goes back to whoever asked."""
     nodes = scheme.nodes
     reviews = {id for id, node in nodes.items() if "pr_review" in node.tags}
     if not reviews:
@@ -510,7 +517,7 @@ def _published_unreviewed(scheme, live, err):
     out = {id: [node.on_limit] if node.on_limit else [] for id, node in nodes.items()}
     for e in scheme.edges:
         guard = _parsed(e.when) if e.when else None
-        if e.from_ in out and not any(_needs_stands(guard, review) for review in reviews):
+        if e.from_ in out and not any(_needs_call(guard, "stands", (review,)) for review in reviews) and not _goes_back(scheme, e, guard):
             out[e.from_].append(e.to)
     out.update({id: [] for id in reviews})
     writers = [id for id, node in nodes.items() if node.kind == "role" and not _unresolved(node, live) and live.writes_code(role_of(node, live))]
@@ -523,6 +530,13 @@ def _published_unreviewed(scheme, live, err):
 def answers_questions(node):
     """Whether `node` runs the role that answers questions before the owner."""
     return node.kind == "role" and node.role == ANSWERING
+
+
+def failure_asks(scheme):
+    """The ask nodes a `first` interrupt that reads how often a step failed leads to. Their question holds the task until it is answered,
+    `retry` of one puts the task back where it was, and it needs no edge to the answering role."""
+    return frozenset(one.to for one in scheme.interrupts if one.phase == "first" and one.to in scheme.nodes
+                     and scheme.nodes[one.to].kind == "ask" and set().union(*_names(one.when)) & FAILURE_COUNTS)
 
 
 def is_route(scheme, edge):
@@ -549,14 +563,14 @@ def _authorities(scheme, live, err):
     top = f"workflows.{scheme.name}"
     declared = getattr(live, "authorities", dict)()
     routes = [e for e in scheme.edges if is_route(scheme, e)]
-    approvals = _approvals(scheme)
+    approvals, unrouted = _approvals(scheme), failure_asks(scheme)
     for id in sorted(id for id, node in scheme.nodes.items() if node.kind == "ask"):
         if id in approvals and declared.get(id) == DECISION:
             err(f"{top}.nodes.{id}", "kind", f"questions.authorities says {id!r} is a decision, but it is an approval: a gated action names it")
         mine = [e for e in routes if e.from_ == id]
         for e in mine if id in approvals else ():
             err(f"{top}.edges.{e.id}", "to", f"{id} is an approval: no role answers it")
-        if authority(scheme, id, declared) == DECISION and routes and not mine:
+        if authority(scheme, id, declared) == DECISION and routes and not mine and id not in unrouted:
             err(f"{top}.nodes.{id}", "kind", f"the decision ask {id} has no role_answers edge to the answering role")
 
 

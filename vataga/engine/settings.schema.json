@@ -129,24 +129,8 @@
         },
         "lease_ttl": {
           "type": "integer",
-          "minimum": 10
-        },
-        "on_lost": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "ask",
-            "wait"
-          ]
-        },
-        "fallback": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "own",
-            "none",
-            "all"
-          ]
+          "minimum": 10,
+          "description": "The old name of `lease.ttl`, read as it while it is set."
         },
         "follow": {
           "type": "boolean"
@@ -3422,7 +3406,7 @@
             "notice_lines": {
               "type": "integer",
               "minimum": 1,
-              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+              "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
             },
             "outcomes": {
               "type": "object",
@@ -4289,7 +4273,7 @@
               "notice_lines": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+                "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
               },
               "outcomes": {
                 "type": "object",

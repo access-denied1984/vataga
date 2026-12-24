@@ -28,14 +28,13 @@ from .rounds import begun, last_ended, stopped_round
 from .vocabulary import HELD, OWNER_ACTIONS, REPIN, RESTART, RETRY, STOP
 from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
-from .fleet import asks as fleet_asks, replica, roots, store as fleet_store
+from .fleet import replica, roots
 from .writes import held as held_writes, ledger
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
 SEEN = "seen"           # the answer to a notice that lists no options of its own
-ANSWERERS = {fleet_asks.PREFIX: fleet_asks.answer}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
 
 
 class AnswerError(Exception):
@@ -478,10 +477,13 @@ def _replica_items(state, engine_of, read, loaded=None):
     held = {}       # reference -> its journals, one per machine that holds one
     for one in roots.physical(state):
         held.setdefault(one.reference, []).append(one)
-    leases = fleet_store.leases(state)
+    leases = None
     for reference, journals in sorted(held.items()):
         if (engine := engine_of(journals[0].repository)) is None:
             continue
+        if leases is None:
+            from ..dispatch.adapters import hub as leasing       # which reads the engine
+            leases = leasing.holders(state, engine.loaded)
         source = roots.selected(state, reference, journals, leases.get(reference), settings.machine_name(engine.loaded))
         if not source.machine:
             continue
@@ -496,19 +498,6 @@ def _replica_items(state, engine_of, read, loaded=None):
             rows = [row] if (row := notice_item(engine, ref, entries, read)) else []
         items += [replace(row, machine=source.machine, qid=f"{row.qid}~{source.machine}" if row.qid else "") for row in rows]
     return items
-
-
-def answerer_of(qid):
-    """The function that answers `qid` when it is a question no journal holds (`ANSWERERS`), else None."""
-    prefix, colon, _ = qid.partition(":")
-    return ANSWERERS.get(prefix) if colon else None
-
-
-def _fleet_items(state):
-    """The open questions of the hub itself (C16): each is a row of its reference, asked as `fleet:<id>`."""
-    return [Item(row["reference"], row["reference"].rpartition("#")[2], row["reference"], f"{row['kind']}: {', '.join(row['machines'])}",
-                 list(row["options"]), None, "", None, qid=f"{fleet_asks.PREFIX}:{row['id']}")
-            for row in fleet_asks.open(state)]
 
 
 def listing(state, engine_of, read=None, loaded=None):
@@ -551,7 +540,7 @@ def listing(state, engine_of, read=None, loaded=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items + _fleet_items(state) + _replica_items(state, engine_of, read, loaded)
+    return items + _replica_items(state, engine_of, read, loaded)
 
 
 def _option_lines(item):
@@ -629,8 +618,6 @@ def refuse_remote(qid):
 
 def is_open(state, qid):
     """Whether `qid` is an open question in the journal that holds it: this machine's, or the replica of its machine."""
-    if answerer_of(qid):
-        return qid.partition(":")[2] in {row["id"] for row in fleet_asks.open(state if state is not None else state_root())}
     try:
         machine, local = split_machine(qid)
     except ValueError:
@@ -733,8 +720,6 @@ def close_told(state, qid, wait):
 
 def answer_qid(engine, qid, option, text=None):
     """The one path of an answer (API, bot, CLI): recorded only when `qid` is still an open question (see `under_question`)."""
-    if answerer_of(qid):
-        raise AnswerError("answer it through the daemon's API")
     refuse_remote(qid)
     try:
         name = parse_qid(qid)[1]
@@ -839,6 +824,21 @@ def restart_task(engine, ref, keep_branch=False):
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
         journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
+    daemon.wake(engine.state, ref.text(), engine.loaded)
+
+
+def answer_task(engine, ref, option, text=None):
+    """The owner's answer to a task nothing is asked of, under its step lock: `retry` for one that waits for repair. The entry
+    `{retry: <step>}` is no result: it ends the count of failures and leaves the path of the round as it was, so the step is tried
+    at the next decision. `AnswerError` for anything else."""
+    from . import daemon        # the daemon imports this module
+    journal = journal_of(engine, ref)
+    with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+        entries = journal.read()
+        step = None if option != RETRY or open_asks(entries) else run.step_waited_for(engine, ref, entries)
+        if step is None:
+            raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
+        journal.append({RETRY: step, "source": "owner", **({"data": {"text": text}} if text else {})})
     daemon.wake(engine.state, ref.text(), engine.loaded)
 
 

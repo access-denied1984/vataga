@@ -538,6 +538,24 @@ def test_an_on_limit_is_a_path_to_the_push():
     assert published_unreviewed(t)
 
 
+def answering(when):
+    """`publishing()` whose writer may ask the answering role, which has an edge `when` to a role that publishes after it."""
+    t = publishing()
+    t["nodes"]["orchestrator"] = {"kind": "role", "role": "{setting:questions.answered_by}"}
+    t["nodes"]["second"] = {"kind": "role", "role": "reviewer", "next": "push"}
+    t["edges"]["work: ask"] = {"from": "work", "to": "orchestrator", "when": "result == 'ask_owner'"}
+    t["edges"]["orchestrator: back"] = {"from": "orchestrator", "to": "second", "when": when}
+    return t
+
+
+def test_an_answer_goes_back_only_to_the_node_that_asked():
+    assert not published_unreviewed(answering("result == 'answer' && came_from('orchestrator', 'second')"))
+
+
+def test_an_edge_of_the_answering_role_to_a_node_that_did_not_ask_is_a_path():
+    assert published_unreviewed(answering("result == 'answer'"))
+
+
 def test_a_workflow_with_no_review_node_may_push_what_a_role_wrote():
     t = publishing()
     del t["nodes"]["review"]["tags"]

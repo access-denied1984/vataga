@@ -514,7 +514,8 @@ The step first stops what is left of the run: SIGTERM, then SIGKILL at its next 
 runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit` (shipped 5)
 runs of one step in a row that ended again for a cause outside the model (lost, `too large`, `no result` or `client`; none of them a
 failure) the task waits for repair (see "A step that keeps failing"); a result of the step, or an answer of the owner, starts the count again. A result of
-another step does not. A transient error of the code host, a run its provider refused (`limit`, `unavailable`, `auth`) and a
+another step does not. A failure of a service (the code host, the tracker or the git remote: no
+connection, a timeout, a 5xx, a rate limit, a refused login), a run its provider refused (`limit`, `unavailable`, `auth`) and a
 merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
 `failures_in_row` and `aborts_in_row`.
 
@@ -555,6 +556,48 @@ back only for a task it did not name. It closes when the step of each task has a
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.
+
+### A repository that wants to be asked
+
+The shipped workflows ask nobody. A repository points the interrupt at an ask of its own, for each workflow it wants this in:
+
+```toml
+[workflows.task.interrupts."step fails"]
+to = "step failed"
+
+[workflows.task.nodes."wait for repair"]      # nothing leads to it now, and a node nothing reaches stops the load
+disabled = true
+
+[workflows.task.nodes."step failed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."step failed: stop"]    # the default edge of the ask; `retry` follows no edge
+from = "step failed"
+to = "stop"
+```
+
+The question holds the task until it is answered, also after the hour and after the engine runs another commit. `retry` puts the
+task back where it was, so the failed step is tried at once. After the owner's `retry` the failures are counted anew, and three
+more ask again. The answering role's `retry` does not end the count, so one more failure asks again. The ask must offer `retry`
+for a role to be able to answer it.
+
+To give the question to the answering role first, the repository names that role (`questions.answered_by`) and adds the route:
+
+```toml
+[repositories.<r>.questions]
+answered_by = "orchestrator"
+
+[workflows.task.edges."step failed: orchestrator"]
+from = "step failed"
+to = "orchestrator"
+when = "role_answers('step failed') && visits('step failed') < 2"
+```
+
+The question is written before the role is started, and the owner may answer it first. When the role cannot be started the owner
+has it; when the role raises, is refused, is lost, returns `failed` or escalates, or the facts of the task cannot be read, it is the
+owner's and the role is not started again for it. A `retry` of the role counts as a visit of the ask, the owner's does not.
 
 ## `agents.<a>.program` and the adapter run settings
 
@@ -909,7 +952,8 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 The routes are edges that read the settings through the facts `role_answers(node)` and `came_from(node, previous)`; the node
 `orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
 (`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>') && visits('<ask>') < 2"`), and an ask of your own added to a shipped workflow
-needs it too; without it the load stops.
+needs it too; without it the load stops. The exception is an ask a failing step leads to (see "A repository that wants to be asked"):
+it needs no route.
 
 Every route reads `visits`, which bounds how often the role is asked; past the bound the owner is asked. The load stops on a route
 that reads none. The shipped routes of an ask hold while `visits('<ask>') < 2`, those of a role's question while
@@ -947,7 +991,7 @@ published review or reply) are never sent to a role.
 `[roles.qa]` is shipped (`writes_code = false`, verdicts `pass` and `fail`, `passes = ["pass"]`, `rounds = 3`; its prompt is
 `roles/qa.md`). A task that carries the label `qa.label` is walked once the review and the checks passed: in `task` after `open PR` (also
 when the pull request exists already), in `task local` after `checks`; the node `qa gate` sends any other task straight to
-`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change, `per = ["change"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
+`yes gate`, which leads to `owner yes on merge` unless the owner's yes stands for the change (the owner's yes counts for the change and its resolutions, `per = ["change", "resolution"]`, not for the head). `qa` and `qa again` count for the head (`per = ["head"]`): a new head is walked again. The walk runs between the
 stand nodes (below), and the results of `qa` route after `stands down`.
 
 - `fail` goes back to the `worker` (the findings are in the journal's entry of the step).
@@ -1289,7 +1333,7 @@ The runner loads shipped defaults, then the hub's `fleet/<repository>.toml`, the
 
 With the fleet on, a role, a model rule or a choice fact may name a provider that another machine of the fleet reported. The hub writes the map of those providers (`{provider: {kind, models, machines}}`) to `fleet-providers.json` beside `machine.toml` and sends it in every poll answer; a runner writes it before the hub's keys. Settings load reads that file (no network); a change of it reloads the settings. A provider no machine reported is refused as before. A model of such a provider is closed on a machine that does not declare it (`provider <p> is not on this machine`).
 
-`hub.poll_wait` and `hub.retry_wait` set runner polling and retry delays in seconds; `hub.request_timeout` limits a runner’s network wait and must exceed the hub’s `hub.poll_wait` plus network latency; `hub.lease_ttl` sets the lease lifetime. `hub.on_lost` is `ask` or `wait`; `hub.fallback` is `own`, `none` or `all`; `hub.follow` controls following a hub. `hub.join_code_ttl` sets the join-code lifetime, `hub.update_requires_checks` requires checks for updates, and `hub.result_keep` sets retained results. A runner keeps each command result in `<state>/fleet/results.json` until a poll delivers it, and remembers the last `hub.result_keep` delivered ones: a command delivered again is answered with the stored result and not run. `hub.replica_batch` limits journal bytes per poll (minimum 4096); one longer line is sent alone. `hub.relay_wait` (machine's own file, at least 1) is how many seconds the hub waits for another machine's result of an owner action, and of a writer's `admit`, `settle` and `fence`. Their shipped values are in `defaults.toml`.
+`hub.poll_wait` and `hub.retry_wait` set runner polling and retry delays in seconds; `hub.request_timeout` limits a runner’s network wait and must exceed the hub’s `hub.poll_wait` plus network latency; `lease.ttl` sets the lease lifetime (`hub.lease_ttl`, its old name, is read as it while it is set). `hub.follow` controls following a hub. `hub.join_code_ttl` sets the join-code lifetime, `hub.update_requires_checks` requires checks for updates, and `hub.result_keep` sets retained results. A runner keeps each command result in `<state>/fleet/results.json` until a poll delivers it, and remembers the last `hub.result_keep` delivered ones: a command delivered again is answered with the stored result and not run. `hub.replica_batch` limits journal bytes per poll (minimum 4096); one longer line is sent alone. `hub.relay_wait` (machine's own file, at least 1) is how many seconds the hub waits for another machine's result of an owner action, and of a writer's `admit`, `settle` and `fence`. Their shipped values are in `defaults.toml`.
 
 Stop, restart and repin of a task leased to another machine go to that machine, and the answer is what it answers. An offline machine gives 409 and nothing is sent. With no result within `hub.relay_wait` the answer is 202 `{"command": id, "state": "sent"}`; `GET /api/commands/{id}` then gives `{"state": "sent"}` or `{"state": "done", "status", "body"}`.
 

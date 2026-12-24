@@ -55,7 +55,7 @@ def switch(server, machine, name, wanted, expected=None, repository=REPOSITORY, 
 
 
 def test_on_and_off_round_trip(machine, server):
-    allow(machine, server, 'machines = ["alpha", "beta"]\n')
+    allow(machine, server, 'core = "pull"\nmachines = ["alpha", "beta"]\n')
     status, row = switch(server, machine, "beta", True)
     assert status == 200 and row["name"] == "beta" and row["repositories"][REPOSITORY] == {"may": True, "on": True}
     assert on(machine) == ["alpha", "beta"]         # the hub was on while `on` was unset, and stays on
@@ -64,6 +64,12 @@ def test_on_and_off_round_trip(machine, server):
     assert on(machine) == ["alpha"]
     assert switch(server, machine, "alpha", False)[0] == 200 and on(machine) == []
     assert switch(server, machine, "alpha", True)[0] == 200 and on(machine) == ["alpha"]
+
+
+def test_a_runner_is_not_switched_on_for_a_repository_that_is_not_pulled(machine, server):
+    allow(machine, server, 'machines = ["alpha", "beta"]\n')
+    status, found = switch(server, machine, "beta", True)
+    assert status == 400 and 'core = "pull"' in found["error"] and on(machine) is None
 
 
 def test_a_repository_name_with_a_slash_is_url_encoded(machine, server):

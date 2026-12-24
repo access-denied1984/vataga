@@ -46,11 +46,14 @@ def part(ctx, role="reviewer", folder=None):
     return run.check_text(ctx, role, run.check_selection(ctx, role, folder or ctx.loaded.files[settings.MACHINE].parent))
 
 
-# the reviewer gets the walk check instead of its question check, so its `invalid question` edge has no result to follow (it never fires)
+# the reviewer gets the walk check instead of its question check, so its `invalid question` edges have no result to follow (they never fire)
 ROLE = '[roles.reviewer]\ncheck = "walk"\ntail_lines = 40\n' + "".join(
-    f'[workflows."{flow}".edges."reviewer: invalid question"]\nwhen = "result == \'failed\' && result == \'changed\'"\n'
-    f'[workflows."{flow}".edges."reviewer: no scenario"]\nfrom = "reviewer"\nto = "@owner"\nwhen = "result in [\'no scenario\', \'invalid verdict\']"\n'      # the walk's own words
-    for flow in ("task", "task local", "pr comments"))
+    f'[workflows."{flow}".edges."{node}: invalid question"]\nwhen = "result == \'failed\' && result == \'changed\'"\n'
+    for flow, node in (("task", "reviewer"), ("task local", "reviewer"), ("pr comments", "reviewer"),
+                       ("task", "conflict review"), ("task local", "conflict review"))) + "".join(
+    f'[workflows."{flow}".edges."{node}: no scenario"]\nfrom = "{node}"\nto = "@owner"\nwhen = "result in [\'no scenario\', \'invalid verdict\']"\n'      # the walk's own words
+    for flow, node in (("task", "reviewer"), ("task local", "reviewer"), ("pr comments", "reviewer"),
+                       ("task", "conflict review"), ("task local", "conflict review")))
 LISTED = ROLE + '[walk]\n'
 
 

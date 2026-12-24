@@ -89,10 +89,11 @@ def title_name(engine, number, title):
 def journal_entries(engine, ref):
     """The entries of `ref` as the listing reads them (`fleet.roots.selected`): this machine's journal, the replica of the machine that holds the task on a
     hub; none for a task whose journal this machine does not have."""
-    from .fleet import roots, store         # the fleet reads the engine's settings
+    from ..dispatch.adapters import hub as leasing       # which reads the engine
+    from .fleet import roots         # the fleet reads the engine's settings
     state = engine.state if engine.state is not None else state_root()
     found = roots.held(state, ref.repository, ref.name())
-    lease = store.leases(state).get(ref.text()) if any(one.machine for one in found) else None
+    lease = leasing.holder(state, engine.loaded, ref.text()) if any(one.machine for one in found) else None
     source = roots.selected(state, ref.text(), found, lease, machine_name(engine.loaded))
     return roots.journal_of(source).read() if source is not None else []
 
@@ -153,7 +154,7 @@ def task_facts(engine, ref, entries):
     found = with_changed_paths(engine, flow, found, delivered_to or found.base, base_from)
     if any(flow.reads(name) for name in STEP_FACTS):
         found = with_steps(engine, flow, found, entries)
-    if "change" in flow.per_facts():
+    if {"change", "resolution"} & set(flow.per_facts()):
         found = replace(found, fork=fork_of(engine, found.base, base_from, found.head))
     if found.pr is not None and flow.reads("needs_work"):
         found = replace(found, needs_work=needs_work(engine, found.pr))     # the merge waits for what it names; a task not waiting reads no threads

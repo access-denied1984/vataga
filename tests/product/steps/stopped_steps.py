@@ -11,6 +11,7 @@ from vataga.engine.refs import Ref
 from tests.product.steps.workflow_steps import journal, serve
 from tests.product.steps.branch_steps import settings_with, work_until_pull_request
 from tests.product.world import REPOSITORY
+from tests.engine import held_leases
 
 FIRST = "feat/sp-1/task-1"
 OTHER = f"{REPOSITORY}#1"
@@ -271,13 +272,15 @@ def held_by_beta(scene, monkeypatch):
     scene.ctx = serve(scene.tmp / "alpha", name="alpha", hub=True)
     scene.ctx.state = scene.ctx.folder / "state"      # a relayed action reads the hub's commands there
     value = scene.ctx.loaded.value
-    monkeypatch.setattr(scene.ctx.loaded, "value", lambda path: 0 if path == "hub.relay_wait" else value(path))    # beta answers when the test delivers
+    # beta answers when the test delivers; only a task of a pulled repository is held by a machine
+    given = {"hub.relay_wait": 0, f"repositories.{REPOSITORY}.core": "pull"}
+    monkeypatch.setattr(scene.ctx.loaded, "value", lambda path: given[path] if path in given else value(path))
     scene.beta = serve(scene.tmp / "beta", world=scene.ctx.world, name="beta")
     work_until_pull_request(scene.beta, 1)
     stop(scene.beta)
     state = scene.ctx.folder / "state"
     store.save_machine(state, store.Machine("beta", "synthetic", store.now_text(), None))
-    store.grant(state, OTHER, "beta", (1, "alpha"))
+    held_leases.hold(state, OTHER, "beta")
     assert channel.heartbeat(state, "beta", "synthetic", {}, api.datetime.now().astimezone())
 
 

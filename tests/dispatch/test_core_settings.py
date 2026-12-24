@@ -38,12 +38,5 @@ def test_only_pull_is_a_value_of_core(tmp_path):
         load(tmp_path, '[repositories.alpha]\nengine = "new"\ncore = "push"\n')
 
 
-def test_a_pulled_repository_a_runner_is_on_for_is_refused_for_now(tmp_path):
-    """The fleet's leases and the core's never hold one repository (#1297 lifts it)."""
-    with pytest.raises(settings.SettingsError) as refused:
-        load(tmp_path, '[machine]\nname = "hub"\n[repositories.alpha]\nengine = "new"\ncore = "pull"\non = ["hub", "beta"]\n')
-    assert 'repositories.alpha.core = "pull" needs the leases of the hub' in str(refused.value)
-
-
 def test_a_pulled_repository_on_the_hub_alone_loads(tmp_path):
     load(tmp_path, '[machine]\nname = "hub"\n[repositories.alpha]\nengine = "new"\ncore = "pull"\non = ["hub"]\n')
