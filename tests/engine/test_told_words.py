@@ -43,3 +43,25 @@ def test_a_session_is_not_resumed_on_a_provider_that_is_told_otherwise(out):
     loaded = SimpleNamespace(value=lambda path, default=None: values.get(path, default), provider_value=lambda provider, key: provider != out)
     found = SimpleNamespace(entries=entries, model="b:sonnet", loaded=loaded, token="", engine=SimpleNamespace(repository="r"))
     assert run.resumes(found, "worker") is None
+
+
+# ---- what a role hands over
+
+def test_the_places_name_where_a_word_is_and_never_the_word():
+    data = {"summary": "clean", "tasks": [{"title": "a"}, {"title": "the ACME one"}], "replies": {"acme-thread": "ok"}}
+    found = guard.held(data, ["clean", "for Zorg"], ["acme", "zorg"])
+    assert found == [{"place": "data.tasks[1].title", "term": 0}, {"place": "a key of data.replies", "term": 0},
+                     {"place": "the message of commit 2 to push, newest first", "term": 1}]
+    assert "acme" not in str(found).lower()
+
+
+def test_a_clean_answer_holds_nothing():
+    assert guard.held({"a": [1, None, True, "x"]}, [], ["acme"]) == []
+
+
+def test_a_role_told_the_words_is_told_the_place_and_the_word_and_any_other_the_place():
+    places = [{"place": "data.summary", "term": 1}]
+    told = guard.given_back(places, ["zorg", "acme"])
+    assert "data.summary" in told and '"acme"' in told
+    withheld = guard.given_back(places, [])
+    assert "data.summary" in withheld and "acme" not in withheld

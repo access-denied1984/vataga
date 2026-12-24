@@ -7812,3 +7812,1052 @@ backoff = 1
 pause_max = 0
 again = true
 resume = true
+
+# ---- a forbidden word in what a role hands over (public repositories)
+# The run is not recorded: the role is run again and told the place and the word, twice, and no round is spent. Then `<node>: forbidden word` is asked,
+# of the answering role first; a role that holds a stand gives it back before. The answering role itself has no ask of its own: after two returns its question is the owner's, as after any answer it
+# did not give.
+
+[workflows."task".edges."conflict review: forbidden word: again"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'forbidden word' && words_in_row('conflict review') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task".nodes."conflict review: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task".edges."conflict review: forbidden word"]
+from = "conflict review"
+to = "conflict review: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."conflict review: forbidden word: retry"]
+from = "conflict review: forbidden word"
+to = "conflict review"
+when = "result == 'retry'"
+limit_of = "conflict review"
+order = 1
+
+[workflows."task".edges."conflict review: forbidden word: stop"]
+from = "conflict review: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."conflict review: forbidden word: owner"]
+from = "conflict review: forbidden word"
+to = "@owner"
+
+[workflows."task".edges."conflict review: forbidden word: orchestrator"]
+from = "conflict review: forbidden word"
+to = "orchestrator"
+when = "role_answers('conflict review: forbidden word') && visits('conflict review: forbidden word') < 2"
+order = 0
+
+[workflows."task".edges."worker: forbidden word: again"]
+from = "worker"
+to = "worker"
+when = "result == 'forbidden word' && words_in_row('worker') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task".nodes."worker: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task".edges."worker: forbidden word"]
+from = "worker"
+to = "worker: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."worker: forbidden word: retry"]
+from = "worker: forbidden word"
+to = "worker"
+when = "result == 'retry'"
+limit_of = "worker"
+order = 1
+
+[workflows."task".edges."worker: forbidden word: stop"]
+from = "worker: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."worker: forbidden word: owner"]
+from = "worker: forbidden word"
+to = "@owner"
+
+[workflows."task".edges."worker: forbidden word: orchestrator"]
+from = "worker: forbidden word"
+to = "orchestrator"
+when = "role_answers('worker: forbidden word') && visits('worker: forbidden word') < 2"
+order = 0
+
+[workflows."task".edges."reviewer: forbidden word: again"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'forbidden word' && words_in_row('reviewer') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task".nodes."reviewer: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task".edges."reviewer: forbidden word"]
+from = "reviewer"
+to = "reviewer: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."reviewer: forbidden word: retry"]
+from = "reviewer: forbidden word"
+to = "reviewer"
+when = "result == 'retry'"
+limit_of = "reviewer"
+order = 1
+
+[workflows."task".edges."reviewer: forbidden word: stop"]
+from = "reviewer: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."reviewer: forbidden word: owner"]
+from = "reviewer: forbidden word"
+to = "@owner"
+
+[workflows."task".edges."reviewer: forbidden word: orchestrator"]
+from = "reviewer: forbidden word"
+to = "orchestrator"
+when = "role_answers('reviewer: forbidden word') && visits('reviewer: forbidden word') < 2"
+order = 0
+
+[workflows."task".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task".edges."qa: forbidden word: again"]
+from = "qa"
+to = "qa"
+when = "result == 'forbidden word' && words_in_row('qa') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task".nodes."qa: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task".edges."qa: forbidden word: stands down"]
+from = "qa"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."qa: forbidden word"]
+from = "stands down"
+to = "qa: forbidden word"
+when = "result('qa') == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."qa: forbidden word: retry"]
+from = "qa: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa"
+order = 1
+
+[workflows."task".edges."qa: forbidden word: stop"]
+from = "qa: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."qa: forbidden word: owner"]
+from = "qa: forbidden word"
+to = "@owner"
+
+[workflows."task".edges."qa: forbidden word: orchestrator"]
+from = "qa: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa: forbidden word') && visits('qa: forbidden word') < 2"
+order = 0
+
+[workflows."task".edges."qa again: forbidden word: again"]
+from = "qa again"
+to = "qa again"
+when = "result == 'forbidden word' && words_in_row('qa again') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task".nodes."qa again: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task".edges."qa again: forbidden word: stands down"]
+from = "qa again"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."qa again: forbidden word"]
+from = "stands down"
+to = "qa again: forbidden word"
+when = "result('qa again') == 'forbidden word'"
+order = 2
+
+[workflows."task".edges."qa again: forbidden word: retry"]
+from = "qa again: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa again"
+order = 1
+
+[workflows."task".edges."qa again: forbidden word: stop"]
+from = "qa again: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task".edges."qa again: forbidden word: owner"]
+from = "qa again: forbidden word"
+to = "@owner"
+
+[workflows."task".edges."qa again: forbidden word: orchestrator"]
+from = "qa again: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa again: forbidden word') && visits('qa again: forbidden word') < 2"
+order = 0
+
+[workflows."task local".edges."conflict review: forbidden word: again"]
+from = "conflict review"
+to = "conflict review"
+when = "result == 'forbidden word' && words_in_row('conflict review') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task local".nodes."conflict review: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task local".edges."conflict review: forbidden word"]
+from = "conflict review"
+to = "conflict review: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."conflict review: forbidden word: retry"]
+from = "conflict review: forbidden word"
+to = "conflict review"
+when = "result == 'retry'"
+limit_of = "conflict review"
+order = 1
+
+[workflows."task local".edges."conflict review: forbidden word: stop"]
+from = "conflict review: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."conflict review: forbidden word: owner"]
+from = "conflict review: forbidden word"
+to = "@owner"
+
+[workflows."task local".edges."conflict review: forbidden word: orchestrator"]
+from = "conflict review: forbidden word"
+to = "orchestrator"
+when = "role_answers('conflict review: forbidden word') && visits('conflict review: forbidden word') < 2"
+order = 0
+
+[workflows."task local".edges."worker: forbidden word: again"]
+from = "worker"
+to = "worker"
+when = "result == 'forbidden word' && words_in_row('worker') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task local".nodes."worker: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task local".edges."worker: forbidden word"]
+from = "worker"
+to = "worker: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."worker: forbidden word: retry"]
+from = "worker: forbidden word"
+to = "worker"
+when = "result == 'retry'"
+limit_of = "worker"
+order = 1
+
+[workflows."task local".edges."worker: forbidden word: stop"]
+from = "worker: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."worker: forbidden word: owner"]
+from = "worker: forbidden word"
+to = "@owner"
+
+[workflows."task local".edges."worker: forbidden word: orchestrator"]
+from = "worker: forbidden word"
+to = "orchestrator"
+when = "role_answers('worker: forbidden word') && visits('worker: forbidden word') < 2"
+order = 0
+
+[workflows."task local".edges."reviewer: forbidden word: again"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'forbidden word' && words_in_row('reviewer') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task local".nodes."reviewer: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task local".edges."reviewer: forbidden word"]
+from = "reviewer"
+to = "reviewer: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."reviewer: forbidden word: retry"]
+from = "reviewer: forbidden word"
+to = "reviewer"
+when = "result == 'retry'"
+limit_of = "reviewer"
+order = 1
+
+[workflows."task local".edges."reviewer: forbidden word: stop"]
+from = "reviewer: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."reviewer: forbidden word: owner"]
+from = "reviewer: forbidden word"
+to = "@owner"
+
+[workflows."task local".edges."reviewer: forbidden word: orchestrator"]
+from = "reviewer: forbidden word"
+to = "orchestrator"
+when = "role_answers('reviewer: forbidden word') && visits('reviewer: forbidden word') < 2"
+order = 0
+
+[workflows."task local".edges."qa: forbidden word: again"]
+from = "qa"
+to = "qa"
+when = "result == 'forbidden word' && words_in_row('qa') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task local".nodes."qa: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task local".edges."qa: forbidden word: stands down"]
+from = "qa"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."qa: forbidden word"]
+from = "stands down"
+to = "qa: forbidden word"
+when = "result('qa') == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."qa: forbidden word: retry"]
+from = "qa: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa"
+order = 1
+
+[workflows."task local".edges."qa: forbidden word: stop"]
+from = "qa: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."qa: forbidden word: owner"]
+from = "qa: forbidden word"
+to = "@owner"
+
+[workflows."task local".edges."qa: forbidden word: orchestrator"]
+from = "qa: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa: forbidden word') && visits('qa: forbidden word') < 2"
+order = 0
+
+[workflows."task local".edges."qa again: forbidden word: again"]
+from = "qa again"
+to = "qa again"
+when = "result == 'forbidden word' && words_in_row('qa again') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."task local".nodes."qa again: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."task local".edges."qa again: forbidden word: stands down"]
+from = "qa again"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."qa again: forbidden word"]
+from = "stands down"
+to = "qa again: forbidden word"
+when = "result('qa again') == 'forbidden word'"
+order = 2
+
+[workflows."task local".edges."qa again: forbidden word: retry"]
+from = "qa again: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa again"
+order = 1
+
+[workflows."task local".edges."qa again: forbidden word: stop"]
+from = "qa again: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."qa again: forbidden word: owner"]
+from = "qa again: forbidden word"
+to = "@owner"
+
+[workflows."task local".edges."qa again: forbidden word: orchestrator"]
+from = "qa again: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa again: forbidden word') && visits('qa again: forbidden word') < 2"
+order = 0
+
+[workflows."task local".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic".edges."qa: forbidden word: again"]
+from = "qa"
+to = "qa"
+when = "result == 'forbidden word' && words_in_row('qa') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic".nodes."qa: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."epic".edges."qa: forbidden word: stands down"]
+from = "qa"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."epic".edges."qa: forbidden word"]
+from = "stands down"
+to = "qa: forbidden word"
+when = "result('qa') == 'forbidden word'"
+order = 2
+
+[workflows."epic".edges."qa: forbidden word: retry"]
+from = "qa: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa"
+order = 1
+
+[workflows."epic".edges."qa: forbidden word: stop"]
+from = "qa: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic".edges."qa: forbidden word: owner"]
+from = "qa: forbidden word"
+to = "@owner"
+
+[workflows."epic".edges."qa: forbidden word: orchestrator"]
+from = "qa: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa: forbidden word') && visits('qa: forbidden word') < 2"
+order = 0
+
+[workflows."epic".edges."qa again: forbidden word: again"]
+from = "qa again"
+to = "qa again"
+when = "result == 'forbidden word' && words_in_row('qa again') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic".nodes."qa again: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."epic".edges."qa again: forbidden word: stands down"]
+from = "qa again"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."epic".edges."qa again: forbidden word"]
+from = "stands down"
+to = "qa again: forbidden word"
+when = "result('qa again') == 'forbidden word'"
+order = 2
+
+[workflows."epic".edges."qa again: forbidden word: retry"]
+from = "qa again: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa again"
+order = 1
+
+[workflows."epic".edges."qa again: forbidden word: stop"]
+from = "qa again: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic".edges."qa again: forbidden word: owner"]
+from = "qa again: forbidden word"
+to = "@owner"
+
+[workflows."epic".edges."qa again: forbidden word: orchestrator"]
+from = "qa again: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa again: forbidden word') && visits('qa again: forbidden word') < 2"
+order = 0
+
+[workflows."epic".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic local".edges."qa: forbidden word: again"]
+from = "qa"
+to = "qa"
+when = "result == 'forbidden word' && words_in_row('qa') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic local".nodes."qa: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."epic local".edges."qa: forbidden word: stands down"]
+from = "qa"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."epic local".edges."qa: forbidden word"]
+from = "stands down"
+to = "qa: forbidden word"
+when = "result('qa') == 'forbidden word'"
+order = 2
+
+[workflows."epic local".edges."qa: forbidden word: retry"]
+from = "qa: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa"
+order = 1
+
+[workflows."epic local".edges."qa: forbidden word: stop"]
+from = "qa: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."qa: forbidden word: owner"]
+from = "qa: forbidden word"
+to = "@owner"
+
+[workflows."epic local".edges."qa: forbidden word: orchestrator"]
+from = "qa: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa: forbidden word') && visits('qa: forbidden word') < 2"
+order = 0
+
+[workflows."epic local".edges."qa again: forbidden word: again"]
+from = "qa again"
+to = "qa again"
+when = "result == 'forbidden word' && words_in_row('qa again') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic local".nodes."qa again: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."epic local".edges."qa again: forbidden word: stands down"]
+from = "qa again"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."epic local".edges."qa again: forbidden word"]
+from = "stands down"
+to = "qa again: forbidden word"
+when = "result('qa again') == 'forbidden word'"
+order = 2
+
+[workflows."epic local".edges."qa again: forbidden word: retry"]
+from = "qa again: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa again"
+order = 1
+
+[workflows."epic local".edges."qa again: forbidden word: stop"]
+from = "qa again: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."qa again: forbidden word: owner"]
+from = "qa again: forbidden word"
+to = "@owner"
+
+[workflows."epic local".edges."qa again: forbidden word: orchestrator"]
+from = "qa again: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa again: forbidden word') && visits('qa again: forbidden word') < 2"
+order = 0
+
+[workflows."epic local".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic close".edges."qa: forbidden word: again"]
+from = "qa"
+to = "qa"
+when = "result == 'forbidden word' && words_in_row('qa') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic close".nodes."qa: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."epic close".edges."qa: forbidden word: stands down"]
+from = "qa"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."epic close".edges."qa: forbidden word"]
+from = "stands down"
+to = "qa: forbidden word"
+when = "result('qa') == 'forbidden word'"
+order = 2
+
+[workflows."epic close".edges."qa: forbidden word: retry"]
+from = "qa: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa"
+order = 1
+
+[workflows."epic close".edges."qa: forbidden word: stop"]
+from = "qa: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic close".edges."qa: forbidden word: owner"]
+from = "qa: forbidden word"
+to = "@owner"
+
+[workflows."epic close".edges."qa: forbidden word: orchestrator"]
+from = "qa: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa: forbidden word') && visits('qa: forbidden word') < 2"
+order = 0
+
+[workflows."epic close".edges."qa again: forbidden word: again"]
+from = "qa again"
+to = "qa again"
+when = "result == 'forbidden word' && words_in_row('qa again') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."epic close".nodes."qa again: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."epic close".edges."qa again: forbidden word: stands down"]
+from = "qa again"
+to = "stands down"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."epic close".edges."qa again: forbidden word"]
+from = "stands down"
+to = "qa again: forbidden word"
+when = "result('qa again') == 'forbidden word'"
+order = 2
+
+[workflows."epic close".edges."qa again: forbidden word: retry"]
+from = "qa again: forbidden word"
+to = "stands up"
+when = "result == 'retry'"
+limit_of = "qa again"
+order = 1
+
+[workflows."epic close".edges."qa again: forbidden word: stop"]
+from = "qa again: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic close".edges."qa again: forbidden word: owner"]
+from = "qa again: forbidden word"
+to = "@owner"
+
+[workflows."epic close".edges."qa again: forbidden word: orchestrator"]
+from = "qa again: forbidden word"
+to = "orchestrator"
+when = "role_answers('qa again: forbidden word') && visits('qa again: forbidden word') < 2"
+order = 0
+
+[workflows."epic close".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."pr review".edges."pr reviewer: forbidden word: again"]
+from = "pr reviewer"
+to = "pr reviewer"
+when = "result == 'forbidden word' && words_in_row('pr reviewer') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."pr review".nodes."pr reviewer: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."pr review".edges."pr reviewer: forbidden word"]
+from = "pr reviewer"
+to = "pr reviewer: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."pr review".edges."pr reviewer: forbidden word: retry"]
+from = "pr reviewer: forbidden word"
+to = "pr reviewer"
+when = "result == 'retry'"
+limit_of = "pr reviewer"
+order = 1
+
+[workflows."pr review".edges."pr reviewer: forbidden word: stop"]
+from = "pr reviewer: forbidden word"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr review".edges."pr reviewer: forbidden word: owner"]
+from = "pr reviewer: forbidden word"
+to = "@owner"
+
+[workflows."pr comments".edges."fixer: forbidden word: again"]
+from = "fixer"
+to = "fixer"
+when = "result == 'forbidden word' && words_in_row('fixer') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."pr comments".nodes."fixer: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."pr comments".edges."fixer: forbidden word"]
+from = "fixer"
+to = "fixer: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."pr comments".edges."fixer: forbidden word: retry"]
+from = "fixer: forbidden word"
+to = "fixer"
+when = "result == 'retry'"
+limit_of = "fixer"
+order = 1
+
+[workflows."pr comments".edges."fixer: forbidden word: stop"]
+from = "fixer: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."fixer: forbidden word: owner"]
+from = "fixer: forbidden word"
+to = "@owner"
+
+[workflows."pr comments".edges."fixer: forbidden word: orchestrator"]
+from = "fixer: forbidden word"
+to = "orchestrator"
+when = "role_answers('fixer: forbidden word') && visits('fixer: forbidden word') < 2"
+order = 0
+
+[workflows."pr comments".edges."reviewer: forbidden word: again"]
+from = "reviewer"
+to = "reviewer"
+when = "result == 'forbidden word' && words_in_row('reviewer') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."pr comments".nodes."reviewer: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."pr comments".edges."reviewer: forbidden word"]
+from = "reviewer"
+to = "reviewer: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."pr comments".edges."reviewer: forbidden word: retry"]
+from = "reviewer: forbidden word"
+to = "reviewer"
+when = "result == 'retry'"
+limit_of = "reviewer"
+order = 1
+
+[workflows."pr comments".edges."reviewer: forbidden word: stop"]
+from = "reviewer: forbidden word"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."reviewer: forbidden word: owner"]
+from = "reviewer: forbidden word"
+to = "@owner"
+
+[workflows."pr comments".edges."reviewer: forbidden word: orchestrator"]
+from = "reviewer: forbidden word"
+to = "orchestrator"
+when = "role_answers('reviewer: forbidden word') && visits('reviewer: forbidden word') < 2"
+order = 0
+
+[workflows."pr comments".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."finding".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."finding".nodes."orchestrator: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."finding".edges."orchestrator: forbidden word"]
+from = "orchestrator"
+to = "orchestrator: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."finding".edges."orchestrator: forbidden word: retry"]
+from = "orchestrator: forbidden word"
+to = "orchestrator"
+when = "result == 'retry'"
+limit_of = "orchestrator"
+order = 1
+
+[workflows."finding".edges."orchestrator: forbidden word: stop"]
+from = "orchestrator: forbidden word"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows."finding".edges."orchestrator: forbidden word: owner"]
+from = "orchestrator: forbidden word"
+to = "@owner"
+
+[workflows."finding".edges."triage: forbidden word: again"]
+from = "triage"
+to = "triage"
+when = "result == 'forbidden word' && words_in_row('triage') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."finding".nodes."triage: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."finding".edges."triage: forbidden word"]
+from = "triage"
+to = "triage: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."finding".edges."triage: forbidden word: retry"]
+from = "triage: forbidden word"
+to = "triage"
+when = "result == 'retry'"
+limit_of = "triage"
+order = 1
+
+[workflows."finding".edges."triage: forbidden word: stop"]
+from = "triage: forbidden word"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows."finding".edges."triage: forbidden word: owner"]
+from = "triage: forbidden word"
+to = "@owner"
+
+[workflows."remainder".edges."splitter: forbidden word: again"]
+from = "splitter"
+to = "splitter"
+when = "result == 'forbidden word' && words_in_row('splitter') < 3"
+order = 1
+return = true
+counts = false
+
+[workflows."remainder".nodes."splitter: forbidden word"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+
+[workflows."remainder".edges."splitter: forbidden word"]
+from = "splitter"
+to = "splitter: forbidden word"
+when = "result == 'forbidden word'"
+order = 2
+
+[workflows."remainder".edges."splitter: forbidden word: retry"]
+from = "splitter: forbidden word"
+to = "splitter"
+when = "result == 'retry'"
+limit_of = "splitter"
+order = 1
+
+[workflows."remainder".edges."splitter: forbidden word: stop"]
+from = "splitter: forbidden word"
+to = "refused"
+when = "result == 'stop'"
+order = 2
+
+[workflows."remainder".edges."splitter: forbidden word: owner"]
+from = "splitter: forbidden word"
+to = "@owner"
+
+[workflows."remainder".edges."splitter: forbidden word: orchestrator"]
+from = "splitter: forbidden word"
+to = "orchestrator"
+when = "role_answers('splitter: forbidden word') && visits('splitter: forbidden word') < 2"
+order = 0
+
+[workflows."remainder".edges."orchestrator: forbidden word: again"]
+from = "orchestrator"
+to = "orchestrator"
+when = "result == 'forbidden word' && words_in_row('orchestrator') < 3"
+order = 1
+return = true
+counts = false

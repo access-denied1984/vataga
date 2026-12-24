@@ -1258,6 +1258,13 @@ Bool, shipped `true` (`provider_defaults.deny_terms`, which is the machine's own
 The check of every outside write stays either way. A session is resumed only on a provider that is told the same. While the
 list cannot be read, a role that is to be told does not start: the task waits and names the reason.
 
+The answer of a role of a `public` repository, and the messages of its commits, are checked when its run ends, before anything is
+recorded, whatever this setting says. A run that holds a word ends as `forbidden word`: the journal names the places, never the
+word, and the role is run again and told them (and the words, when its provider is told). Twice it spends no round; then the shipped
+workflows ask `<node>: forbidden word` (`retry`, `stop`), of the answering role first where there is one. The answering role's own
+question is then the owner's. A workflow with no edge on `result == 'forbidden word'` records the answer as it is, and the check of
+the writes is what remains.
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.

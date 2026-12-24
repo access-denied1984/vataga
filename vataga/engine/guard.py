@@ -6,6 +6,9 @@ over the terms of the machine's deny list (`core/deny_terms.path`, read again at
 (`Forbidden`, nothing was written) and run.py then asks the owner (`<step>: forbidden word`, source `guard`). The word itself
 is never repeated in a message or the journal: only what held it. A deny list that cannot be read refuses every write: without
 it nothing can be said to be clean.
+
+What a role hands over is checked before that, when its run ends (`held`): the run is given back to the role (`given_back`) with the places,
+so that the answer is mended by who wrote it. The check of the writes stays the last one.
 """
 from ..common import deny_terms
 
@@ -42,6 +45,46 @@ def told_words(loaded, repository, provider, terms=listed):
     except OSError as error:
         raise Forbidden(f"the deny list cannot be read ({error.__class__.__name__}), so the role cannot be told its words") from None
     return TOLD.format(words="\n".join(f"- {word}" for word in words)) if words else ""
+
+
+GIVEN_BACK = """
+Your previous answer was given back and not recorded: it holds a forbidden word. Answer again in full, without it.
+A word in a commit message is mended by writing that commit anew: it was not pushed.
+{places}
+"""
+
+
+def held(data, messages, terms):
+    """`[{"place", "term"}]` of the forbidden words in a role's answer `data` and in its commit `messages` (newest first): where each is,
+    and the index of the word in `terms`. A place never holds a word: a key that does is named by what holds it."""
+    found = []
+
+    def check(place, text):
+        found.extend({"place": place, "term": terms.index(word)} for word in deny_terms.find_text(text, terms))
+
+    def walk(value, place):
+        if isinstance(value, str):
+            check(place, value)
+        elif isinstance(value, dict):
+            for key, inner in value.items():
+                named = not deny_terms.find_text(str(key), terms)
+                check(f"a key of {place}", str(key))
+                walk(inner, f"{place}.{key}" if named else f"a value of {place}")
+        elif isinstance(value, (list, tuple)):
+            for index, inner in enumerate(value):
+                walk(inner, f"{place}[{index}]")
+
+    walk(data, "data")
+    for number, message in enumerate(messages, 1):
+        check(f"the message of commit {number} to push, newest first", message)
+    return found
+
+
+def given_back(places, terms):
+    """The part of the prompt of a role whose answer was given back: each place, and its word when `terms` holds it (`[]`: the role is not
+    told the words)."""
+    lines = (f'- {one["place"]}' + (f': "{terms[one["term"]]}"' if one["term"] < len(terms) else "") for one in places)
+    return GIVEN_BACK.format(places="\n".join(lines))
 
 
 class Guard:
