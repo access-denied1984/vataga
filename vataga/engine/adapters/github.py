@@ -146,6 +146,16 @@ def epic_of_task(task):
     return Epic(str(task.number), task.title, task.state, task.status, task.url, task.body, task.updated, task.labels)
 
 
+DEFAULT_BRANCH = ("default branch",)       # the key of the repository's default branch in `Listed.rows` (a branch's name is a string)
+
+
+def open_prs_answers(repo, method, result):
+    if method != "open_prs":
+        return {}
+    found = {("pr_for_branch", (pr.branch,)): pr for pr in sorted(result, key=lambda pr: pr.number, reverse=True) if pr.state == "open" and pr.head_repo == repo}
+    return {**found, **{("pr", (pr.number,)): pr for pr in result if pr.state == "open"}}
+
+
 class Listed:
     """What the last list read of a port showed, `{key: value}`; `from_lists()` is the window in which the port answers a single read from it
     (a poll's reads of the facts: the lists were read a moment before), and clears it at the end of the window."""
@@ -186,6 +196,19 @@ class GitHubTracker:
         found = [task_of(row, row["number"], self.prefix) for row in rows if "pull_request" not in row]
         self.listed.rows = {task.number: task for task in found}
         return [QueueEntry("epic", epic=epic_of_task(task)) if self._is_epic(task) else QueueEntry("task", task=task) for task in found]
+
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
+        self.http.meter = meter
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        """The single reads the queue answers (what `Listed` holds): the task of each row that is no epic."""
+        if method != "queue":
+            return {}
+        return {("task", (entry.task.number,)): entry.task for entry in result if entry.kind == "task"}
 
     def _is_epic(self, task):
         """From the row's sub-issue count; a row without one asks for the members."""
@@ -460,6 +483,14 @@ class GitHubCodeHost:
         In a poll's window (`from_lists`) the open one the list of open PRs showed is taken from it; a branch it does not show is asked."""
         if (listed := self.listed.get(branch)) is not None:
             return listed
+        if (asked := self.listed.get(("asked", branch))) is not None:
+            return asked[0]                 # asked already in this poll's window: the facts and the PR shown with them read it
+        found = self.asked_pr(branch)
+        if self.listed.serving:
+            self.listed.rows[("asked", branch)] = (found,)
+        return found
+
+    def asked_pr(self, branch):
         owner = self.repo.split("/", 1)[0]
         rows = self.http.pages(f"/repos/{self.repo}/pulls", {"head": f"{owner}:{branch}", "state": "all"})
         found = sorted((pr_of(row) for row in rows), key=lambda pr: pr.number, reverse=True)
@@ -478,6 +509,17 @@ class GitHubCodeHost:
             raise GitHubError("GitHub: /user has no login", reason="invalid")
         return login
 
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
+        self.http.meter = meter
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        """The single reads the open pull requests answer: the PR of each branch of this repository, and each PR by its number."""
+        return open_prs_answers(self.repo, method, result)
+
     def pr(self, number):
         return self._pr(number)
 
@@ -495,7 +537,9 @@ class GitHubCodeHost:
             general = [comment_of(row["id"], (row.get("user") or {}).get("login"), (row.get("user") or {}).get("type"),
                                   row.get("body"), row.get("updated_at")) for row in rows]
         except (GitHubError, KeyError, TypeError, ValueError) as error:
-            raise IncompleteRead(f"threads of PR #{pr} are incomplete: {error}") from error
+            cut = IncompleteRead(f"threads of PR #{pr} are incomplete: {error}")
+            cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+            raise cut from error
         if general:
             found.append(Thread("conversation", None, None, False, by_age(general)))
         return found
@@ -601,6 +645,17 @@ class GitHubCodeHost:
                                  "comments": [{"path": c["path"], "line": c["line"], "side": "RIGHT", "body": c["body"]} for c in comments]})
         return str(row["id"])
 
+    def close_pr(self, pr, note):
+        if self._pr(pr).state != "open":
+            return False
+        me, comments = self.me(), f"/repos/{self.repo}/issues/{pr}/comments"
+        if not any(row.get("body") == note and (row.get("user") or {}).get("login") == me for row in self.http.pages(comments)):
+            self.http.send("POST", comments, {"body": note})        # a retry after a failed close posts no second note
+        self.http.send("PATCH", f"/repos/{self.repo}/pulls/{pr}", {"state": "closed"})
+        if self._pr(pr).state == "open":
+            raise GitHubError(f"GitHub: PR #{pr} is still open after it was closed", reason="conflict")
+        return True
+
     def retarget(self, pr, base):
         if self._pr(pr).base == base:
             return False
@@ -682,6 +737,16 @@ class GitHubCodeHost:
             return "pending"
         return "passed"
 
+    def failed_checks(self, head):
+        """What failed on the commit `head`: `[{name, url, says}]`, one of a check run (`says`: the messages it annotated as failures) or of a commit status."""
+        base = f"/repos/{self.repo}"
+        found = [{"name": row.get("name"), "url": row.get("html_url"),
+                  "says": [note.get("message") for note in self.http.get(f"{base}/check-runs/{row['id']}/annotations", {"per_page": 100})
+                           if note.get("annotation_level") == "failure"]}
+                 for row in self.http.get(f"{base}/commits/{head}/check-runs", {"per_page": 100})["check_runs"] if row.get("conclusion") in FAILED]
+        return found + [{"name": row.get("context"), "url": row.get("target_url"), "says": [row.get("description")]}
+                        for row in self.http.get(f"{base}/commits/{head}/status").get("statuses") or [] if row.get("state") in ("failure", "error")]
+
     def branch_head(self, branch):
         try:
             row = self.http.get(f"/repos/{self.repo}/branches/{urllib.parse.quote(branch, safe='/')}")
@@ -692,4 +757,9 @@ class GitHubCodeHost:
         return row["commit"]["sha"]
 
     def default_branch(self):
-        return self.http.get(f"/repos/{self.repo}")["default_branch"]
+        if (known := self.listed.get(DEFAULT_BRANCH)) is not None:
+            return known                    # asked already in this poll's window: each task's facts name it
+        name = self.http.get(f"/repos/{self.repo}")["default_branch"]
+        if self.listed.serving:
+            self.listed.rows[DEFAULT_BRANCH] = name
+        return name

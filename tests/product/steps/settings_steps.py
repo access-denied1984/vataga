@@ -27,6 +27,13 @@ def _answered_by(scene, who):
     _layer(scene, f'[repository_defaults.questions]\nanswered_by = "{who}"\n')
 
 
+@given(parsers.parse('the machine\'s settings set hub.{key} = "{value}"'))
+def _hub_setting(scene, key, value):
+    scene.tmp.mkdir(parents=True, exist_ok=True)
+    (scene.tmp / "machine.toml").write_text("")
+    (scene.tmp / "engine.toml").write_text(f'[hub]\n{key} = "{value}"\n')
+
+
 @when("the settings are loaded")
 def _load(scene):
     folder = scene.tmp

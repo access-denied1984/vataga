@@ -90,16 +90,24 @@ Feature: A task the owner stopped
 
   Rule: The pull request of the old branch is closed with a note
 
-    @target @task-1133
+    @task-1133
     Scenario: The old pull request is closed when the task starts on a fresh branch
       Given task 1 was restarted on a fresh branch and its old branch has an open pull request
       When the engine takes task 1 again
       Then the old pull request is closed with a comment that names the fresh branch
       And the old branch is still on the remote
 
-    @target @task-1133
+    @task-1133
     Scenario: The pull request stays open when the owner keeps the branch
       Given task 1 has an open pull request and the owner stopped it
       When the owner restarts task 1 and keeps its branch
       And the engine takes task 1 again
       Then the pull request of task 1 is still open
+
+    @task-1246
+    Scenario: The pull request of every replaced branch is closed, also when a round was stopped before it closed it
+      Given task 1 was restarted on a fresh branch and its old branch has an open pull request
+      And the owner stopped task 1 right after it named its branch with "-r2" at the end
+      When the owner restarts task 1
+      And the engine takes task 1 again
+      Then the old pull request is closed with a comment that names the fresh branch

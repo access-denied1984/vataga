@@ -1,5 +1,6 @@
 """The `{qa}` part of a role's prompt, the settings `walk.*` and the result `no scenario` (run.py, C4, C5)."""
 from vataga import shipped
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,10 +24,14 @@ def load(tmp_path, text=""):
     return settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
 
 
-def feature(folder, path, tag, name):
+def feature(folder, path, tag, name, committed=False):
+    """The feature file `path` in `folder`; `committed`: as a worker leaves its work, in a commit (a run of a role that writes code ends with nothing outside one)."""
     file = Path(folder) / path
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(FEATURE.format(tag=tag, name=name))
+    if committed:
+        subprocess.run(["git", "-C", str(folder), "add", path], check=True)
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the worker's work"], check=True)
 
 
 def context(tmp_path, text="", subject=None, workflow="task", entries=(), tags=("pr_checks",), pr=12, head="abc123"):
@@ -41,14 +46,21 @@ def part(ctx, role="reviewer", folder=None):
     return run.check_text(ctx, role, run.check_selection(ctx, role, folder or ctx.loaded.files[settings.MACHINE].parent))
 
 
-ROLE = '[roles.reviewer]\ncheck = "walk"\ntail_lines = 40\n'
+# the reviewer gets the walk check instead of its question check, so its `invalid question` edges have no result to follow (they never fire)
+ROLE = '[roles.reviewer]\ncheck = "walk"\ntail_lines = 40\n' + "".join(
+    f'[workflows."{flow}".edges."{node}: invalid question"]\nwhen = "result == \'failed\' && result == \'changed\'"\n'
+    for flow, node in (("task", "reviewer"), ("task local", "reviewer"), ("pr comments", "reviewer"),
+                       ("task", "conflict review"), ("task local", "conflict review"))) + "".join(
+    f'[workflows."{flow}".edges."{node}: no scenario"]\nfrom = "{node}"\nto = "@owner"\nwhen = "result in [\'no scenario\', \'invalid verdict\']"\n'      # the walk's own words
+    for flow, node in (("task", "reviewer"), ("task local", "reviewer"), ("pr comments", "reviewer"),
+                       ("task", "conflict review"), ("task local", "conflict review")))
 LISTED = ROLE + '[walk]\n'
 
 
 def test_shipped_settings(tmp_path):
     loaded = load(tmp_path)
     assert loaded.value("roles.qa.check") == "walk" and loaded.value("roles.qa.tail_lines") == 40
-    assert loaded.value("roles.reviewer.check") is None
+    assert loaded.value("roles.reviewer.check") == "question" and loaded.value("roles.worker.check") == "question"
     assert loaded.value("walk.subject_tags.task") == "@task-{number}"
     assert loaded.value("walk.subject_tags.epic") == "@epic-{number}"
     assert loaded.value("walk.live_tag") == "@live"
@@ -66,8 +78,8 @@ def test_a_template_with_an_unknown_field_is_refused(tmp_path, text):
 
 def test_role_without_a_check_gets_empty_qa_part(tmp_path):
     ctx = context(tmp_path, LISTED)
-    assert run.check_selection(ctx, "worker", tmp_path) is None
-    assert run.check_text(ctx, "worker", None) == ""
+    assert run.check_selection(ctx, "triage", tmp_path) is None
+    assert run.check_text(ctx, "triage", None) == ""
 
 
 def test_listed_role_gets_scenarios_checks_preview(tmp_path):
@@ -89,7 +101,7 @@ def test_listed_role_gets_scenarios_checks_preview(tmp_path):
 def test_listed_role_gets_no_format_text_from_the_engine(tmp_path):
     found = part(context(tmp_path, LISTED))
     assert '"scenarios": [' not in found and "It is valid when" not in found       # the walk format is in roles/qa.md
-    assert run.check_text(context(tmp_path, LISTED), "worker", None) == ""
+    assert run.check_text(context(tmp_path, LISTED), "triage", None) == ""
 
 
 def test_checks_of_another_head_are_not_shown(tmp_path):

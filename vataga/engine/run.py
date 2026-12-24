@@ -28,52 +28,68 @@ A role's started entry records the `per` values of its node, and its result take
 A base conflict is left in the worktree by `merge base` (recorded as an aborted step, not a result); the settings route
 `base conflict` to a role (shipped: the worker), whose prompt then says it resolves the unfinished merge; `merge base`
 goes on after it. A write refused for a forbidden word (guard.py) aborts the step and asks the owner (`<step>: forbidden word`).
+Before that, a role run whose answer or commit messages hold one ends as `forbidden word` and only the places are recorded (`words_held`):
+the scheme runs the role again twice, then asks `<node>: forbidden word`.
 Step `checks` follows the setting `checks_from`: the code host's checks, the repository's `check` command run in the task's
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
-A task whose blocker has an open PR is stacked on it (`ports.stacking`): its branch starts from the blocker's branch and its PR
-is opened against it; when the blocker's PR is no longer open the engine retargets the task's PR onto the repository's base
-(step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
+A task is stacked on the blocker whose open PR holds the heads of its other blockers' open PRs (`ports.stacking`): its branch
+starts from that blocker's branch and its PR is opened against it; when that PR is no longer open the engine retargets the
+task's PR onto the base wanted then (step `retarget`) and merges the base in. The action `split task` creates the parts of a role's `split` (`data.tasks`) as sub-tasks
 through the tracker; no shipped workflow runs it, a repository's own may.
 When the task ends (any `End`), the engine's own work on it is cleaned up once (`cleanup`, a git action).
 """
 import fcntl
 import hashlib
 import json
+import re
+import shlex
+import subprocess
 import threading
+import traceback
 import types
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, replace, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
 from ..agents.protocol import Endpoint
-from . import adapter_agent, agent_hooks, agents, checks, choice_facts, epics, guard, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from ..adapters.github.issues_transport import SERVICE_REASONS
+from ..dispatch.application import failures, needs as need_cases
+from ..findings.application import repair as repairs
+from ..questions import application as questions
+from . import machine_check, problems as problem_store
+from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
-from .agent import FAILED, FINISHED, UNKNOWN, AgentError
+from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
-from ..plan.domain import SIZES
+from ..plan.domain import SIZES, without_steps
 from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
-from . import outcomes, pin, vocabulary, surfaces, take
-from .vocabulary import APPROVAL
+from . import interpret, outcomes, pin, plan_steps, scheme_check, vocabulary, surfaces, take
+from .vocabulary import APPROVAL, APPROVALS
 from .pin import PinnedJournal
+from . import holds as holds_module
 from .scheme_flow import SchemeFlow
 from .writes import context, gate, ledger, legacy
 from .decisions import Ask, End, Step, Wait
-from .per import PER, entry_value, recorded_value
+from .per import PER, entry_value, recorded_value, resolution_name, resolutions
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
-from .ports import LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
+from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushContentRefused, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
+from ..intake.domain.budget import RateLimited, busy_text
+
+from . import works_on as works_on_module
+from ..intake.domain.cache import NeedsFacts
 
 
 @dataclass
@@ -91,6 +107,8 @@ class Engine:
     command: object = None      # runs the repository's check command (adapters/command_check.py); None: on the user's state directory
     writer: object = None       # who admits its outside writes (`gate.protect` sets it); None: none is admitted through one
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
+    commit: str = ""           # the commit of the code the serving process runs (the fact `engine_commit`); "" outside a daemon or a core
+    intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
 
     def __post_init__(self):
         if self.choose is providers.choose:          # the readings of the providers are noted under the state
@@ -105,6 +123,8 @@ class Outcome:
     more: bool = False          # another Step stays launchable (a fork's other branch)
     tokens: int = 1             # how many tokens are active
     retry: bool = True          # a wait with a note: the daemon tries it again at its next poll
+    retry_at: float | None = None   # a wait that is due at this time (a busy source): the core steps the task again then
+    own_failure: bool = False   # the step stopped at a failure of the task: it waits for no service, and none has answered it
 
 
 @dataclass(frozen=True)
@@ -126,12 +146,21 @@ class Pending:
     started: bool = False       # the step has just begun and goes on without the engine (an agent)
     wait: dict = field(default_factory=dict)        # more keys of the `waiting` entry
     retry: bool = True          # False: the poll does not try it again, a settings change does
+    retry_at: float | None = None   # the wait is due at this time (seconds): the daemon steps the task again then
 
 
 @dataclass(frozen=True)
 class Aborted:
     reason: str                 # the action was refused, nothing happened
     spends: bool = True         # False: closing an old start that never ran; it spends no failure round of the daemon
+    lost: str | None = None     # "process gone" | "daemon gone": a lost run, not a refusal
+    handle: str | None = None
+    cause: str | None = None    # a run that ended for a cause outside the model: a failure kind, or "lost"; the step runs again
+    held: str | None = None     # the key (`<provider>` or `<provider>:<model>`) the refused run closed
+    until: str | None = None    # when that hold ends (ISO time); None: until the owner lets it go, or only for the step
+    session: str | None = None  # the session of the refused run, which the run that starts again may resume
+    stage: str | None = None    # "resume": the client refused the session to resume; nothing is held and the step starts afresh
+    conflict: bool = False      # a merge left open for a role: no failure
 
 
 @dataclass(frozen=True)
@@ -162,10 +191,21 @@ def workflow_of(engine, ref):
     return flow_of_settings(engine.loaded, ref.workflow, engine.repository)
 
 
+PIN_REFUSED = pin.REFUSED
+
+
+def _asks_pin_refused(entries):
+    """Whether the question `pin refused` is open now, as the inbox counts it: not closed by a step, a start or the owner's stop, and not
+    replaced by a later question of the same token."""
+    from . import inbox
+    return any(entry.get("asked") == PIN_REFUSED for entry in inbox.open_asks(entries))
+
+
 def flow_of(engine, ref, entries, journal=None):
     """The `Flow` that decides the round of `entries`: an injected one as `workflow_of`; a scheme flow on the scheme the round's pin holds,
-    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one notice
-    (none in a `ReadOnly` replica journal: the notice is its machine's to write)."""
+    else (no pin: scheme 0, spec §8) on the current one. A pin this engine cannot serve is an `Outcome` that waits, after one question to
+    the owner (`pin refused`, with the reason; the owner may `repin` to the settings' structure). None is written in a `ReadOnly` replica
+    journal: the question is its machine's to write."""
     flow = workflow_of(engine, ref)
     if not isinstance(flow, SchemeFlow) or engine.workflow is not None:
         return flow
@@ -174,9 +214,9 @@ def flow_of(engine, ref, entries, journal=None):
         return flow
     if (why := pin.refusal(found)) is not None:
         journal = journal or Journal(engine.repository, ref.name(), engine.state)
-        if not isinstance(journal, ReadOnly):       # a replica is another machine's: the notice is that machine's to write
-            note_once(journal, "pin refused", None)
-        return Outcome(Wait("pin refused"), None, why)
+        if not isinstance(journal, ReadOnly) and not _asks_pin_refused(journal.read()):    # a replica is another machine's: the question is that machine's to write
+            journal.append({"asked": PIN_REFUSED, "options": {}, "head": None, "reason": why, "shows": why, "source": "engine"})
+        return Outcome(Wait(PIN_REFUSED), None, why)
     return SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
 
 
@@ -223,17 +263,29 @@ class Ctx:
         """Whether this reference's workflow reads its base from the local branches: it asks no code host."""
         return self.source()[0] == "local"
 
+    def begun(self):
+        """Whether the round has begun since the last restart: before it, the task has no branch to read."""
+        return branches.begun_since_restart(self.entries, self.flow.on_end())
+
     def fresh_head(self):
         if self.branch is None:         # a reference with no branch of its own (a PR to review): the head the facts read
             return self.facts.head
         if self.local():
             return self.git.branch_head(self.branch, "local")
+        if not self.begun():
+            return self.facts.head
+        if self.works is WORKS_ON["task"] and (found := self.git.local_head(self.branch)):
+            return found
         pr = self.host.pr_for_branch(self.branch)
         return pr.head if pr else self.host.branch_head(self.branch)
 
     def per(self, head):
         """`{fact: value}` of the facts the workflow's `per` names except `head`, as an entry made now records them."""
         now = replace(self.facts, head=head, commit=self.git.commit(self.branch))
+        if {"change", "resolution"} & set(self.flow.per_facts()):       # the fork of the head the entry records, not of the one the facts were read at
+            now = replace(now, fork=works_on_module.fork_of(self.engine, now.base, self.source()[0], head))
+        if "remote_head" in self.flow.per_facts() and self.works is WORKS_ON["task"] and self.branch and not self.local() and self.begun():
+            now = replace(now, remote_head=ports.remote_head_of(self.host, self.host.pr_for_branch(self.branch), self.branch))     # read again: the step may have pushed
         if SETUP in self.flow.per_facts() and not now.no_setup:
             now = replace(now, setup_mark=setup_mark(self.engine, self.works, now))       # read again: the step wrote its marker after the facts were read
         return {fact: recorded_value(fact, now, self.round) for fact in self.flow.per_facts() if fact != "head" and PER[fact].applies(now)}
@@ -279,13 +331,25 @@ def epic_members(ctx):
     return epics.members_in(ctx.engine, ctx.branch, entry["head"], ctx.local()) if entry and entry.get("head") else ()
 
 
+def service_error(error):
+    """The error of `error` (itself, or what it was raised from) that says a service failed, else None. An action raises such a failure and
+    never makes a result of it: the step waits, and its next try goes on after what was written."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "reason", None) in SERVICE_REASONS and hasattr(error, "write"):
+            return error
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def run_members(ctx, node):
     return write_members(ctx, ctx.args["what"])
 
 
 def write_members(ctx, what):
-    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that failed make the result `partial` (written again at the
-    next step: a task already as wanted is skipped)."""
+    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that were refused make the result `partial` (written again at
+    the next step: a task already as wanted is skipped), a failure of the service is raised (`service_error`)."""
     failed = []
     for number in epic_members(ctx):
         try:
@@ -306,6 +370,8 @@ def write_members(ctx, what):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": number, "reason": str(error)})
     return Done("partial", {"failed": failed}, note=f"{len(failed)} of the epic's tasks were not written") if failed else Done("ok")
 
@@ -330,8 +396,9 @@ def split_with_sizes(ctx, tasks):
 
 
 def run_split(ctx, node):
-    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
-    again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
+    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that were refused make the result `partial` (written
+    again at the next step: what is already as wanted is skipped), a failure of the service is raised (`service_error`), and the split task stays open
+    until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
         return Aborted("the split lists no tasks: data.tasks of the role's verdict is empty")
@@ -350,6 +417,8 @@ def run_split(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
 
     for number, blocker in edges:
@@ -359,7 +428,8 @@ def run_split(ctx, node):
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed, **extra}, note=f"{len(failed)} writes of the split were not made")
-    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker), lambda: True)
+    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker,
+            lambda: findings_module.split_repair(ctx.engine, ctx.task.number, parts, ctx.loaded)), lambda: True)
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed, **extra}, note="the split parts were not admitted")
     said = "split into " + ", ".join(f"#{part}" for part in parts)       # for the note and the journal entry: the tracker is sent only the word of the setting
@@ -447,8 +517,8 @@ def run_add_tasks(ctx, node):
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
     `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
-    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what failed
-    makes the result `partial`. A retry sets no status on a task that is closed, taken or done."""
+    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
+    makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
     role, event = ctx.args.get("from"), ctx.args.get("status", PART_QUEUED)
     if not role:
         return Aborted("add tasks: the node's args name no role in `from`")
@@ -495,7 +565,9 @@ def run_add_tasks(ctx, node):
             closed = ctx.tracker.task(origin).state == "closed"
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
-        except Exception:      # unread: write the blocker and read it back below
+        except Exception as error:      # unread: write the blocker and read it back below
+            if service_error(error):
+                raise
             closed = False
         blocker, blocker_written = origin, closed
     attached = None if parent is None else str(parent)
@@ -503,7 +575,7 @@ def run_add_tasks(ctx, node):
     for index, finding in enumerate(findings):
         marker = ADD_MARKER.format(subject=subject, generation=generation, index=index)
         title, body = finding_task(finding, index + 1, body_fields)
-        body = "\n\n".join(part for part in (body, placed) if part)
+        title, body = own_paths(ctx, title, "\n\n".join(part for part in (body, placed) if part))
         what = f"finding {index + 1}"
         try:
             found = ctx.tracker.find_marked(marker)
@@ -525,7 +597,7 @@ def run_add_tasks(ctx, node):
                 if str(blocker) not in map(str, ctx.tracker.blockers(number)):
                     raise RuntimeError(f"the blocker #{blocker} was not read back")
             current = ctx.tracker.task(number)
-            moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "done")} - {None}
+            moved_on = current.state == "closed" or current.status in {ctx.tracker.statuses.get(e) for e in ("taken", "review", "done")} - {None}
             if not (found and moved_on):
                 with context.item(f"{index} status"):
                     ctx.tracker.set_status(number, event)
@@ -534,6 +606,8 @@ def run_add_tasks(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
     if failed:
         return Done("partial", {"tasks": tasks, "failed": failed}, note=f"{len(failed)} of the findings' tasks were not written")
@@ -554,6 +628,19 @@ def linked_tasks(entries):
     return []
 
 
+def own_paths(ctx, *texts):
+    """`texts` with the machine's paths of this run turned into the repository's: the run's worktree folder and the repository's checkout are cut off the
+    paths under them (`<checkout>/.venv/bin/python` is `.venv/bin/python`), the folder itself is `.`. What a role's data says goes to the tracker through this,
+    before the guard sees it; any other path stays as it is."""
+    git = getattr(ctx, "git", None)
+    roots = [] if git is None else [workspace(ctx), git.main_checkout()]
+    roots = sorted({str(root).rstrip("/") for root in roots if root and str(root).rstrip("/")}, key=len, reverse=True)
+    if not roots:
+        return texts
+    pattern = re.compile("(?:" + "|".join(re.escape(root) for root in roots) + r")(?:(/)|(?![\w.\-]))")
+    return tuple(pattern.sub(lambda found: "" if found.group(1) else ".", text) for text in texts)
+
+
 def run_comment_task(ctx, node):
     """Comments on the open task that the verdict of the role `args.from` names (`task` of its data) with the finding, what the role `args.facts_from`
     found out (`cause`, `reproduction`, `test`) and where and why the first one placed it. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
@@ -571,13 +658,37 @@ def run_comment_task(ctx, node):
     lines = [f"A finding is about the same as this task. ({ctx.ref.name()})", "", getattr(ctx.facts, "finding", "")]
     lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction", "test") if found.get(name)]
     lines += ["", placed_note(ctx, role)]
-    comment = ctx.tracker.comment(number, "\n".join(lines).strip())
+    [text] = own_paths(ctx, "\n".join(lines).strip())
+    comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
+
+
+def note_filed(ctx, role, tasks, unless_asked):
+    """The notice `filed:<finding>` in journal 0: the tasks of the finding were filed with nobody asked. It asks nothing of
+    the finding, which ends; the notice closes when the owner was told, or by `seen`. `unless_asked`: the steps at which the owner
+    saw the tasks or chose their place. Written once."""
+    from . import inbox         # the inbox imports this module
+    nodes, steps = ctx.flow.scheme.nodes, [entry for entry in ctx.entries if "step" in entry]
+    added = any(entry.get("result") == "ok" and entry["step"] in nodes and nodes[entry["step"]].do == "add tasks" for entry in steps)
+    if not added or any(entry["step"] in unless_asked for entry in steps):
+        return
+    token = f"filed:{ctx.ref.name()}"
+    given = role_data(ctx, role).get("tasks")
+    titles = [item.get("title", "") if isinstance(item, dict) else str(item) for item in given] if isinstance(given, list) else []
+    reason = "\n".join(f"#{number} {titles[at] if at < len(titles) else ''}".rstrip() for at, number in enumerate(tasks))
+    journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
+    with inbox.step_lock(journal, ctx.loaded.value("inbox.answer_wait")):
+        if any(entry.get("token") == token and entry.get("reason") == reason for entry in journal.read() if "asked" in entry):
+            return
+        journal.append({"asked": f"filed: {ctx.ref.name()}: {findings_module.record_of(ctx.entries).seen}", "token": token, "options": {},
+                        "head": None, "reason": reason, "since": ctx.engine.now().isoformat(), "source": "engine"})
 
 
 def run_close_finding(ctx, node):
     """Closes the finding with the `reason` of the verdict of the role `args.from` and the tasks it ended in (the last `tasks` the engine recorded).
-    A finding that came as a tracker issue gets a comment with them and is closed; the journal holds them for every other source."""
+    A finding that came as a tracker issue gets a comment with them and is closed; the journal holds them for every other source.
+    With `args.unless_asked` (the steps at which the owner is asked about the tasks) tasks filed with none of them passed are a notice
+    (`note_filed`)."""
     role = ctx.args.get("from")
     if not role:
         return Aborted("close finding: the node's args name no role in `from`")
@@ -586,12 +697,19 @@ def run_close_finding(ctx, node):
     issue = findings_module.issue_of(ctx.entries)
     data = {"reason": reason, **({"tasks": tasks} if tasks else {}), **({"issue": issue} if issue is not None else {})}
     if issue is not None and ctx.tracker.task(issue).state == "open":
-        ctx.tracker.comment(issue, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
+        [text] = own_paths(ctx, "\n".join([reason, *(f"Task: #{number}" for number in tasks)]))
+        ctx.tracker.comment(issue, text)
         ctx.tracker.close(issue, ctx.loaded.repository_value(ctx.engine.repository, "close_reason"))
+    if tasks and isinstance(unless := ctx.args.get("unless_asked"), list):     # a scheme pinned by an earlier release has its own ask
+        note_filed(ctx, role, tasks, unless)
     return Done("ok", data)
 
 
 def run_set_status(ctx, node):
+    """`args.optional`: an event the repository's `statuses` do not map is skipped, the tracker is not asked for it."""
+    event = ctx.args["status"]
+    if ctx.args.get("optional") and not ctx.loaded.value(f"repositories.{ctx.engine.repository}.statuses.{event}", ""):
+        return Done("ok", {"skipped": True})
     ctx.works.set_status(ctx.engine, ctx.facts, ctx.args["status"])
     return Done("ok")
 
@@ -705,9 +823,52 @@ def git_merge_base(ctx, step):
     if ctx.works.sync and (stopped := ctx.works.sync(ctx, folder)) is not None:
         return stopped
     remote = remote_head(ctx)
-    if ctx.git.merge_base(folder, ctx.facts.base, *ctx.source()) == "conflict":        # left in the folder for the role that the settings route it to
-        return Aborted("the base conflicts: the merge is left unfinished in the worktree")
-    return Done("ok", changed(ctx, folder, remote))
+    before = ctx.git.commit(ctx.branch)
+    with context.at_most(TARGET_AGE):
+        merged = ctx.git.merge_base(folder, ctx.facts.base, *ctx.source())
+    if merged == "conflict":        # left in the folder for the role that the settings route it to
+        return Aborted("the base conflicts: the merge is left unfinished in the worktree", conflict=True)
+    data = changed(ctx, folder, remote)
+    clean = clean_merge_of(ctx, before, data["commit"])
+    # A merge a git hook altered is not clean: it is a resolution as well.
+    return Done("ok", {**data, **(clean or (resolution_of(ctx, before, data["commit"]) if before else {}))})
+
+
+def open_resolution(ctx):
+    """The `started` entry of the first run on the merge of the base whose resolution is still open, else None. It is open until the task goes past the gate of its
+    review, to its checks or its push, or until the rules check sends it back: what the worker fixes then is a new change."""
+    found = None
+    for entry in ctx.entries[branches.cut_of(ctx.entries) or 0:]:
+        if "started" in entry and entry.get("merging"):
+            found = found or entry
+        elif "step" in entry and ({"publishes", "pr_checks"} & (tags := set(ctx.flow.tags(entry["step"]))) or "rules_check" in tags and entry.get("result") == "changed"):
+            found = None
+    return found
+
+
+def resolution_of(ctx, of, commit):
+    """`{resolution: ...}` of the head `commit` made of the merge of the base into `of`; {} when `commit` took nothing of the base in, or when the workflow reads
+    no `resolution`: a head it steps over would get no review."""
+    if commit == of or "resolution" not in ctx.flow.per_facts():
+        return {}
+    base, base_from = ctx.facts.base, ctx.source()[0]
+    fork, taken = (works_on_module.fork_of(ctx.engine, base, base_from, head) for head in (of, commit))
+    if not fork or not taken or fork == taken:
+        return {}
+    return {"resolution": {"of": of, "base_commit": taken, "fork": fork, "commit": commit}}
+
+
+def clean_merge_of(ctx, before, after):
+    """`{clean_of, base_commit, fork}` when the merge the step just made is the one git makes of the head it began at and a commit of the base; else `{}`.
+    The engine writes it, never a role: what a review and a yes counted for stays when only such a merge came on top."""
+    if not before or after == before:
+        return {}
+    base, base_from = ctx.facts.base, ctx.source()[0]
+    second = ctx.git.branch_head(base, base_from)
+    if not second or not ctx.git.clean_merge(after, before, second):
+        return {}
+    fork = works_on_module.fork_of(ctx.engine, base, base_from, before)
+    return {"clean_of": before, "base_commit": second, "fork": fork} if fork else {}
 
 
 def changed(ctx, folder, remote):
@@ -729,10 +890,34 @@ def owner_yes(ctx, step):
     return found if found is not None and found.get("result") == "yes" else None
 
 
+def gives_yes(loaded, repository, key):
+    """Whether the standing-yes setting `key` gives the owner's yes: `true` or `none`; any other value (`owner`) leaves it to him."""
+    held = loaded.repository_value(repository, key)
+    return held is True or held == "none"
+
+
 def standing_yes(ctx, act):
-    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `cards.confirm = "none"`), else ""."""
-    held = act.standing and ctx.loaded.repository_value(ctx.engine.repository, act.standing)
-    return act.standing if held is True or held == "none" else ""
+    """The setting that is a standing yes for `act` while it holds (`merge_without_owner = true`, `approvals.<action> = "none"`), else ""."""
+    return act.standing if act.standing and gives_yes(ctx.loaded, ctx.engine.repository, act.standing) else ""
+
+
+def ask_stands(loaded, repository, flow, ask):
+    """Whether the settings give the yes of the ask node `ask`: its `auto_yes` holds (any set value but `owner`), or every write it approves has
+    its `approvals.<action>` at `none`."""
+    if (auto := flow.auto_yes(ask)) and (held := loaded.repository_value(repository, auto)) and held != "owner":
+        return True
+    if not isinstance(flow, SchemeFlow):
+        return False
+    writes = [ACTIONS.get(action_of(flow, node)[0]) for node in flow.scheme.nodes if flow.node_kind(node) == "action" and flow.approver_of(node) == ask]
+    return bool(writes) and all(act is not None and act.standing.startswith(APPROVALS) and gives_yes(loaded, repository, act.standing) for act in writes)
+
+
+def bound_yes(ctx, step):
+    """The owner's yes the write of `step` is held to: none where `approvals.<action>` asks for no yes, so an earlier answer binds nothing."""
+    act = act_of(ctx, step)
+    if act is not None and act.standing.startswith(APPROVALS) and standing_yes(ctx, act):
+        return None
+    return owner_yes(ctx, step)
 
 
 def approval(ctx, step):
@@ -792,7 +977,11 @@ def digest_of(value):
 
 
 def head_payload(ctx):
-    return ctx.facts.head
+    """What a yes to a merge is bound to: the change where the workflow reads it, else the head."""
+    if "change" not in ctx.flow.per_facts():
+        return ctx.facts.head
+    resolved = PER["resolution"](ctx.facts, ctx.round) if "resolution" in ctx.flow.per_facts() else ""
+    return " ".join(filter(None, (PER["change"](ctx.facts, ctx.round), resolved)))
 
 
 def commit_payload(ctx):
@@ -826,20 +1015,65 @@ def expected_remote(ctx):
     return first["data"]["remote"] if first else ctx.host.branch_head(ctx.branch)
 
 
+def last_pushed(ctx):
+    """The head the engine pushed last: `data.commit` of the latest `ok` of a step tagged `publishes`, after the last restart on a fresh branch; None before the first."""
+    since = ctx.entries[branches.cut_of(ctx.entries) or 0:]
+    found = flow_module.tagged(ctx.flow, since, "publishes", "ok")
+    return (found[-1].get("data") or {}).get("commit") if found else None
+
+
 def git_push(ctx, step):
     folder = workspace(ctx)
     commit = ctx.git.commit(ctx.branch)
-    answer = owner_yes(ctx, step)
-    if answer is not None and answer.get("commit") is not None and answer["commit"] != commit:
-        return Done("changed", {"approved": answer["commit"], "commit": commit}, head=ctx.facts.head)
-    remote = ctx.host.branch_head(ctx.branch)
+    answer = bound_yes(ctx, step)
+    approved = None if answer is None else answer.get("commit")
+    if approved is not None and approved != commit:
+        return Done("changed", {"approved": approved, "commit": commit}, head=ctx.facts.head)
+    if ctx.args.get("take_in"):
+        last = last_pushed(ctx)
+        found, remote = ctx.git.take_in(folder, ctx.branch, last)
+        if found == "conflict":     # left open in the folder for the role the settings route it to
+            return Aborted(f"the commits somebody else pushed to {ctx.branch} conflict: the merge is left unfinished in the worktree", conflict=True)
+        commit = ctx.git.commit(ctx.branch)
+        if found in ("rewritten", "dropped"):
+            side = "the remote branch was written anew without" if found == "rewritten" else "the worktree took out"
+            return Done(found, {"commit": commit, "remote": remote, "pushed": last}, head=ctx.facts.head,
+                        note=f"{side} the head the engine pushed last ({last}): the worktree is at {commit}, the remote branch at {remote}")
+        if found == "forward":      # a commit somebody else pushed on top is taken in; it is reviewed as any new commit
+            return Done("ok", {"commit": commit, "taken": True}, head=commit)
+        if approved is not None and approved != commit:     # the merge is a commit the owner's yes was not to
+            return Done("changed", {"approved": approved, "commit": commit}, head=ctx.facts.head)
+        expected = remote
+    else:
+        remote = ctx.host.branch_head(ctx.branch)
+        expected = expected_remote(ctx)
     if remote == commit:                                   # published already (the engine died after the push)
-        return Done("ok", {"commit": commit}, head=commit)
+        return head_shown(ctx, commit)
     try:
-        ctx.git.push(folder, expected_remote(ctx))
+        ctx.git.push(folder, expected)
     except RemoteMoved as error:
         return Done("moved", {"reason": str(error)}, head=ctx.facts.head)
-    return Done("ok", {"commit": commit}, head=commit)
+    except PushContentRefused as error:
+        return Done("content refused", {"reason": str(error)}, head=ctx.facts.head)
+    except PushRefused as error:
+        return Done("refused", {"reason": str(error)}, head=ctx.facts.head)
+    ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
+    return head_shown(ctx, commit)
+
+
+def head_shown(ctx, commit):
+    """`ok` once the pull request shows the head the engine pushed (or has none to show it); until `APPEAR_WAIT` seconds after the push the code host is
+    waited for, after that the result is `not shown`."""
+    pull = None if ctx.local() else ctx.host.pr_for_branch(ctx.branch)
+    if pull is None or pull.state != "open" or pull.head == commit:
+        return Done("ok", {"commit": commit}, head=commit)
+    entry = next((e for e in reversed(ctx.journal.read()) if e.get("pushed") == commit and e.get("at")), None) \
+        or ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
+    due = datetime.fromisoformat(entry["at"]).timestamp() + APPEAR_WAIT
+    now = seconds(ctx.engine.now())
+    if now < due:
+        return Pending("the pull request shows no pushed head yet", retry_at=min(due, now + ctx.loaded.value("daemon.poll_interval")))
+    return Done("not shown", {"commit": commit, "shown": pull.head}, head=ctx.facts.head)
 
 
 def git_review_checkout(ctx, step):
@@ -873,6 +1107,9 @@ def git_cleanup(ctx, step):
             return Done(KEPT, where)
         ctx.git.remove(ctx.branch, ctx.works.folder(ctx.engine, ctx.facts))
     elif ctx.subject is not None:
+        if ctx.branch and not ctx.local() and ctx.git.unpushed(ctx.branch):       # only the worktree goes
+            ctx.git.remove(None, ctx.git.worktree_of(ctx.branch) or ctx.facts.folder)
+            return Done("ok", {"kept_branch": ctx.branch}, note=f"the local branch {ctx.branch} is kept: the remote lacks a commit of it")
         ctx.git.remove(ctx.branch, ctx.facts.folder)
     elif ctx.branch or ctx.facts.pr is not None or not has_mention(ctx):      # a reference with neither has its detached worktree at the base; a mention has no worktree
         ctx.git.remove(ctx.branch, ctx.folder_name())
@@ -964,8 +1201,8 @@ def merge_under_lock(ctx, step, target, head):
         return Pending(f"{checkout} is not on {target} or has changes")
     if plan.outcome == "behind":
         return Done("behind", {"target": target, "old": plan.old}, head=head)
-    if plan.outcome == "conflict":
-        return Aborted(f"{head[:12]} conflicts with {target}: nothing was merged")
+    if plan.outcome == "conflict":      # nothing was merged: the target is taken in at `merge base`, and the conflict is met there
+        return Done("behind", {"target": target, "old": plan.old}, head=head)
     ctx.journal.append({"started": step, "target": target, "old": plan.old, "new": plan.new, "checkout": checkout, "head": head,
                         "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
     return settled_merge(ctx, target, head, plan.old, plan.new, git.apply_merge(target, plan.old, plan.new, checkout))
@@ -1013,7 +1250,7 @@ def git_push_target(ctx, step):
     in it (else `diverged`: a question); a remote that moved meanwhile is `moved`."""
     target = ctx.facts.wanted or ctx.facts.target
     local = ctx.git.branch_head(target, "local")
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     approved = answer["commit"] if answer is not None and answer.get("commit") else local
     if not local or approved != local:
         return Done("changed", {"approved": approved, "local": local}, head=ctx.facts.head)
@@ -1053,6 +1290,7 @@ def command_check(ctx):
 
 
 NEWER_RUNS = "a newer release started runs here"
+NEWER_RUNS_TOKEN = "newer runs"
 _NEWER_LOCK = threading.Lock()      # the steps of two tasks may add to one notice
 
 
@@ -1079,15 +1317,22 @@ def newer_handles(engine, ref, entries):
 
 def newer_run(ctx, handle):
     """One open notice of the repository, in its journal 0, names every run a newer release started."""
+    note_newer(ctx.engine, handle)
+
+
+def note_newer(engine, handle):
+    """`newer_run` for a caller with no step context (a chat turn)."""
     from . import inbox         # the inbox imports this module
     with _NEWER_LOCK:
-        journal = Journal(ctx.engine.repository, 0, ctx.engine.state)
-        ask = inbox.open_ask(journal.read())
-        named = ask["handles"] if ask and ask["asked"] == NEWER_RUNS else []
-        if handle in named:
+        journal = Journal(engine.repository, 0, engine.state)
+        ask = inbox.open_ask_of(journal.read(), NEWER_RUNS_TOKEN, NEWER_RUNS)
+        named = ask["handles"] if ask else []
+        if handle in named and ask.get("token"):
             return
-        named = [*(one for one in named if newer_format(ctx.engine, one)), handle]
-        journal.append({"asked": NEWER_RUNS, "options": {}, "head": None, "handles": named, "source": "daemon",
+        if ask and not ask.get("token"):        # asked by an earlier release: closed, so that this one is the one notice
+            journal.append(inbox.closing_step(ask, "daemon", "taken over"))
+        named = [*(one for one in named if one != handle and newer_format(engine, one)), handle]
+        journal.append({"asked": NEWER_RUNS, "token": NEWER_RUNS_TOKEN, "options": {}, "head": None, "handles": named, "source": "daemon",
                         "reason": f"update this machine's release, or wait for the newer one: {', '.join(named)}"})
 
 
@@ -1095,6 +1340,11 @@ def newer_wait(ctx, handle):
     """The recover of a step whose run a newer release started: nothing is recorded, the step waits."""
     newer_run(ctx, handle)
     return Pending(f"a newer release started the run {handle}")
+
+
+def newer_turn_wait(handle):
+    """The step waits, like a recover of a newer run: a chat turn that a newer release started is still open."""
+    return Pending(f"a newer release started the chat turn {handle}")
 
 
 def isolated(ctx):
@@ -1126,6 +1376,61 @@ def values_wait(ctx, env, words=None):
     return Pending(f"isolation required for {ctx.engine.repository}: {reason}") if reason else None
 
 
+def session_of(ctx, handle):
+    """The session a finished run named (the outcome's, else the adapter's `session` file); None when it named none or cannot be read."""
+    try:
+        session = ctx.agent.result(handle).get("session")
+    except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
+        raise
+    except Exception:
+        return None
+    return session if isinstance(session, str) and session else None
+
+
+def lost_run(ctx, step, handle, why, stop):
+    """A lost run of `step`: what is left of it is stopped first (`stop(handle, force)`), then the loss is recorded (`Aborted`).
+    While it is being stopped: `Pending`, and `force` at the next pass. `LeftoverUnknown`, which leaves the start open so that no
+    second run is started beside what is left, when its owner cannot be told or it outlives that."""
+    waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
+    state = stop(handle, bool(waited))
+    if state == "gone":
+        return Aborted(f"the run was lost: {why}", lost=why, handle=handle, cause="lost", session=session_of(ctx, handle))
+    if state == "unknown" or any(e.get("forced") for e in waited):
+        raise processes.LeftoverUnknown(f"a process of the lost run {handle} is left: it cannot be told apart or stopped")
+    if waited:
+        return Pending(f"run {handle} was lost: what is left of it is being killed", wait={"leftover": handle, "forced": True})
+    return Pending(f"run {handle} was lost: what is left of it is being stopped", wait={"leftover": handle})
+
+
+def host_failures(ctx, head):
+    """The `data` of checks the code host calls failed: what failed there, which the worker's history tells it. A host that has no
+    `failed_checks` (not a method of the port: only GitHub's has it) or refuses the read still gives a reason: the result stands. A failure of
+    the service is raised (`service_error`)."""
+    read = getattr(ctx.host, "failed_checks", None)
+    if read is None:
+        return {"reason": f"the checks of {head} failed on the code host"}
+    try:
+        return {"failed": read(head)}
+    except Exception as error:
+        if service_error(error):
+            raise
+        return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
+
+
+TARGET_AGE = 15         # the oldest read of the target, in seconds, that `merge base` and a merge may rest on
+APPEAR_WAIT = 120       # seconds a code host gets to show the checks of a head the engine just pushed
+
+
+def appearing(ctx, head):
+    """The time (seconds) up to which a head the engine pushed may show no checks yet, else None: the head was not pushed by the engine, or
+    the code host had `APPEAR_WAIT` seconds already."""
+    pushed = next((e for e in reversed(flow_module.tagged(ctx.flow, ctx.entries, "publishes", "ok")) if e.get("head") == head and e.get("at")), None)
+    if pushed is None:
+        return None
+    due = datetime.fromisoformat(pushed["at"]).timestamp() + APPEAR_WAIT
+    return due if seconds(ctx.engine.now()) < due else None
+
+
 def host_checks(ctx, step):
     """`checks_from`: the code host's result (`codehost`); the repository's `check` command run in the task's worktree
     (`command`); both: the host first, a failed or pending host result ends the step, else the command decides."""
@@ -1136,8 +1441,10 @@ def host_checks(ctx, step):
         result = ctx.host.checks(head)
         if result == "pending":
             return Pending("checks are pending")
+        if result == "none" and (due := appearing(ctx, head)) is not None:
+            return Pending("the code host shows no checks yet", retry_at=min(due, seconds(ctx.engine.now()) + ctx.loaded.value("daemon.poll_interval")))
         if source == "codehost" or result == "failed":
-            return Done(result, head=head)
+            return Done(result, host_failures(ctx, head) if result == "failed" else None, head=head)
     command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.check")
     if not command and source == "command":
         return Done("none", head=head)                  # nothing ran: there is no command to run
@@ -1149,27 +1456,38 @@ def host_checks(ctx, step):
         return Done("changed", {"reason": f"the worktree is at {commit}, the head to check is {head}", "commit": commit}, head=head)
     if (why := unbound(ctx, folder, commit)) is not None:
         return Done("changed", {"reason": why, "commit": commit}, head=head)
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # the command runs on the commit: what is not in it is not there
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": head, "commit": commit,
-                        "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks_token(ctx)})   # known before the process exists
+                        "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}), **isolation_mark(ctx), **marks(ctx, step)})   # known before the process exists
     command_check(ctx).start(handle, folder, command, **isolated(ctx))
     return Pending(f"command {handle}", started=True)
 
 
 def unbound(ctx, folder, commit):
     """Why a command's result would not be bound to the files it ran on, else None: the worktree's HEAD is not `commit` or the worktree has
-    modified, staged or untracked files (ignored ones, `.venv`, do not count)."""
+    modified or staged files (untracked files are removed around the command, ignored ones, `.venv`, do not count)."""
     now = ctx.git.commit(ctx.branch) if ctx.branch else run_git(folder, "rev-parse", "HEAD").strip()
     if now != commit:
         return f"HEAD is {now}, not {commit}"
-    changes = run_git(folder, "status", "--porcelain").strip()
+    changes = run_git(folder, "status", "--porcelain", "--untracked-files=no").strip()
     return f"the worktree has uncommitted changes: {changes[:300]}" if changes else None
 
 
+def command_data(ctx, runner, info, cleaned=None):
+    """The `data` of the result of the check command that `info` started: its command, exit, output and what was cleaned around it."""
+    found = runner.result(info["handle"])
+    data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
+    if found["exit"] is None:
+        data["reason"] = "the command was killed"
+    return {**data, **({"cleaned": cleaned} if cleaned else {})}
+
+
 def command_recover(ctx, step, started):
-    """The run a started entry names: still going (wait) or ended (its result, for the head it was started on)."""
+    """The run a started entry names: still going (wait) or ended (its result, for the head it was started on). The entries of the reruns of a failed
+    check (`purpose`, check_reruns.py) follow the start of the check command; the last one is the run looked at."""
     begun = [e for e in started if e.get("handle")]
     if not begun:
         return None
@@ -1181,15 +1499,100 @@ def command_recover(ctx, step, started):
     state = runner.poll(info["handle"])
     if state == "unknown":
         return None             # the engine died before the process was started: nothing runs under this handle
+    if info.get("purpose"):
+        from . import check_reruns      # it imports this module
+        return check_reruns.recover(ctx, step, begun, info, state)
     if state != "finished":
         return Pending(f"command {info['handle']} is running")
     found = runner.result(info["handle"])
-    data = {"command": ctx.loaded.value(f"repositories.{ctx.engine.repository}.check"), **found}
-    if found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
+    after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
+    cleaned = {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}
+    data = command_data(ctx, runner, info, cleaned)
     if info.get("commit") is not None and (why := unbound(ctx, info["folder"], info["commit"])) is not None:
         return Done("changed", {**data, "reason": why}, info.get("head"))      # the files changed under it: never `passed`
-    return Done("passed" if found["exit"] == 0 else "failed", data, info.get("head"))
+    if found["exit"] == 0:
+        return Done("passed", data, info.get("head"))
+    from . import check_reruns
+    return check_reruns.begin(ctx, step, info, runner, cleaned) or Done("failed", data, info.get("head"))
+
+
+def step_to_check(ctx):
+    """`(plan, data)` of the step `step tests` checks: the next step of the plan the body holds now, when it is the one the round's latest `step` run
+    was given; else None (no step, another plan, or a step the head does not hold the commits before)."""
+    if ctx.subject is None or not ctx.branch:
+        return None
+    given = plan_steps.stepped(ctx.round)
+    plan, _, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    if not given or plan is None or progress.next is None or (given.get("plan"), given.get("plan_step")) != (plan.key, progress.next.number):
+        return None
+    return plan, progress.next
+
+
+def step_tests_run(ctx, step):
+    """The `Green:` tests of the step the worker was given, run with the repository's rerun command on the commit the worktree holds. Without a rerun command the step is done by its commit."""
+    found = step_to_check(ctx)
+    if found is None:
+        return Done("none", {"reason": "there is no step to check"})
+    plan, current = found
+    folder = workspace(ctx)
+    commit = ctx.git.commit(ctx.branch)
+    data = {"plan_step": current.number, "plan": plan.key, "commit": commit}
+    command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.rerun")
+    if not command:
+        return Done("passed", {**data, "tests": {}, "note": "no rerun command"})
+    if (why := unbound(ctx, folder, commit)) is not None:
+        return Done("changed", {**data, "reason": why})
+    if stop := command_wait(ctx, step, folder):
+        return stop
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # as the check command: what is not in the commit is not there
+    handle = uuid.uuid4().hex
+    ctx.journal.append({"started": step, "handle": handle, "runs": "command", **data, "tests": list(current.green), "folder": folder,
+                        "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **({"cleaned": cleaned} if cleaned else {}),
+                        **isolation_mark(ctx), **marks(ctx, step)})   # known before the process exists
+    command_check(ctx).start(handle, folder, command.replace("{tests}", " ".join(shlex.quote(test) for test in current.green)), **isolated(ctx))
+    return Pending(f"command {handle}", started=True)
+
+
+def step_tests_recover(ctx, step, started):
+    """The tests a started entry names: going (killed after `checks.rerun_timeout`) or ended: `passed` when each id was reported PASSED."""
+    begun = [e for e in started if e.get("handle")]
+    if not begun:
+        return None
+    if stopping_of(ctx.entries):
+        return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
+    info, runner = begun[-1], command_check(ctx)
+    handle = info["handle"]
+    if newer_format(ctx.engine, handle):
+        return newer_wait(ctx, handle)
+    state = runner.poll(handle)
+    if state == "unknown":
+        return None             # the engine died before the process was started: nothing runs under this handle
+    if state != "finished":
+        if runner.age(handle) > repository_value(ctx, "checks.rerun_timeout"):
+            runner.kill(handle)
+        return Pending(f"command {handle} is running")
+    found = runner.result(handle)
+    if found.get("timeout") and runner.stop(handle, force=True) != "gone":
+        return Pending(f"command {handle} is being killed")
+    if found.get("lost"):
+        return lost_run(ctx, step, handle, found["lost"], runner.stop)
+    ran = found.get("exit") is not None and not found.get("timeout")
+    output = runner.output(handle) if ran else found.get("tail") or ""
+    reported = checks.outcomes(output, repository_value(ctx, "checks.outcome_from")) if ran else {}
+    after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
+    tests = {test: reported.get(test, "not reported") for test in info["tests"]}
+    lines = ctx.loaded.value("daemon.output_tail_lines")
+    data = {"plan_step": info["plan_step"], "plan": info["plan"], "commit": info["commit"], "tests": tests,
+            "tail": "\n".join(output.splitlines()[-lines:]),
+            **({"cleaned": {**({"before": info["cleaned"]} if info.get("cleaned") else {}), **({"after": after} if after else {})}}
+               if after or info.get("cleaned") else {}),
+            **({} if ran else {"reason": "the command was killed"})}
+    if (why := unbound(ctx, info["folder"], info["commit"])) is not None:
+        return Done("changed", {**data, "reason": why}, info.get("head"))
+    passed = all(outcome == checks.PASSED for outcome in tests.values())
+    return Done("passed" if passed else "failed", data, info.get("head"))
 
 
 def pr_body(ctx):
@@ -1198,7 +1601,8 @@ def pr_body(ctx):
     number = subject_id(ctx.subject)
     closing = "" if ctx.facts.in_epic_branch or not number.isdigit() else ctx.tracker.closing_reference(int(number))       # what makes the tracker close the task on merge: not into an epic branch
     folder = ctx.works.folder(ctx.engine, ctx.facts) if ctx.works.folder else ctx.facts.folder
-    return pr_body_text.render(value("pr_body"), ctx.entries, ctx.facts.head, ctx.subject, closing, value("pr_body_check_lines"), folder, str(Path.home()), ctx.flow)
+    change = PER["change"](ctx.facts, ctx.round) if "change" in ctx.flow.per_facts() else None
+    return pr_body_text.render(value("pr_body"), ctx.entries, ctx.facts.head, ctx.subject, closing, value("pr_body_check_lines"), folder, str(Path.home()), ctx.flow, change)
 
 
 def host_open_pr(ctx, step):
@@ -1256,8 +1660,13 @@ def host_merge_now(ctx, step):
         return merge_one(ctx, step)
 
 
+def unheld(ctx, head):
+    """`(head,)` when the local repository lacks the commit, else nothing: a commit that is not pushed cannot be asked of the code host."""
+    return () if ctx.git.holds(head) else (head,)
+
+
 def run_rules(ctx, step):
-    """ADR 0007: the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
+    """the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
     a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
     paths = repository_value(ctx, "rules.paths")
     head = ctx.facts.head
@@ -1267,10 +1676,10 @@ def run_rules(ctx, step):
     branch = merge_target(ctx, ctx.args["merge"])
     target = targets.ref_of(repository_value(ctx, "remote"), branch, base_from)
     if fetch:
-        ctx.git.fetch(branch, head)
+        ctx.git.fetch(branch, *unheld(ctx, head))
     try:
         numbers = numbers_of_rules(ctx)
-    except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker (ADR 0010)
+    except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker
         return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
@@ -1310,7 +1719,8 @@ def merge_one(ctx, step):
     fetch = ctx.source()[1]
     if repository_value(ctx, "merge_via") == "push":
         return host_push_merge(ctx, step, pull, target, head, fetch)
-    old = ctx.host.branch_head(target)
+    with context.at_most(TARGET_AGE):
+        old = ctx.host.branch_head(target)
     if repository_value(ctx, "require_up_to_date") and old and not ctx.git.contains(old, head, fetch):
         return Done("behind", {"target": target, "old": old}, head=head)
     ctx.journal.append({"started": step, "via": "host", "old": old, "target": target, "head": head, "branch": ctx.branch, "source": "engine", **marks_token(ctx)})
@@ -1339,15 +1749,15 @@ def host_push_merge(ctx, step, pull, target, head, fetch):
     """`merge_via = push`: the merge commit of exactly the target head just read and the approved head, pushed over that head (a lease on it: a target that
     moved anywhere, even to an ancestor of the merge commit, rejects the push). The PR is read right before and after the push."""
     if fetch:
-        ctx.git.fetch(target, head)
+        ctx.git.fetch(target, *unheld(ctx, head))
     base = ctx.git.branch_head(target, "remote")
     if base is None:
         return Aborted(f"the remote has no branch {target}")
     if repository_value(ctx, "require_up_to_date") and not ctx.git.contains(base, head, False):
         return Done("behind", {"target": target, "old": base}, head=head)
     new = ctx.git.build_merge(base, head, merge_text(ctx))
-    if new is None:
-        return Aborted(f"{head[:12]} conflicts with {target}: nothing was merged")
+    if new is None:      # as in `merge_under_lock`: the conflict is met at `merge base`
+        return Done("behind", {"target": target, "old": base}, head=head)
     now = ctx.host.pr(ctx.facts.pr)
     if now.state != "open":
         return Done("closed", head=now.head)
@@ -1380,6 +1790,22 @@ def pushed_merge(ctx, number, pull, target, new, approved):
                               "reason": f"{new} was pushed to {target}, but the PR is {now.state} at {now.head} and the approved head is {approved}"}, head=approved)
 
 
+def host_close_replaced_pr(ctx, step):
+    """The open PR of every branch a fresh round replaces (not the round's own) is closed with the comment `restart_note`; in any other round
+    nothing is done. `closed_pr` is the first PR closed; `closed_prs` lists all of them when more than one was closed."""
+    note = repository_value(ctx, "restart_note").format(number=subject_id(ctx.subject), branch=ctx.branch)
+    closed = []
+    for old in branches.replaced_of(ctx.flow, ctx.entries):
+        if old == ctx.branch:
+            continue
+        pull = ctx.host.pr_for_branch(old)
+        if pull is not None and pull.state == "open" and ctx.host.close_pr(pull.number, note):
+            closed.append(pull.number)
+    if not closed:
+        return Done("none")
+    return Done("ok", {"closed_pr": closed[0], **({"closed_prs": closed} if len(closed) > 1 else {})})
+
+
 def host_retarget(ctx, step):
     ctx.host.retarget(ctx.facts.pr, ctx.facts.wanted)
     return Done("ok", head=ctx.facts.head)
@@ -1401,7 +1827,7 @@ def generation(ctx, field):
 def target_head(ctx, step):
     """The head a write of `step` is bound to: the one its listed ask approved, else the head the round's last `push: ok` published
     (`pr comments`) or its checkout read (`pr review`)."""
-    answer = owner_yes(ctx, step)
+    answer = bound_yes(ctx, step)
     if answer is not None:
         return answer.get("head")
     made = next(iter(reversed(flow_module.tagged(ctx.flow, ctx.round, "head_made", "ok"))), None)
@@ -1543,7 +1969,8 @@ def approved_commit(flow, engine, facts, step):
 
 def question(ctx, step, options, source="engine", **more):
     """Record a question for the owner once: not again while its token has taken no step since the same one."""
-    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, ctx.facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
+    facts = ctx.facts if ctx.begun() or not ctx.branch else replace(ctx.facts, commit=ctx.git.commit(ctx.branch))     # the question begins the round: later reads see its commit
+    entry = {"asked": step, "options": options, "head": ctx.facts.head, "commit": approved_commit(ctx.flow, ctx.engine, facts, step), **marks_token(ctx), **approved_payload(ctx, step), **more}
     if per := asked_per(ctx):
         entry["per"] = per
     own = [e for e in ctx.entries if entries_module.closing_token(e) == getattr(ctx, "token", "")]
@@ -1585,6 +2012,8 @@ def ask_run(ctx, step, reason=""):
     answering role left it to the owner: the owner is shown it."""
     node = ctx.flow.scheme.nodes.get(step) if isinstance(ctx.flow, SchemeFlow) else None
     more = {"text": node.text, "recommended": node.recommended} if node else {}
+    if node and step in scheme_check.failure_asks(ctx.flow.scheme):
+        more["holds"] = True      # the question holds the task until it is answered, also once the interrupt no longer holds
     question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
     return Pending("waiting for the owner")
 
@@ -1602,17 +2031,46 @@ PROMPT = """{brief}
 You are run by the vataga engine, not by a board: where the instructions above speak of boards, cards or
 metadata, the task and the answer below are what count.
 
-{about}
-{inputs}{rules}
+{about}{step}
+{inputs}{rules}{no_progress}{not_committed}{forbidden}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
-MERGE = ("The worktree holds an unfinished merge of the base with conflicts: resolve it. Edit the conflicting files so the "
-         "task's change and the base's both stay, `git add` them and commit the merge (`git commit --no-edit`); do not "
+MERGE = ("The worktree holds an unfinished merge of {merged} with conflicts: resolve it. Edit the conflicting files so the "
+         "task's change and {whose} both stay, `git add` them and commit the merge (`git commit --no-edit`); do not "
          "abort the merge. ")
+MERGED_BASE = {"merged": "the base", "whose": "the base's"}
+MERGED_PUSHED = {"merged": "the commits somebody else pushed to the branch", "whose": "theirs"}      # `push` took them in
+RESOLVES = ("Change nothing. The task's own change is reviewed already: you review only the resolution of a merge conflict, shown below. Answer whether a change "
+            "of either side was lost (`no_go` names it) and whether whatever else is in the difference is right. Do not commit, add, reset or check anything out.")
+RESOLUTION = """
+## The resolution of a merge conflict
+
+The target was merged into the task's branch with conflicts: the task's head was {of}, the target is {base_commit}, the resolved head is {commit}.
+
+Git's messages of that merge:
+
+```
+{messages}
+```
+
+`git diff {tree} {commit}`, from the merge git makes by itself (conflict markers included) to what was committed:
+
+```diff
+{diff}
+```
+"""
+DIFF_SHOWN = 60000      # characters of the difference a prompt holds; the reviewer reads a longer one by the command
 DETACHED = "(none: a detached checkout of the PR's head)"
 WORKS = "Commit your work in the folder; do not push it and do not touch the tracker."
-READS = "Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD)."
+READS = ("Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD). "
+         "You may run commands that change no Git state (a test, the check command); do not commit, add, reset or check anything out.")
+
+
+def marks_engine(ctx):
+    """`{"engine": <commit>}` of the serving process, on an entry that may be a failure (the fact `failed_on`); nothing when it has no commit."""
+    commit = getattr(getattr(ctx, "engine", None), "commit", "")
+    return {"engine": commit} if commit else {}
 
 
 def marks_token(ctx):
@@ -1634,44 +2092,32 @@ def marks(ctx, step):
             **({"per": per} if per else {}), **token}
 
 
-ANSWERED_HEADING = "Recorded since the run whose question you are deciding (your later questions to the owner and the owner's answers included):"
-
-
 def is_engine_entry(entry):
     return entry.get("source") == "engine" or entry.get("origin") == 1
 
 
-def answered_run(journal, mine, k):
-    """Whether the run of the role at `mine[k]` is answered: among the entries after it up to the next index of `mine` (or the
-    end), the first entry that is not an engine entry without `asked` asks the step of the run, after that question an entry
-    with that step and `source: owner` answers it, and every other entry of the interval is an engine entry."""
-    step = journal[mine[k]]["step"]
-    end = mine[k + 1] if k + 1 < len(mine) else len(journal)
-    interval = journal[mine[k] + 1:end]
-    first = next((i for i, e in enumerate(interval) if not is_engine_entry(e) or "asked" in e), None)
-    if first is None or interval[first].get("asked") != step:
-        return False
-    answer = next((i for i in range(first + 1, len(interval)) if interval[i].get("step") == step and interval[i].get("source") == "owner"), None)
-    return answer is not None and all(is_engine_entry(e) for i, e in enumerate(interval) if i != first and i != answer)
+def history(ctx, role):
+    """What the prompt of `role` tells of its round: the owner's answers of the round, then what was recorded since
+    the role last handed over its work. The entries of earlier rounds are not told."""
+    start = last_ended(ctx.entries) + 1
+    renamed = entries_module.renames(ctx.entries)
+    resolve_role = lambda entry: entries_module.role_of(entry, [role], renamed)
+    told = questions.history_of(list(enumerate(ctx.entries))[start:], role, ctx.loaded, ctx.engine.repository, resolve_role)
+    out = ""
+    for heading, lines in (("Decisions of the owner in this round:", told.owner_answers), ("Recorded since you last handed over:", told.since_hand_over)):
+        out += heading + "\n" + "\n".join(lines) + "\n" if lines else ""
+    kept = [line for entry in ctx.entries[start:] if (line := kept_line(entry))]       # the files the engine kept in the round: the role is told of its own too
+    return out + ("Kept by the engine in this round:\n" + "\n".join(kept) + "\n" if kept else "")
 
 
-def history(journal, role):
-    """What was recorded since this role last ran (its last entry of `source: role`): the other steps' findings and
-    reasons, and the owner's answers, with their text, to this role's own questions.
-
-    The window reaches back while the runs of the role are answered, from the last one (see `answered_run`): while the run
-    at `mine[k]` is answered, `k -= 1`. The window starts at `mine[k] + 1` (0 when `k < 0`), under the heading of the
-    question being decided when it reaches back, under `Recorded since you last ran` otherwise."""
-    renamed = entries_module.renames(journal)
-    mine = [i for i, e in enumerate(journal) if entries_module.role_of(e, [role], renamed) == role and entries_module.is_role_source(e)]
-    k = len(mine) - 1
-    while k >= 0 and answered_run(journal, mine, k):
-        k -= 1
-    seen = journal[mine[k] + 1:] if k >= 0 else journal
-    heading = ANSWERED_HEADING if k < len(mine) - 1 else "Recorded since you last ran:"
-    lines = [f"- {e['step']}: {e.get('result') or e.get('answer')}" + (f" {json.dumps(e['data'], ensure_ascii=False)}" if e.get("data") else "")
-             for e in seen if e.get("step") and (e.get("data") or e.get("source") == "owner")]
-    return heading + "\n" + "\n".join(lines) + "\n" if lines else ""
+def kept_line(entry):
+    """The line of the history for a `kept` entry, None for one that kept nothing."""
+    parts = []
+    if entry.get("commit"):
+        parts.append(f"changes its run left were committed by the engine as {entry['commit']}")
+    if entry.get("left"):
+        parts.append(f"new files it left are not in the branch: {', '.join(entry['left'])}; git show {entry['ref']}:<path> reads one")
+    return f"- {entry['kept']}: " + "; ".join(parts) if "kept" in entry and parts else None
 
 
 def role_skills(loaded, role):
@@ -1815,7 +2261,7 @@ def _rules_number(ctx, role: str) -> int | None:
 
 
 def rules_part(ctx, role: str) -> str:
-    """The `{rules}` part of the prompt of `role` (ADR 0007, decision 4): what the role may and may not change in the repository's rules.
+    """The `{rules}` part of the prompt of `role`: what the role may and may not change in the repository's rules.
 
     The worker, the fixer and the reviewer are told the paths and every tag the task may turn on (its own and its parents'); the reviewer also
     that a loosened step definition is a `must`. The answering role, when it answers a question of a task, is told that a change of the rules is
@@ -1849,19 +2295,118 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
-def role_prompt(ctx, role, folder, selection=None):
+def last_result(ctx, role):
+    """The latest result entry of a run of `role` on the reference, or None."""
+    roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
+    return next((e for e in reversed(ctx.entries) if "result" in e and entries_module.is_role_source(e) and entries_module.role_of(e, roles, renames) == role), None)
+
+
+def demoted(ctx, role):
+    """The models the choice for `role` leaves for last: the one whose run was the previous run of `role` when that ended
+    as no progress. () otherwise; it is picked again only when no other model of the role is open."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != questions.NO_PROGRESS or not last.get("model"):
+        return ()
+    return (last["model"],)
+
+
+def no_progress_part(ctx, role):
+    """The `{no_progress}` part of the prompt: empty, or what the previous run of `role` on the reference ended as when
+    that was no progress, which facts held, and that unfinished work is done in the run, not asked about."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != questions.NO_PROGRESS:
+        return ""
+    facts = "; ".join(last["data"]["facts"])
+    return (f"\nYour previous run ended {questions.NO_PROGRESS}: {facts}. Finish the work in this run; "
+            f"ask only for a decision you cannot make, with two options or more.\n")
+
+
+NOT_COMMITTED, LISTED = "not committed", 40       # the engine's result for a `done` that left files in no commit; the files a prompt names
+
+
+def not_committed_part(ctx, role):
+    """The `{not_committed}` part of the prompt: empty, or the files the previous run of `role` left in no commit (`LISTED` at most,
+    then how many more) and what it said."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != NOT_COMMITTED:
+        return ""
+    data = last.get("data") if isinstance(last.get("data"), dict) else {}
+    paths = [str(path) for path in data.get("paths") or ()]
+    said = data.get("said") if isinstance(data.get("said"), dict) else {}
+    named = ", ".join(paths[:LISTED]) + (f" and {len(paths) - LISTED} more" if len(paths) > LISTED else "")
+    summary = f" It said: {said['summary']}" if said.get("summary") else ""
+    return (f"\nYour previous run said done, but these files are in no commit: {named}.{summary} The files are in the folder. "
+            f"Commit what is work (`git add`, `git commit`); remove or ignore the rest. Before you say done, `git status --short` lists nothing.\n")
+
+
+FORBIDDEN_WORD = failures.FORBIDDEN_WORD        # the engine's result for a run whose answer or commit messages hold a forbidden word
+
+
+def words_held(ctx, step, info, answer, writes):
+    """The places of the forbidden words in what the run `info` of `step` hands over: its `answer` and, for a role that writes code
+    (`writes`), the messages of the commits a push would publish. [] outside a public repository, for a run of an excursion (a conflict
+    has no way back: the check of the push finds it) and in a scheme with no edge for it. OSError: the deny list cannot be read."""
+    reruns = getattr(ctx.flow, "reruns", None)
+    if (not ctx.loaded.value(f"repositories.{ctx.engine.repository}.public", False) or info.get("via")
+            or reruns is None or not reruns(step, FORBIDDEN_WORD)):
+        return []
+    messages = []
+    if writes and ctx.branch and Path(info["folder"]).is_dir():
+        messages = ctx.git.outgoing(info["folder"], info.get("remote"))[1:]       # the first is the branch's name, which no role can mend
+    return guard.held(answer, messages, guard.listed())
+
+
+def words_part(ctx, role):
+    """The part of the prompt of a role whose last result was given back for a forbidden word, else empty."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != FORBIDDEN_WORD:
+        return ""
+    provider = (getattr(ctx, "model", None) or "").partition(":")[0]
+    terms = guard.listed() if guard.tells(ctx.loaded, ctx.engine.repository, provider) else []
+    return guard.given_back(last["data"]["places"], terms)
+
+
+def merging_pushed(ctx):
+    """Whether the open merge is of commits somebody else pushed to the branch (`push` aborted at it), not of the base (`merge base` did)."""
+    stopped = next((e["aborted"] for e in reversed(ctx.journal.read()) if isinstance(e.get("aborted"), str)), None)
+    return stopped == "push"
+
+
+def resolution_part(ctx, step):
+    """What the review of a resolution is told: each resolution in the head its own earlier `go` did not cover."""
+    made = {resolution_name(found): found for found in resolutions(ctx.round).values()}
+    names = PER["resolution"](ctx.facts, ctx.round).split()
+    passed = {name for e in ctx.round if (e.get("step"), e.get("result")) == (step, "go") for name in (e.get("per") or {}).get("resolution", "").split()}
+    parts = []
+    for name in [n for n in names if n not in passed] or names:
+        found = made[name]
+        tree, messages, diff = ctx.git.resolution(found["of"], found["base_commit"], found["commit"])
+        if len(diff) > DIFF_SHOWN:
+            diff = diff[:DIFF_SHOWN] + f"\n[cut: run `git diff {tree} {found['commit']}` for the whole difference]"
+        parts.append(RESOLUTION.format(**found, tree=tree, messages=messages, diff=diff))
+    return "".join(parts)
+
+
+def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
-    work = ((MERGE if ctx.facts.conflict else "") + WORKS if writes else READS).format(**words)
+    merge = MERGE.format(**(MERGED_PUSHED if merging_pushed(ctx) else MERGED_BASE)) if ctx.facts.conflict else ""
+    work = ((merge + WORKS) if writes else RESOLVES if resolved else READS).format(**words)
     rules = rules_part(ctx, role)
-    return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, ctx.facts), inputs=inputs.blocks(ctx, role),
-                         folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx.entries, role),
-                         finish=agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
+    facts, part = ctx.facts, resolved
+    if given:           # the run holds the step, not the task: the card without its plan, and the one step
+        plan, progress = given
+        facts = replace(facts, task=replace(facts.task, body=without_steps(facts.task.body)))
+        part = resolved + "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
+    return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
+                         folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
+                         finish=answer_schema.text(answer_schema.of(loaded, role, answer_check.asked(ctx)))
+                         + agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection), rules=rules,
+                         qa=check_text(ctx, role, selection), rules=rules, forbidden=guard.told_words(loaded, ctx.engine.repository, (getattr(ctx, "model", None) or "").partition(":")[0]), no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role) + words_part(ctx, role),
                          **words)
 
 
@@ -1901,17 +2446,22 @@ def surfaces_of_round(ctx):
     return result.get("surfaces", []) if result else []
 
 
-def task_facts(ctx, role):
+def task_facts(ctx, role, step=None):
     """The `choice_facts.TaskFacts` the choice of `role` reads: those of the task `ctx` is about, and only when a model rule for the role
-    reads a task fact. None when the subject is no task (an epic, a pull request, none) or no rule reads one."""
+    reads a task fact. None when the subject is no task (an epic, a pull request, none) or no rule reads one. `step` is the node a run is
+    about to start at: it says which step of the task's plan a worker run is given, and so its size."""
     if not isinstance(getattr(ctx, "subject", None), ports.Task) or not model_rules.reads_task(ctx.loaded, role):
         return None
-    return choice_facts.TaskFacts(ctx.ref.repository, tuple(ctx.subject.labels), tuple(ctx.entries))
+    size = ""
+    if role == plan_steps.ROLE:
+        given = planned_step(ctx, step, role)[1]
+        size = plan_steps.size_of_run(ctx.loaded, ctx.ref.repository, ctx.subject.labels, given[1].next if given else None)
+    return choice_facts.TaskFacts(ctx.ref.repository, tuple(ctx.subject.labels), tuple(ctx.entries), size)
 
 
-def task_keyword(ctx, role):
+def task_keyword(ctx, role, step=None):
     """`{"task": ...}` for `choose` when choosing for a task whose facts a rule reads, else nothing."""
-    task = task_facts(ctx, role)
+    task = task_facts(ctx, role, step)
     return {"task": task} if task is not None else {}
 
 
@@ -1999,11 +2549,67 @@ def role_ready(ctx, step):
     now = ctx.engine.now()
     state = Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
     ctx.lacks = either(tools.lacking(ctx.loaded, ctx.tools, now, state) if ctx.tools else None, capability_lacks(ctx, role))
-    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role))
+    refused = step_holds(ctx, step)
+    if refused:
+        ctx.lacks = either(ctx.lacks, lambda model: f"too large: {step_refusal(refused, model)}" if step_refusal(refused, model) else None)
+        every = providers.plan(role, ctx.loaded, now, state, None, task_facts(ctx, role, step)).models
+        if every and all(step_refusal(refused, model) for model in every):
+            return Done("failed", {"reason": f"the request is too large for every model of {role}", "failure": next(iter(refused.values()))})
+    pick = ctx.engine.choose(role, ctx.loaded, now, **({"lacks": ctx.lacks} if ctx.lacks else {}), **task_keyword(ctx, role, step), demote=demoted(ctx, role))
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
-    return skills_missing(ctx, step)
+    return need_unmet(ctx, step) or skills_missing(ctx, step)
+
+
+def resumes(ctx, step):
+    """`(session, prompt)` when the run about to start goes on in the session of the one that was interrupted: the last
+    run of the step since its result ended for a kind with `run_failures.<kind>.resume`, not at the stage `resume`, named a session, and the model
+    now chosen runs through the adapter of the model it ran on. None: it starts afresh."""
+    token, last = getattr(ctx, "token", ""), None
+    entries = [e for e in getattr(ctx, "entries", ()) if entries_module.token_of(e) == token]
+    for entry in reversed(entries):
+        if entry.get("step") == step and "result" in entry:
+            return None
+        if entry.get("aborted") == step and entry.get("cause"):
+            last = entry
+            break
+    kind = last.get("cause") if last else None
+    if last is None or kind not in settings.FAILURE_KINDS or last.get("stage") or not last.get("session") or not ctx.loaded.value(f"run_failures.{kind}.resume"):
+        return None
+    began = next((e for e in entries if e.get("started") == step and e.get("handle") == last.get("handle")), None)
+    if not began or not began.get("model"):
+        return None
+    adapter = lambda model: agents.adapter_name(ctx.loaded, model.partition(":")[0])
+    if adapter(began["model"]) != adapter(ctx.model):
+        return None
+    words = lambda model: guard.tells(ctx.loaded, getattr(getattr(ctx, "engine", None), "repository", None), model.partition(":")[0])
+    if words(began["model"]) != words(ctx.model):       # the session holds the forbidden words, or lacks them
+        return None
+    detail = last.get("reason") or kind
+    prompt = ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
+    kept = [line for e in entries if e.get("handle") == last["handle"] and (line := kept_line(e))]     # the session does not know what the engine moved since
+    return last["session"], "\n".join([prompt, *(["Kept by the engine since:", *kept] if kept else [])])
+
+
+def step_refusal(refused, model):
+    """The failure kind `refused` (from `step_holds`) holds on `model`, by its own key or its provider's as `holds.held` does; else None."""
+    return refused.get(model) or refused.get(model.partition(":")[0])
+
+
+def step_holds(ctx, step):
+    """`{key: failure kind}` (a model or a provider) of the models a run of `step` was refused on since its last result, for a kind that holds only the step
+    (`run_failures.<kind>.lasts = "step"`): its further starts do not use them."""
+    found, token = {}, getattr(ctx, "token", "")
+    for entry in reversed(getattr(ctx, "entries", ())):
+        if entries_module.token_of(entry) != token:
+            continue
+        if entry.get("step") == step and "result" in entry:
+            break
+        kind = entry.get("cause")
+        if entry.get("aborted") == step and entry.get("held") and kind in settings.FAILURE_KINDS and ctx.loaded.value(f"run_failures.{kind}.lasts") == "step":
+            found.setdefault(entry["held"], kind)
+    return found
 
 
 def model_wait(ctx, role, step, pick, hide=lambda value: value):
@@ -2022,12 +2628,57 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
     else:
         pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
         why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
-    notice(ctx, hide(f"{role} waits for a pool: {why}"))
-    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
+    if not (pools and all(": held: " in line for line in pick.reasons)):      # the problem of a held provider says it for every task
+        notice(ctx, hide(f"{role} waits for a pool: {why}"))
+    held_models = [line.partition(": held: ")[0] for line in pick.reasons if ": held: " in line]      # the daemon's problem of a held provider
+    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools,
+                                       **({"held_models": held_models} if held_models else {})})
+
+
+def waits_for_need(ctx, name, reason):
+    """The step waits for the need `name`: its task joins the need's problem, nothing is counted, and the daemon wakes it when the
+    check passes."""
+    state, now = ctx.engine.state, ctx.engine.now()
+    down = next((found for found in problem_store.open_problems(state) if found.key == f"need:{name}"), None)
+    reason = down.reason if down else reason        # the daemon's says what the command that mends said
+    problem_store.wait(state, f"need:{name}", "machine", name, reason, ctx.ref.text(), now.astimezone(timezone.utc), 0)
+    return Pending(f"{problem_store.LACKS}{name}: {reason}", wait={"waiting_for": "machine", "need": name}, retry=False)
+
+
+def need_unmet(ctx, step, agent=True):
+    """The step waits for a need of its run that is known to be unmet or is being mended (ADR 0025; `need_cases.blocking`).
+    `agent`: whether an agent runs the step; a command has no role and no agent."""
+    state = ctx.engine.state
+    down = {found.name: found.reason for found in problem_store.open_problems(state) if found.kind == need_cases.KIND}
+    mending = machine_check.held(state)
+    if not down and not mending:
+        return None
+    role = ctx.flow.role_of_node(step) if agent else ""
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role,
+           "agent": agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0]) if agent else ""}
+    found = need_cases.blocking(machine_check.needs(ctx.loaded), down, mending, lambda need: machine_check.applies(need, env),
+                                bool(agent and role_skills(ctx.loaded, role)), ctx.engine.repository, machine_check.only(state))
+    if found is None:
+        return None
+    name, why = found
+    if why is not None:
+        return waits_for_need(ctx, name, why)
+    return Pending(f"{problem_store.LACKS}{name}: it is being mended", wait={"waiting_for": "machine", "need": name})
+
+
+def command_wait(ctx, step, folder):
+    """The wait of a command before it starts in `folder`: for the boundary it must run in, or for a need of its run."""
+    return boundary_wait(ctx, folder) or need_unmet(ctx, step, agent=False)
+
+
+def asks_owner(stop):
+    """Whether the question of an answering role that waits with `stop` goes to the owner too. A wait for a need of the machine does
+    not: the need is one problem of the machine, and the role answers when it is met."""
+    return stop.wait.get("waiting_for") != "machine"
 
 
 def skills_missing(ctx, step):
-    """The role's skills that the agent adapter of its model has not installed: nothing starts, the owner is told which and how."""
+    """The role's skills that the agent adapter of its model has not installed: nothing starts, and the task waits for the need."""
     role = ctx.flow.role_of_node(step)
     port, names = skills.connect(ctx.loaded), role_skills(ctx.loaded, role)
     adapter = agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])
@@ -2038,10 +2689,13 @@ def skills_missing(ctx, step):
     how = port.install(adapter)
     reason = (f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." if not failed else
               f"{role} needs skills ({', '.join(missing)}) but the {adapter} agent's skill listing failed: {failed}") + (f" Install: {how}" if how else "")
-    if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
-        return Pending(reason)
-    question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
-    return Pending(reason)
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role, "agent": adapter}
+    name = next((need.name for need in machine_check.needs(ctx.loaded)
+                 if need.check == "skills" and machine_check.applies(need, env)), None)
+    if name is None:        # no need checks or mends this run's skills: the step is tried again until they are there
+        notice(ctx, f"{reason} No need of `machine.needs` with `check = \"skills\"` is for this run.")
+        return Pending(reason, wait={"waiting_for": "settings"})
+    return waits_for_need(ctx, name, reason)
 
 
 def replying(ctx):
@@ -2060,12 +2714,46 @@ def snapshot_of(ctx, role):
     return found
 
 
-def enter_noticed(engine, data, task=None):
-    """`(new, problems)` of the items `data["noticed"]` of any role's result holds (`{location, seen, why}`): each is entered once as a finding;
-    a retry finds its journal there."""
+def check_steps(flow):
+    """The nodes of `flow` that run the action `checks`: their results and runs are the checks of the reference."""
+    if not isinstance(flow, SchemeFlow):
+        return set()
+    return {node.id for node in flow.scheme.nodes.values() if node.kind == "action" and (node.do or node.id) == "checks"}
+
+
+def revision_seen(ctx, data):
+    """The revision a role saw its files at: the commit its run ended on (a role that writes code), else the commit of the reference's worktree,
+    else the target; None when none is known."""
+    if isinstance(data, dict) and data.get("commit"):
+        return data["commit"]
+    try:
+        if ctx.branch and (commit := ctx.git.commit(ctx.branch)):
+            return commit
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        pass
+    return targets.ref_of(repository_value(ctx, "remote"), ctx.facts.target, ctx.source()[0]) if ctx.facts.target else None
+
+
+def enter_noticed(ctx, data):
+    """`(new, not_entered, restated)` of the items `data["noticed"]` of any role's result holds (`{location, seen, why}`): each is entered once as a finding;
+    a retry finds its journal there. An item that restates a test that failed in the checks of the role's own reference is not entered."""
     if not isinstance(data, dict) or not data.get("noticed"):
-        return [], []
-    return findings_module.enter_all(engine, data["noticed"], task=task)
+        return [], [], []
+    steps = check_steps(ctx.flow)
+    failed = findings_module.failed_tests(ctx.entries, lambda handle: command_check(ctx).output(handle), repository_value(ctx, "checks.failures_from"), steps) if steps else []
+    return findings_module.enter_all(ctx.engine, data["noticed"], task=ctx.task.number if ctx.task is not None else ctx.facts.origin,
+                                     seen_at=revision_seen(ctx, data), failed=failed, workflow=ctx.flow.name)
+
+
+def record_not_looked_into(ctx, role, refused):
+    """Journal 0 records the findings nothing looks into, retrying while its lock is busy."""
+    from . import inbox         # the inbox imports this module
+    while True:
+        try:
+            findings_module.record_not_entered(ctx.engine, refused, role, ctx.ref.text())
+            return
+        except inbox.AnswerError:
+            continue
 
 
 def enter_remainder(ctx, role, data):
@@ -2090,6 +2778,28 @@ def enter_remainder(ctx, role, data):
         ctx.journal.append({"note": f"a remainder of {role} was not entered: {error}", "source": "engine"})
 
 
+def planned_step(ctx, step, role):
+    """`(problems, given)`: `given` is `(plan, progress)` when the run of `role` about to start at `step` is given the next step of its task's plan,
+    else None: it is the worker's own visit (no excursion, no answer) of a node whose workflow routes the result `step`, on a task whose plan has a
+    step not done. `problems` says why a plan could not be read."""
+    reruns = getattr(ctx.flow, "reruns", None) if step is not None else None
+    if role != plan_steps.ROLE or reruns is None or ctx.via or ctx.answers or not isinstance(ctx.subject, ports.Task) or not ctx.branch \
+            or not reruns(step, plan_steps.STEP):
+        return (), None
+    plan, problems, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    return problems, (plan, progress) if plan is not None and progress.next is not None else None
+
+
+def step_of_run(ctx, step, role):
+    """`planned_step`'s `(plan, progress)` or None; a plan the engine cannot read is noted once per body."""
+    problems, given = planned_step(ctx, step, role)
+    if problems:
+        body = hashlib.sha256((ctx.subject.body or "").encode()).hexdigest()[:12]
+        if not any(entry.get("unread_plan") == body for entry in ctx.entries):
+            ctx.journal.append({"note": f"the plan was not read: {'; '.join(problems)}", "unread_plan": body, "source": "engine"})
+    return given
+
+
 def role_run(ctx, step):
     role = ctx.flow.role_of_node(step)
     folder = workspace(ctx)
@@ -2101,15 +2811,17 @@ def role_run(ctx, step):
         selection = check_selection(ctx, role, folder)
         if selection is not None and (errors := role_check(ctx, role).refusal(ctx, selection)):       # nothing is started
             return Done(role_check(ctx, role).NONE, {"errors": errors}, ctx.facts.head)
-        prompt = role_prompt(ctx, role, folder, selection)
+        given = step_of_run(ctx, step, role)
+        resolved = resolution_part(ctx, step) if "resolution" in ctx.flow.per_of(step) else ""
+        prompt = role_prompt(ctx, role, folder, selection, given, resolved)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
     except inputs.TrackerUnavailable as error:
         return Pending(str(error), wait={"waiting_for": "tracker_read"})
-    except inputs.InputUnavailable as error:
+    except (inputs.InputUnavailable, guard.Forbidden) as error:      # Forbidden: the words the role must be told cannot be read
         return Pending(str(error))
-    except LiveCheckError as error:        # nothing is started: the role would run without what the live check needs
-        return Done("failed", {"reason": str(error)})
+    except (LiveCheckError, includes.IncludeError) as error:        # nothing is started: the role would run without a part of what it needs
+        return Done("failed", {"reason": str(error), "failure": CLIENT})
     if stop := values_wait(ctx, env):
         return stop
     bound = {fact: recorded_value(fact, ctx.facts, ctx.round) for fact in ctx.flow.per_of(step)      # what its result counts for,
@@ -2122,23 +2834,27 @@ def role_run(ctx, step):
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
-                return Pending("model choice changed while preparing; chosen again")
+                return chosen_again(ctx, "model choice changed while preparing; chosen again")
     try:
         if managed and (stop := start_model(ctx, root, provider)):
             return stop
         with model_choice.locked(root):       # the choice and the start it counts are one step: another start waits for this one's entry
             pick = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), **({"lacks": ctx.lacks} if ctx.lacks else {}),
-                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role))
+                                     **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role, step),
+                                     demote=demoted(ctx, role))
             if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
-                return Pending("model choice changed while preparing; chosen again")
+                return chosen_again(ctx, "model choice changed while preparing; chosen again")
             ctx.rules, ctx.commits = pick.rules, pick.commits
             entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
                                 "effort": ctx.loaded.value(f"roles.{role}.effort"),
                                 "tier": providers.tier_of(ctx.loaded, ctx.model),
                                 **({"rules": list(ctx.rules)} if ctx.rules else {}),
                                 "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx),
+                                **({"commit": ctx.git.commit(ctx.branch)} if ctx.branch else {}),
                                 **untouched_start(ctx, role, folder),
                                 **marks(ctx, step),
+                                **({"merging": True} if ctx.facts.conflict and ctx.loaded.value(f"roles.{role}.writes_code") and not merging_pushed(ctx) else {}),
+                                **({"plan_step": given[1].next.number, "steps": len(given[0].steps), "plan": given[0].key} if given else {}),
                                 **({"snapshot": snapshot} if snapshot else {}),
                                 **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
                                 **({"per": bound} if bound else {}),
@@ -2154,14 +2870,22 @@ def role_run(ctx, step):
             model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
         try:
             endpoint = Endpoint(ctx.endpoint["url"], agents.key_file_of(ctx.loaded, provider)) if ctx.endpoint else None
-            spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, prompt, entry["effort"], ctx.tools, endpoint=endpoint)
+            again = resumes(ctx, step)
+            spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, again[1] if again else prompt, entry["effort"], ctx.tools,
+                                  resume=again[0] if again else None, question=answer_check.asked(ctx), endpoint=endpoint)
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
-            return Done("failed", {"reason": str(error)})
+            return Done("failed", {"reason": str(error), "failure": CLIENT})
         return Pending(f"agent {handle} on {ctx.model}", started=True)
     finally:
         if managed:
             runtimes.release_slot(root, provider, handle)
+
+
+def chosen_again(ctx, note):
+    """The wait of a start to be chosen again: nothing outside ends it, so it is due `daemon.poll_interval` from now, however rarely the
+    repository is polled."""
+    return Pending(note, retry_at=seconds(ctx.engine.now()) + ctx.loaded.value("daemon.poll_interval"))
 
 
 def start_model(ctx, root, provider):
@@ -2175,7 +2899,7 @@ def start_model(ctx, root, provider):
         failure = {"at": now.isoformat(), "result": "failed", "reason": found.reason, "seconds": found.seconds}
         runtimes.update(root, provider, lambda state: {**state, "attempt": failure})
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "failed", "reason": found.reason, "seconds": found.seconds, "source": "engine"})
-        return Pending("model start failed; chosen again")
+        return chosen_again(ctx, "model start failed; chosen again")
     if not was_ready:
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
     ctx.endpoint = {"url": found.url, "model": found.model}
@@ -2216,18 +2940,54 @@ def untouched_start(ctx, role, folder):
 
 
 def untouched(ctx, info):
-    """What a role that writes no code left in its worktree, as `{"head", "paths"}`: the head moved, or git lists paths outside
-    `.vataga/` that the role did not find; `{}` when it left the worktree as it got it (the folder gone: nothing to check)."""
-    folder = info["folder"]
+    """What a role that writes no code left in its worktree: `({"head", "paths"}, cleaned)`. The untracked, not ignored files it did not find
+    are removed first (`cleaned`, journalled); then the head moved, or git lists tracked paths outside `.vataga/` that the role did not find
+    (`{}` when it left the worktree as it got it; the folder gone: nothing to check)."""
+    folder, found = info["folder"], info.get("dirty", [])
+    present = Path(folder).is_dir()
+    cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION, *found]) if present else []
     now = ctx.git.commit(ctx.branch)
-    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in info.get("dirty", [])] if Path(folder).is_dir() else []
-    return {"head": now, "paths": paths} if now != info["local"] or paths else {}
+    paths = [p for p in ctx.git.status_outside(folder, STATUS_EXCLUSION) if p not in found] if present else []
+    return ({"head": now, "paths": paths} if now != info["local"] or paths else {}), cleaned
 
 
 def answering_role(ctx):
     """The role that answers a task's questions before the owner (`questions.answered_by`), None when the owner does."""
     name = ctx.loaded.repository_value(ctx.engine.repository, "questions.answered_by")
     return name if name != vocabulary.OWNER else None
+
+
+CLIENT = "client"        # the failure kind of a run the engine itself ended `failed`
+
+
+def engine_state(ctx):
+    return Path(ctx.engine.state) if ctx.engine.state is not None else state_root()
+
+
+def failure_kind(failure):
+    """The kind a run's failure names: one the settings know, else `client`."""
+    kind = failure.get("kind") if isinstance(failure, dict) else None
+    return kind if kind in settings.FAILURE_KINDS and kind != "lost" else CLIENT
+
+
+def run_again(ctx, step, info, found, data):
+    """A run that ended `failed` for a cause the settings say outside the model (`run_failures.<kind>.again`): it is no result. The hold its kind
+    asks for is written, and the step is recorded `aborted` with the cause, to run again. None for any other failed run."""
+    failure = found.get("failure") if isinstance(found.get("failure"), dict) else {}
+    kind = failure_kind(failure)
+    if failure.get("stage") == "resume":        # the client would not resume the session: nothing is held, the step starts afresh
+        return Aborted(str(failure.get("detail") or kind), cause=kind, handle=info["handle"], stage="resume")
+    if not ctx.loaded.value(f"run_failures.{kind}.again"):
+        return None
+    model = info.get("model") or ""
+    began = info.get("at")
+    made = holds_module.hold(engine_state(ctx), ctx.loaded, model, {**failure, "kind": kind}, info["handle"], ctx.engine.now(),
+                      started=datetime.fromisoformat(began) if began else None)
+    key = made.key if made else holds_module.key_of(ctx.loaded, kind, failure.get("scope"), model)
+    reason = failure.get("detail") or (data.get("reason") if isinstance(data, dict) else None) or kind
+    session = found.get("session")
+    return Aborted(str(reason), cause=kind, handle=info["handle"], held=key, until=made.until.isoformat() if made and made.until else None,
+                   session=session if isinstance(session, str) and session else None)
 
 
 def role_recover(ctx, step, started):
@@ -2242,9 +3002,25 @@ def role_recover(ctx, step, started):
     if releasing_of(ctx.entries, step, entries_module.token_of(info)) is not None:
         return Pending("releasing")         # the owner paused its provider: the daemon ends the run; no result is recorded for it
     state = ctx.agent.poll(info["handle"])
+    orphaned = None
     if state not in (UNKNOWN, FINISHED):
-        return Pending(f"agent {info['handle']} is running")
-    if info.get("answers") and owner_answered(ctx, info["answers"], info):
+        leftover = getattr(ctx.agent, "leftover", None)      # a capture run stays `running` while something of it is left
+        orphaned = leftover(info["handle"]) if leftover is not None else None
+        if not orphaned:
+            return Pending(f"agent {info['handle']} is running")
+    if not orphaned and info.get("answers") and owner_answered(ctx, info["answers"], info):
+        lost = getattr(ctx.agent, "lost", None)
+        why = lost(info["handle"]) if state == FINISHED and lost is not None else None
+        if why and isinstance(found := lost_run(ctx, step, info["handle"], why, ctx.agent.stop), Pending):
+            return found                    # what is left of it is stopped first
+        if why and info.get("folder"):      # the work it left is settled once nothing of it runs
+            try:
+                values = live_check_env(ctx, role)
+            except LiveCheckError:
+                values = None
+            if not scrub_folder(ctx, info["handle"], values):
+                return Pending(f"agent {info['handle']} is being scrubbed")
+            settle_lost(ctx, step, role, info)
         return Aborted("stale: the owner answered the question first")
     if state == UNKNOWN:
         return None             # the engine died before the agent was started: nothing runs under this handle
@@ -2252,38 +3028,215 @@ def role_recover(ctx, step, started):
         values = live_check_env(ctx, role)        # read again on every read of the result, also after a restart
     except LiveCheckError:
         values = None
+    lost = getattr(ctx.agent, "lost", None)
+    why = orphaned or (lost(info["handle"]) if lost is not None else None)
+    if why:     # before the scrub, which waits for every process of the run to end
+        found = lost_run(ctx, step, info["handle"], why, ctx.agent.stop)
+        if isinstance(found, Aborted):
+            if not scrub_folder(ctx, info["handle"], values):
+                return Pending(f"agent {info['handle']} is being scrubbed")
+            settle_lost(ctx, step, role, info)
+        return found
     home = getattr(ctx.agent, "home", None)
     if values is None or (home is not None and not processes.hidden_unchanged(home(info["handle"]), values)):
         if not scrub_folder(ctx, info["handle"], None):
             return Pending(f"agent {info['handle']} is being scrubbed")
-        return Done("failed", {"reason": WITHHELD_REASON}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
+        return Done("failed", {"reason": WITHHELD_REASON, "failure": CLIENT}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))     # nothing of the output is read
     if values and not scrub_folder(ctx, info["handle"], values):        # the files of the run are redacted before the result is read
         return Pending(f"agent {info['handle']} is being scrubbed")
     try:
         found = ctx.agent.result(info["handle"], hidden=list(values.values())) if values else ctx.agent.result(info["handle"])
     except AgentError as error:
-        return Done("failed", {"reason": str(error)}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))
+        return Done("failed", {"reason": str(error), "failure": CLIENT}, info.get("head"), entries_module.source_of(role, answering_role(ctx)), None, None, info.get("model"))
     if values and not scrub_folder(ctx, info["handle"], values):        # the raw files and result.json: the result is journalled after
         return Pending(f"agent {info['handle']} is being scrubbed")
     verdict, data, head = found["verdict"], found["data"], info.get("head")
-    moved = {}
+    if verdict != FAILED and verdict != "split" and verdict not in ctx.loaded.value(f"roles.{role}.verdicts", ["done"]):        # `split` is no verdict of the role: a worker may answer it
+        verdict, data = FAILED, {"reason": f"the verdict {verdict!r} is not one of the verdicts of {role}"}
+        found = {**found, "failure": {"kind": CLIENT}}
+    if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
+        return again
+    try:        # before anything of the answer is recorded, entered as a finding or written
+        places = [] if verdict == FAILED else words_held(ctx, step, info, found["data"], ctx.loaded.value(f"roles.{role}.writes_code"))
+    except OSError as error:        # the answer is kept and read again
+        return Pending(f"the deny list cannot be read ({error.__class__.__name__}), so the answer is not recorded")
+    moved, uncommitted = {}, False
+    if verdict != FAILED and handed_over(ctx, role, verdict):
+        if held := stop_leftover(ctx, step, info["handle"]):
+            return held
+        taken = take_work(ctx, step, role, info, data)
+        if taken is not None:
+            verdict, data = taken
+            uncommitted = verdict == NOT_COMMITTED
+    if isinstance(data, dict):
+        data = {key: value for key, value in data.items() if key != "resolution"}      # the engine's own: what a role writes does not count
     if ctx.loaded.value(f"roles.{role}.writes_code"):       # nothing is pushed: the step `push` publishes what the role committed
         data = {**(data if isinstance(data, dict) else {}), **changed(ctx, info["folder"], info.get("remote"))}
+        if merging := open_resolution(ctx):
+            data.update(resolution_of(ctx, merging["commit"], data["commit"]))
     elif "local" in info:
-        moved = untouched(ctx, info)
+        moved, cleaned = untouched(ctx, info)
         if moved:
             verdict, data = "changed", moved
+        if cleaned and isinstance(data, dict):
+            data = {**data, "cleaned": cleaned}
+    if places and moved:        # the change is found once, so it is the result; it holds nothing the role said
+        data = moved
+    elif places:      # the answer is not recorded, only where its words are
+        given = {"places": places, **({"commit": data["commit"]} if "commit" in data else {})}
+        if "plan_step" in info:
+            given["committed"] = data.get("commit") != info.get("commit") or committed_before(ctx, step)
+        if info.get("model"):
+            holds_module.cleared(engine_state(ctx), info["model"])
+        return Done(FORBIDDEN_WORD, given, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
+    if "plan_step" in info and verdict == "done":       # the run was given one step: its `done` is the engine's `step`
+        if data.get("commit") == info.get("commit") and not committed_before(ctx, step):      # run again for its words only: no new commit
+            verdict, data = FAILED, {**data, "reason": "the step made no commit"}
+        else:
+            verdict, data = plan_steps.STEP, {**data, "plan_step": info["plan_step"], "steps": info["steps"], "plan": info["plan"]}
     if isinstance(info.get("snapshot"), dict) and isinstance(data, dict) and isinstance(data.get("replies"), dict):
         data = answered(data, info["snapshot"])
+    if verdict == FAILED:
+        data = {**(data if isinstance(data, dict) else {}), "failure": failure_kind(found.get("failure"))}
+    elif info.get("model"):
+        holds_module.cleared(engine_state(ctx), info["model"])        # a valid result ends the row of holds in a row on its model and provider
+    answer = data["said"] if uncommitted else data      # what the role gave: a refusal by the check replaces `data`, and what the role noticed or left over is still entered
+    if facts := no_progress_facts(ctx, role, verdict, found["data"], info, data):
+        verdict, data = questions.NO_PROGRESS, {"facts": list(facts), "question": found["data"]}
     check = role_check(ctx, role) if "check" in info else None      # a role whose check setting was removed since the start is unchecked
-    if check and not moved and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
+    if check and not moved and not uncommitted and verdict != FAILED and (wrong := check.problems(verdict, data, info["check"])):
         verdict, data = check.INVALID, {"problems": wrong}
     if verdict != FAILED:
-        _, problems = enter_noticed(ctx.engine, data, task=ctx.task.number if ctx.task is not None else ctx.facts.origin)
-        for problem in problems:
-            ctx.journal.append({"note": f"a finding of {role} was not entered: {problem}", "source": "engine"})
-        enter_remainder(ctx, role, data)
+        _, refused, restated = enter_noticed(ctx, answer)
+        for one in refused:
+            ctx.journal.append({"note": f"a finding of {role} was not entered: {one.because}", "source": "engine"})
+        if refused:
+            record_not_looked_into(ctx, role, refused)
+        for _, test in restated:
+            ctx.journal.append({"note": f"a finding of {role} was not entered: it restates the failed test {test} of the checks of this task", "source": "engine"})
+        enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
+
+
+def committed_before(ctx, step):
+    """Whether a run of the planned `step` that was given back for a forbidden word had committed, with nothing since but runs that handed
+    over no work."""
+    for entry in reversed(ctx.entries):
+        if entry.get("step") != step or "result" not in entry:
+            continue
+        if entry["result"] == FORBIDDEN_WORD and (entry.get("data") or {}).get("committed"):
+            return True
+        if entry["result"] not in (FORBIDDEN_WORD, NOT_COMMITTED, FAILED):
+            return False
+    return False
+
+
+def handed_over(ctx, role, verdict):
+    """Whether a run of `role` with `verdict` hands its work over: a role that writes code, a verdict of its `passes`."""
+    return bool(ctx.loaded.value(f"roles.{role}.writes_code")) and ctx.branch is not None and verdict in ctx.loaded.value(f"roles.{role}.passes", [])
+
+
+def stop_leftover(ctx, step, handle):
+    """What the run `handle` left running is stopped before its files are looked at: SIGTERM, at the next pass SIGKILL. `Pending`
+    while it is being stopped; what cannot be stopped or told apart does not hold the task."""
+    stop = getattr(ctx.agent, "stop", None)
+    if stop is None:
+        return None
+    waited = [e for e in ctx.entries if e.get("waiting") == step and e.get("leftover") == handle]
+    if stop(handle, bool(waited)) != "signalled":
+        return None
+    if waited:
+        return Pending(f"run {handle} is done: what is left of it is being killed", wait={"leftover": handle, "forced": True}) if not any(e.get("forced") for e in waited) else None
+    return Pending(f"run {handle} is done: what is left of it is being stopped", wait={"leftover": handle})
+
+
+def came_again(ctx, step):
+    """Whether a run of `step` ended `not committed` since the last `done` of the role was taken."""
+    for entry in reversed(ctx.entries):
+        if entry.get("step") != step or "result" not in entry or entry.get("source") == "owner":
+            continue
+        if entry["result"] == NOT_COMMITTED:
+            return True
+        if entry["result"] in (plan_steps.STEP, *ctx.loaded.value(f"roles.{ctx.flow.role_of_node(step)}.passes", [])):
+            return False
+    return False
+
+
+def take_work(ctx, step, role, info, said):
+    """The files a `done` left in no commit. None when there are none. `(NOT_COMMITTED, data)` for the first time, when the scheme has an edge for it,
+    the run is no excursion (`via`: a conflict has no way back); else the engine keeps the work itself: `(FAILED, data)` when it cannot, None when it did."""
+    folder = info["folder"]
+    if not Path(folder).is_dir():
+        return None
+    paths = ctx.git.status_outside(folder, STATUS_EXCLUSION)
+    if not paths and not ctx.git.conflict(ctx.branch):
+        return None
+    reruns = getattr(ctx.flow, "reruns", None)
+    if reruns is not None and reruns(step, NOT_COMMITTED) and not info.get("via") and not came_again(ctx, step):
+        return NOT_COMMITTED, {"paths": paths, "said": said}
+    reason = keep_left(ctx, step, folder, info["handle"])
+    return (FAILED, {"reason": f"the engine could not commit what the run left: {reason}"}) if reason else None
+
+
+def keep_left(ctx, step, folder, handle):
+    """What the run `handle` of `step` left in `folder` kept by the engine: the changes committed on the branch, the new files
+    in a local ref, the entry `kept` journalled, and only then those files removed from the folder, so that a daemon that dies in between loses nothing. The reason when it
+    could not (journalled too, and the files stay), else None. Nothing is journalled for a run that left nothing."""
+    message = ctx.loaded.repository_value(ctx.engine.repository, "kept_message").format(step=step, handle=handle)
+    try:
+        kept = ctx.git.keep_work(folder, ctx.branch, message, f"refs/vataga/left/{handle}")
+    except KeepFailed as error:
+        ctx.journal.append({"kept": step, "handle": handle, "failed": error.why, "source": "engine", **marks_token(ctx)})
+        return error.why
+    if kept is None:
+        reason = f"the worktree is not on the branch {ctx.branch}: what the run left is in no commit"
+        ctx.journal.append({"kept": step, "handle": handle, "failed": reason, "source": "engine", **marks_token(ctx)})
+        return reason
+    if kept.commit or kept.left:
+        ctx.journal.append({"kept": step, "handle": handle, **({"commit": kept.commit, "paths": kept.paths} if kept.commit else {}),
+                            **({"left": list(kept.left), "ref": kept.ref} if kept.left else {}), "source": "engine", **marks_token(ctx)})
+    for path in kept.left:      # only now, so that a daemon that dies in between loses nothing
+        remove_file(folder, path)
+    return None
+
+
+def settle_lost(ctx, step, role, info):
+    """The work a lost run of `step` left, once nothing of it runs any more: a role that writes code has it kept on the task's branch; any other role has what it
+    changed discarded, so that it cannot stop `merge base` later, and the journal names how many paths. A git failure of either is journalled and the step goes on over
+    the worktree as it is. Nothing for a worktree that is gone."""
+    folder = info.get("folder")
+    if not folder or not Path(folder).is_dir():
+        return
+    try:
+        if ctx.loaded.value(f"roles.{role}.writes_code"):
+            if ctx.branch is not None:
+                keep_left(ctx, step, folder, info["handle"])
+        elif discarded := ctx.git.discard(folder, info.get("dirty", [])):
+            ctx.journal.append({"kept": step, "handle": info["handle"], "discarded": discarded, "source": "engine", **marks_token(ctx)})
+    except subprocess.CalledProcessError as error:      # such as an index.lock the lost run left
+        ctx.journal.append({"kept": step, "handle": info["handle"], "failed": f"git failed: {(error.stderr or str(error)).strip().split(chr(10) * 2)[0]}",
+                            "source": "engine", **marks_token(ctx)})
+
+
+def remove_file(folder, path):
+    """The file `path` of `folder` removed, and the directories it leaves empty (up to `folder`)."""
+    root = Path(folder)
+    (root / path).unlink(missing_ok=True)
+    for parent in Path(path).parents:
+        if str(parent) == "." or any((root / parent).iterdir()):
+            break
+        (root / parent).rmdir()
+
+
+def no_progress_facts(ctx, role, verdict, asked, info, data):
+    """The facts that make the question of a run of `role` no progress, () when it is a question or the run is none to judge:
+    a role outside `questions.no_progress_roles`, a verdict that asks nothing, a start that recorded no `commit`."""
+    repository = ctx.engine.repository
+    if (role not in ctx.loaded.repository_value(repository, "questions.no_progress_roles") or verdict not in ctx.loaded.value(f"roles.{role}.asks", [])
+            or "commit" not in info):
+        return ()
+    progress = questions.Progress(data.get("commit") != info["commit"], tuple(ctx.loaded.repository_value(repository, "questions.continue_ids")))
+    return questions.no_progress(asked, progress)
 
 
 SETUP, STATUS_EXCLUSION = "setup", ".vataga"      # setup step name and worktree status exclusion
@@ -2293,7 +3246,7 @@ def setup_run(ctx, step):
     """The repository's `setup` command, run in the worktree as a process of its own (journalled by its handle before it starts, as the `check` command)."""
     command = repository_value(ctx, "setup")
     folder = workspace(ctx)
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": ctx.facts.head, "branch": ctx.branch,
@@ -2323,6 +3276,8 @@ def setup_recover(ctx, step, started):
     found = runner.result(info["handle"])
     if found.get("timeout") and runner.kill(info["handle"]) != "gone":
         return Pending(f"command {info['handle']} is being killed")      # no result while a process of its group runs
+    if found.get("lost"):
+        return lost_run(ctx, step, info["handle"], found["lost"], runner.stop)
     if found["exit"] == 0:
         marker = adapter_agent.setup_marker_of(state_root(), info["folder"])
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -2332,8 +3287,6 @@ def setup_recover(ctx, step, started):
     data = {"tail": "\n".join(found["tail"].splitlines()[-lines:])}
     if found.get("timeout"):
         data["reason"] = f"timeout: the command ran longer than daemon.setup_timeout ({timeout} s) and was killed"
-    elif found["exit"] is None:
-        data["reason"] = "the command was killed or lost"
     return Done("failed", data, info.get("head"))
 
 
@@ -2415,24 +3368,26 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
-    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", approved_by="owner yes on push target",
+    "push": action("git", git_push, "ok", "changed", "moved", "refused", "content refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", standing=APPROVALS + "push target", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
     "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "rules": action("git", run_rules, "ok", "changed"),
-    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", recover=command_recover, needs_host=("checks",)),
+    "step tests": action("command", step_tests_run, "none", "changed", "passed", "failed", recover=step_tests_recover),
+    "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
     "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
+    "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
     "post review": action("codehost", host_post_review, "ok", "closed", "stale", recover=post_review_recover, needs_host=("post_review",),
-                          approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
-    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), approved_by="owner yes on reply", consumes="replies",
+                          standing=APPROVALS + "post review", approved_by="owner yes on review", consumes="draft", payload=draft_payload, on_head=True),
+    "reply in threads": action("codehost", host_reply, "ok", "closed", "stale", needs_host=("reply",), standing=APPROVALS + "reply in threads", approved_by="owner yes on reply", consumes="replies",
                                gated=True, payload=replies_payload, on_head=True),
-    "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), approved_by="owner yes on resolve",
+    "resolve threads": action("codehost", host_resolve, "ok", "closed", "stale", needs_host=("resolve",), standing=APPROVALS + "resolve threads", approved_by="owner yes on resolve",
                               consumes="replies", gated=True, payload=replies_payload, on_head=True),
 }
 
@@ -2616,6 +3571,8 @@ def record(ctx, step, done):
         entry["usage"] = done.usage
     if done.model:
         entry["model"] = done.model
+    if done.result == FAILED:
+        entry.update(marks_engine(ctx))
     if masked:
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     if last.get("runs") == "agent" and (provider := str(last.get("model", "")).partition(":")[0]) and runtimes.managed(ctx.loaded, provider):
@@ -2635,7 +3592,7 @@ def record_answer(ctx, entry, started):
     node = ctx.flow.scheme.nodes.get(asker) if asker and isinstance(ctx.flow, SchemeFlow) else None
     data = entry.get("data")
     option = data.get("option") if isinstance(data, dict) else None
-    if node is None or node.kind != "ask" or entry["result"] != "answer" or option not in node.options:
+    if node is None or node.kind != "ask" or entry["result"] not in ctx.loaded.value(f"roles.{entry.get('role')}.answers", []) or option not in node.options:
         return
     ctx.journal.append({"step": asker, "result": option, "head": started.get("head", entry["head"]), "source": entry["role"],
                         **{key: started[key] for key in ("per",) if key in started},
@@ -2653,38 +3610,61 @@ def settle(ctx, step, found):
                 return Outcome(Wait(hide("configuration")), None, hide(str(error)))
         return record(ctx, step, found)
     if isinstance(found, Aborted):
-        ctx.journal.append({"aborted": step, "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}), **marks_token(ctx)})
+        loss = {"lost": found.lost} if found.lost else {}
+        ctx.journal.append({"aborted": step, **({"cause": found.cause} if found.cause else {}), **loss,
+                            **({"handle": found.handle} if found.handle else {}), **({"held": found.held, "until": found.until} if found.held else {}),
+                            **({"session": found.session} if found.session else {}), **({"stage": found.stage} if found.stage else {}),
+                            "reason": found.reason, "source": "engine", **({} if found.spends else {"spends": False}),
+                            **({"conflict": True} if found.conflict else {}), **marks_engine(ctx), **marks_token(ctx)})
         return Outcome(Step(step), None, found.reason)
     if found.started:
         return Outcome(Step(step), "started", found.note)
     journal_waiting(ctx, step, found.note, found.wait)
-    return Outcome(Wait(step), None, found.note, retry=found.retry)
+    return Outcome(Wait(step), None, found.note, retry=found.retry, retry_at=found.retry_at)
+
+
+def active_wait(entries, step, token):
+    """The index of the wait of `(step, token)` in force, None when there is none: the current round is read backwards to the first wait
+    or progress of that pair. A handleless start is no progress; the owner's stop ends every wait."""
+    for index in range(len(entries) - 1, last_ended(entries), -1):
+        item = entries[index]
+        if item.get("action") == "stop" or "stopping" in item:
+            return None
+        if entries_module.token_of(item) != token:
+            continue
+        if item.get("waiting") == step:
+            return index
+        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
+            return None
+    return None
+
+
+def waits_in_force(entries, what):
+    """`[(index, entry)]` of the waits for `what` (`waiting_for`) in force, of every step and branch."""
+    pairs = {(entry["waiting"], entries_module.token_of(entry)) for entry in entries if "waiting" in entry}
+    found = sorted(index for step, token in pairs if (index := active_wait(entries, step, token)) is not None)
+    return [(index, entries[index]) for index in found if entries[index].get("waiting_for") == what]
+
+
+def tracker_waits(entries):
+    """The waits for the tracker in force: each begins a period of its own."""
+    return waits_in_force(entries, "tracker_read")
 
 
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
     entry = stand_actions.mask_record(hide, {"waiting": step, **wait, "reason": note, "source": "engine", **marks_token(ctx)})
-    token = getattr(ctx, "token", "")
-    last = None
     entries = ctx.journal.read()
-    for item in reversed(entries[last_ended(entries) + 1:]):        # a wait of a closed round is not this round's
-        if item.get("action") == "stop":
-            break
-        if entries_module.token_of(item) != token:
-            continue
-        if item.get("waiting") == step:
-            last = item
-            break
-        if item.get("step") == step or item.get("aborted") == step or (item.get("started") == step and item.get("handle")):
-            break
+    found = active_wait(entries, step, getattr(ctx, "token", ""))
+    last = None if found is None else entries[found]
     if note and (last is None or any(last.get(key) != entry[key] for key in ("reason", *wait))):
         ctx.journal.append(entry)
 
 
 def refuse(ctx, step, error):
     """A write was refused for a forbidden word (guard.py): nothing was written; the step is recorded aborted and the owner asked."""
-    ctx.journal.append({"aborted": step, "reason": str(error), "source": "engine", **marks_token(ctx)})
+    ctx.journal.append({"aborted": step, "reason": str(error), "source": "engine", **marks_engine(ctx), **marks_token(ctx)})
     ctx.journal.append({"asked": f"{step}: {guard.ASK}", "options": {}, "head": ctx.facts.head, "reason": str(error),
                         "source": guard.SOURCE, **marks_token(ctx)})
     return Outcome(Step(step), None, str(error))
@@ -2713,11 +3693,11 @@ def executor(ctx, node):
 def only_waited(entries, start):
     """Whether `start` is the journal's last start again, with only waits and notices after it. Such a retry is not journalled: a new start
     would hide the open notice of the wait (`inbox.open_notice`), which `note_once` does not write twice."""
-    last = next((e for e in reversed(entries) if not {"waiting", "notice"} & e.keys()), {})
+    last = next((e for e in reversed(entries) if not {"waiting", "notice", "pushed"} & e.keys()), {})
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
-WAITING_STARTS = ("stands up", "rules")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+WAITING_STARTS = ("stands up", "rules", "checks", "push", "step tests")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
 
 
 def run_step(ctx, step):
@@ -2725,8 +3705,10 @@ def run_step(ctx, step):
     if kind is None:
         raise ValueError(f"engine: no step kind for {step!r}")
     if kind.ready and (stop := kind.ready(ctx, step)):
+        if isinstance(stop, Done):          # the step ends without a start: every model refused the request
+            return settle(ctx, step, stop)
         journal_waiting(ctx, step, stop.note, stop.wait)
-        if ctx.answers:         # the answering role cannot start: the owner is asked too, whoever answers first
+        if ctx.answers and asks_owner(stop):         # the answering role cannot start: the owner is asked too, whoever answers first
             if ctx.flow.node_kind(ctx.answers) == "ask":
                 ask_run(ctx, ctx.answers)
             else:
@@ -2734,7 +3716,10 @@ def run_step(ctx, step):
         return Outcome(Wait(step), None, stop.note, retry=stop.retry)
     try:
         return perform_step(ctx, step, kind)
-    except Exception as error:      # a role has no start yet while it is prepared (ADR 0010): the error itself says what raised it
+    except RateLimited as busy:     # a request was refused: the wait is journalled as any other, and the step is tried again when the source takes requests
+        journal_waiting(ctx, step, busy_text(busy.source, busy.until))
+        raise
+    except Exception as error:      # a role has no start yet while it is prepared: the error itself says what raised it
         error.failed_step = (step, getattr(ctx, "token", ""))
         raise
 
@@ -2754,7 +3739,7 @@ def perform_step(ctx, step, kind):
                 return Outcome(Wait(role_hide('configuration')), None, role_hide('Sensitive configuration collision'))
             entry = stand_actions.mask_record(role_hide, entry)
         entry = stand_actions.mask_record(hide, entry)
-        # ADR 0010: the outer role step must not record a start before preparation. The detailed
+        # the outer role step must not record a start before preparation. The detailed
         # start that role_run writes after preparing the prompt is the role's only start; a role
         # whose preparation waits leaves no start behind, so a failed read cannot loop on it.
         if kind is not KINDS['role'] and not (ctx.do in WAITING_STARTS and only_waited(ctx.journal.read(), entry)):
@@ -2789,6 +3774,9 @@ def recover(ctx):
             found = kind.recover(ctx, node, started) if kind and kind.recover else None
         except guard.Forbidden as error:
             return Recovery(refuse(ctx, node, error), pending, tuple(running))
+        except processes.LeftoverUnknown as error:
+            error.start = (node, token)         # the daemon charges it to this step, not to the last one begun
+            raise
         except LiveCheckError as error:
             if ctx.do not in STAND_ACTIONS:
                 raise
@@ -2796,7 +3784,7 @@ def recover(ctx):
             found = Pending(hide(str(error)))
             return Recovery(None, found, tuple([*running, (hide("configuration"), token)]))
         if isinstance(found, Pending):
-            journal_waiting(ctx, node, found.note)
+            journal_waiting(ctx, node, found.note, found.wait)
             pending = pending or found
             running.append((node, token))
         elif found is not None:
@@ -2808,12 +3796,172 @@ def recover(ctx):
 def read(engine, ref, entries=None):
     """The facts of reference `ref` now, read as the registry entry its workflow works on says (`entries`: its journal, when it has been read)."""
     works = works_on_of(engine, ref)
-    facts = works.facts(engine, ref, entries or [])
+    facts = replace(works.facts(engine, ref, entries or []), engine_commit=engine.commit, now=engine.now().isoformat())
     flow = workflow_of(engine, ref)
     used = flow.reads("no_setup")
     if not used or not setup_command(engine):
         return facts
     return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+
+
+def error_place(error):
+    """`<type>:<module>.<function>` of where the engine met `error`: its innermost frame outside the adapters (else every failed git command
+    would be one place), else its innermost one; "" when no frame is the engine's."""
+    root = str(Path(__file__).resolve().parents[1])
+    frames = [(Path(f.f_code.co_filename), f.f_code.co_name) for f, _ in traceback.walk_tb(error.__traceback__)
+              if f.f_code.co_filename.startswith(root)]
+    own = [frame for frame in frames if "adapters" not in frame[0].parts] or frames
+    return f"{type(error).__name__}:{own[-1][0].stem}.{own[-1][1]}" if own else ""
+
+
+def raised_at(engine, error):
+    """`file:line` (from the root of the code) of the innermost line of the engine that raised `error`, the files of `repairs.helpers` passed
+    over; None when no other line of it is in the traceback."""
+    root = Path(__file__).resolve().parents[2]
+    package = str(root / "vataga")
+    frames = [(Path(f.f_code.co_filename).relative_to(root).as_posix(), line) for f, line in traceback.walk_tb(error.__traceback__)
+              if f.f_code.co_filename.startswith(package)]
+    return repairs.raised_at(frames, engine.loaded.value("repairs.helpers", []))
+
+
+def place_fields(engine, error):
+    """What an `error` entry says of where `error` was raised: its `place` (`error_place`) and `raised_at`."""
+    return {**({"place": place} if (place := error_place(error)) else {}), **({"raised_at": line} if (line := raised_at(engine, error)) else {})}
+
+
+def counts_unread(error):
+    """Whether a read of the facts that raised `error` is a failure of the task (`failures.counts_unread`)."""
+    from . import machine_check      # it imports modules that import this one
+    found = service_error(error)
+    return failures.counts_unread(found and found.reason, getattr(error, "rate_limited_until", None), machine_check.token_cause(error))
+
+
+def first_entry(ref):
+    """The entry the journal of `ref` begins with: the workflow that began it."""
+    return {"workflow": ref.workflow, "source": "engine"}
+
+
+def record_unread(engine, ref, journal, error):
+    """The entry of a read of the facts that failed; none in a replica, whose machine writes its own."""
+    if isinstance(journal, ReadOnly):
+        return
+    journal.first = journal.first or first_entry(ref)      # the read may fail before anything began the journal
+    journal.append({"error": failures.FACTS, "reason": repr(error), "source": "engine", **({"engine": engine.commit} if engine.commit else {}),
+                    **place_fields(engine, error)})
+
+
+def read_counted(engine, ref, journal, entries, cached=False):
+    """`read`, with what the count of failed reads needs in the journal: a failure of the read is recorded, and so is the first read that
+    works after one. `cached`: the step reads more after the facts, from a cache; its caller records that once the step is past its reads.
+    The error of a failed read is raised."""
+    try:
+        facts = read(engine, ref, entries)
+    except (gate.WriteHeld, gate.WriteRefused):
+        raise
+    except Exception as error:
+        if counts_unread(error):
+            record_unread(engine, ref, journal, error)
+        raise
+    if not cached:
+        record_read(journal, entries)
+    return facts
+
+
+def record_read(journal, entries):
+    """The entry of the first read that works after failed ones (`entries`: the journal before it): it ends their count."""
+    if failures.unread(entries) and not isinstance(journal, ReadOnly):
+        journal.append({"read": failures.FACTS, "source": "engine"})
+
+
+def retries_of(engine, ref, entries):
+    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries` in the scheme of the round of `entries`."""
+    flow = round_flow(engine, ref, entries)
+    return lambda step: "retries" in flow.tags(step)
+
+
+def round_flow(engine, ref, entries):
+    """The `Flow` of the round of `entries`: on its pin, as the facts of the conditions read it; no question is written here."""
+    flow = workflow_of(engine, ref)
+    found = pin.pin_of(entries)
+    if engine.workflow is None and isinstance(flow, SchemeFlow) and found is not None and pin.refusal(found) is None:
+        flow = SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
+    return flow
+
+
+def waits_out_failures(engine, ref, entries):
+    """Whether the scheme of the round says what a failing step leads to: the daemon and the core then ask no `gave up`."""
+    flow = round_flow(engine, ref, entries)
+    return isinstance(flow, SchemeFlow) and interpret.waits_out_failures(flow.scheme)
+
+
+def step_waited_for(engine, ref, entries):
+    """The step whose wait for repair still stands in `entries`, else None."""
+    found = failures.waiting(entries, retries_of(engine, ref, entries))
+    return found["repair"] if found else None
+
+
+def a_run_goes_on(engine, entries):
+    """Whether a process started for the reference still runs."""
+    return any((command_runner(engine) if runs_of(entries, item["step"], item["handle"]) == "command" else engine.agent)
+               .poll(item["handle"]) == RUNNING for item in running_handles(entries))
+
+
+def journal_alone(engine):
+    """The facts an interrupt decided from the journal alone reads."""
+    return Facts(None, None, "", None, "", False, engine_commit=engine.commit, now=engine.now().isoformat())
+
+
+def held_node(engine, entries, flow):
+    """The wait the journal alone holds the task at (`interpret.held_by_journal`), else None: the facts of the task are not read."""
+    return interpret.held_by_journal(flow.scheme, journal_alone(engine), entries, flow.live)
+
+
+def ask_unread(engine, journal, entries, flow):
+    """The `Outcome` of a task asked about while its facts cannot be read, where the failure interrupt leads to an ask; else None. The question
+    is written from the journal alone and no answering role is started with it. Once a read failed after it, it is the owner's and nothing is
+    read until they answer."""
+    if not failures.unread(entries):
+        return None
+    standing = interpret.standing_question(flow.scheme, entries)
+    if standing is not None:
+        if not standing[1]:
+            return None
+        name = standing[0]["asked"]
+    else:
+        name = interpret.asked_by_journal(flow.scheme, journal_alone(engine), entries, flow.live)
+        if name is None or a_run_goes_on(engine, entries):
+            return None
+        node = flow.scheme.nodes[name]
+        journal.append({"asked": name, "options": list(node.options), "text": node.text, "recommended": node.recommended, "holds": True,
+                        "source": "engine"})
+    return Outcome(Ask(name, dict.fromkeys(flow.scheme.nodes[name].options, "")), None, "waiting for the owner", tokens=0, retry=False,
+                   own_failure=True)
+
+
+def held_for_repair(engine, journal, entries, flow):
+    """The `Outcome` of a task an interrupt holds because of its failures, decided before the facts of the task are read and before a
+    started step is recovered; None when nothing holds it or a run of it still goes on. The branch is given back, as at any holding wait."""
+    now = engine.now()
+    node = held_node(engine, entries, flow)
+    if node is None or a_run_goes_on(engine, entries):
+        return None
+    record_repair(engine, journal, entries, flow)
+    taken = next((e for e in reversed(entries) if e.get("run") in (TAKEN, RELEASED)), None)
+    if taken and taken["run"] == TAKEN:
+        journal.append({"branch": taken["branch"], "run": RELEASED, "source": "engine"})
+    due = now.timestamp() + node.recheck if node.recheck else None
+    return Outcome(Wait(node.id), None, "a step keeps failing: the task is tried again later", retry_at=due, own_failure=True)
+
+
+def record_repair(engine, journal, entries, flow):
+    """The one entry `repair` of a task that comes to wait for repair: its step, the cause and the key it shares with others."""
+    retries = lambda step: "retries" in flow.tags(step)
+    found = failures.last(entries, retries)
+    if found is None or failures.waiting(entries, retries) is not None:
+        return
+    entry, step, cause = found
+    journal.append({"repair": step, "cause": cause, "key": failures.key(entry, step, cause), **({"engine": engine.commit} if engine.commit else {}),
+                    **({"raised_at": entry["raised_at"]} if cause == failures.ERROR and entry.get("raised_at") else {}), "source": "engine"})
 
 
 def setup_command(engine):
@@ -2846,10 +3994,12 @@ def setup_mark(engine, works, facts):
 
 
 def wait_for_chat(engine, ref):
-    """A role is about to start: the owner's messages admitted before it are sent first (with the session the last role recorded)."""
+    """A role is about to start: the owner's messages admitted before it are sent first (with the session the last role recorded).
+    The handle of a turn a newer release started when the role must not start (that turn is still open), else None."""
     from . import chat          # chat imports inbox, which imports this module
     if chat.pending(engine, ref):
         chat.flush(engine, ref)
+    return next(iter(chat.newer_turns(engine, ref)), None)
 
 
 # ---- who uses a branch (C9)
@@ -2945,8 +4095,21 @@ def journal_target(engine, ref, journal, entries):
 
 
 def step(engine, ref):
-    """One step of reference `ref`; returns an `Outcome`."""
-    journal = Journal(engine.repository, ref.name(), engine.state, first={"workflow": ref.workflow, "source": "engine"})
+    """One step of reference `ref`; returns an `Outcome`. Behind a cache (`engine.intake`) a step that needs a fact the cache lacks or holds stale
+    waits for the source to read it, wherever the read was made."""
+    cached = engine.intake is not None
+    if cached:
+        engine = engine.intake.wrap(engine, ref)
+    try:
+        return step_of(engine, ref, cached)
+    except NeedsFacts as needs:
+        return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+    except RateLimited as busy:     # not a failure: the task is ready again when the source takes requests
+        return Outcome(Wait(busy_text(busy.source, busy.until)), None, "", tokens=0, retry=False, retry_at=busy.until)
+
+
+def step_of(engine, ref, cached):
+    journal = Journal(engine.repository, ref.name(), engine.state, first=first_entry(ref))
     with locked(journal.path.with_suffix(".lock")) as free:
         if not free:
             return Outcome(Wait("busy"), None, "another step of this reference is running", tokens=0)     # 0: not counted
@@ -2958,11 +4121,31 @@ def step(engine, ref):
             journal = PinnedJournal(journal, lambda: workflow.scheme)
         if engine.workflow is None and entries and (why := refs.idle(engine.loaded, engine.repository, ref, entries)):
             return Outcome(Wait(why), None, "nothing is started or stepped on it")
+        if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, entries, workflow) or ask_unread(engine, journal, entries, workflow)) is not None:
+            return held
         entries = journal_target(engine, ref, journal, entries)
-        facts = read(engine, ref, entries)
+        try:
+            facts = read_counted(engine, ref, journal, entries, cached)
+        except (gate.WriteHeld, gate.WriteRefused):
+            raise
+        except Exception as error:
+            if not counts_unread(error):
+                raise
+            if isinstance(workflow, SchemeFlow):
+                entries = journal.read()
+                held = held_for_repair(engine, journal, entries, workflow) or ask_unread(engine, journal, entries, workflow)
+                if held is not None:
+                    return held
+            due = engine.now().timestamp() + engine.loaded.value("daemon.poll_interval")
+            return Outcome(Wait("facts cannot be read"), None, f"the facts cannot be read: {error!r}", tokens=0, retry_at=due, own_failure=True)
+        read_before, entries = entries, journal.read()
         ctx = Ctx(engine, ref, journal, entries, facts, workflow)
+        waits_for_a_read = False
         try:
             return advance(ctx)
+        except (NeedsFacts, RateLimited):
+            waits_for_a_read = True     # what failed may be what the step still waits for: the count goes on
+            raise
         except gate.WriteHeld as error:
             said = f"write held: {error.reason}"
             return Outcome(Wait(said), None, said)      # the note: the daemon retries the step at the next poll, until the open write settles
@@ -2972,6 +4155,9 @@ def step(engine, ref):
                 journal.append({"note": said, "source": "engine"})
             moved = error.reason.startswith(ledger.MOVED)     # retried like a held write; another refusal stands
             return Outcome(Wait(said), None, said if moved else "")
+        finally:
+            if cached and not waits_for_a_read:
+                record_read(journal, read_before)
 
 
 def write_step(node, token, entries):
@@ -3055,11 +4241,13 @@ def advance_step(ctx):
     ctx.token = ""
     if launchable:
         decision = launchable[0]
+        if kind_of(ctx, decision.name) == "role" and (turn := wait_for_chat(engine, ref)) is not None:
+            waits = newer_turn_wait(turn)
+            return Outcome(Wait(turn), None, waits.note, tokens=tokens)     # before the branch is taken: a wait writes nothing
         if (busy := take_branch(ctx)) is not None:
             return replace(busy, tokens=tokens)
-        if kind_of(ctx, decision.name) == "role":
-            wait_for_chat(engine, ref)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
+        ask_first(ctx, decision.answers)
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -3084,6 +4272,17 @@ def advance_step(ctx):
     return Outcome(decisions[0], tokens=tokens)
 
 
+def ask_first(ctx, asker):
+    """The question of an ask a failure leads to is written before the answering role is started for it: a role that gives no answer
+    leaves it to the owner, and the failure it holds for is no longer the last one then."""
+    if not asker or not isinstance(ctx.flow, SchemeFlow) or asker not in scheme_check.failure_asks(ctx.flow.scheme):
+        return
+    standing = interpret.standing_question(ctx.flow.scheme, ctx.journal.read())
+    if standing is None or standing[0]["asked"] != asker:
+        ask_run(ctx, asker)
+        ctx.entries = ctx.journal.read()
+
+
 def stop_at_end(ctx, entries, decisions):
     """An `end` reached in a branch while another branch's agent runs: the same `stopping` entry as the owner's Stop writes (the daemon then
     signals the processes and writes the stop); the `Outcome` of the wait for it, else None."""
@@ -3095,7 +4294,7 @@ def stop_at_end(ctx, entries, decisions):
 
 
 def idle(ctx, decision, record_only=False):
-    """A decision that launches nothing: the question of an ask is recorded (`record_only`: nothing else), an `auto_yes` is passed, a wait on a
+    """A decision that launches nothing: the question of an ask is recorded (`record_only`: nothing else), an ask the settings answer is passed, a wait on a
     fact notices and releases the branch; the `Outcome` of it."""
     workflow, facts = ctx.flow, ctx.facts
     if record_only:
@@ -3104,8 +4303,7 @@ def idle(ctx, decision, record_only=False):
         else:
             question(ctx, decision.step, decision.options, **shown(ctx, decision.step), **({"shows": decision.reason} if decision.reason else {}))
         return None
-    if isinstance(decision, Wait) and (auto := workflow.auto_yes(decision.step)) \
-            and ctx.engine.loaded.repository_value(ctx.engine.repository, auto):
+    if isinstance(decision, Wait) and ask_stands(ctx.engine.loaded, ctx.engine.repository, workflow, decision.step):
         return pass_owner_yes(ctx, decision.step)
     if isinstance(decision, Wait) and workflow.waits_on_fact(decision) and not workflow.waiting(decision):      # a holding gate has its row's note instead
         notice(ctx, decision.step)
@@ -3124,7 +4322,7 @@ def idle(ctx, decision, record_only=False):
 
 
 def pass_owner_yes(ctx, step):
-    """The step's `auto_yes` setting: the review and the checks are done on this head, so the owner's yes is
+    """The setting that answers the ask of `step` (`ask_stands`): the review and the checks are done on this head, so the owner's yes is
     recorded by the setting, for this head only (`per.head` asks for it again on a new one)."""
     return record(ctx, step, Done("yes", head=ctx.facts.head, source="setting", commit=ctx.facts.commit))
 

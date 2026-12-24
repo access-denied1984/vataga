@@ -382,7 +382,7 @@ def test_the_daemon_pass_settles_through_sweep_legacy_runs(tmp_path, monkeypatch
     from vataga.engine import daemon, run
     seen = []
     monkeypatch.setattr(run, "settle_legacy", lambda engine: seen.append(engine))
-    fake = SimpleNamespace(next_legacy=0.0, served=lambda: ["a", "b"], engine=lambda repository: None if repository == "b" else repository,
+    fake = SimpleNamespace(next_legacy=0.0, looped=lambda: ["a", "b"], engine=lambda repository: None if repository == "b" else repository,
                            log=lambda text: None)
     daemon.Daemon.sweep_legacy_runs(fake, 1000.0)
     assert seen == ["a"] and fake.next_legacy > 1000.0

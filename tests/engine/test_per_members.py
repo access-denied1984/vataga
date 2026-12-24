@@ -134,6 +134,7 @@ def test_head_per_unchanged_for_tasks(tmp_path):
         "reviewer": {"kind": "role", "role": "reviewer", "passes": ["go"], "per": ["head"], "next": "done"}, "done": {"kind": "end"}}}), None, False)
     world_, agent, engine = base.build(tmp_path, {"reviewer": [("go", {})]}, workflow=flow)
     world_.remote[world_.branch] = "h1"
+    base.journal(tmp_path).append({"step": "take task", "result": "ok", "source": "engine"})      # the task has begun: only then is its branch read
     base.engine_step(engine)
     started = next(e for e in base.journal(tmp_path).read() if e.get("handle"))
     assert started["head"] == "h1" and "per" not in started

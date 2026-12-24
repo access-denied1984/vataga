@@ -1,4 +1,5 @@
-"""A machine that joined a hub: it asks the hub for work (C5), runs the commands it gets (C6) and holds the tasks leased to it.
+"""A machine that joined a hub: it reports to the hub (C5) and runs the commands it gets (C6). Its tasks are those its core takes under a lease
+(`vataga.dispatch`); the daemon's loop steps none.
 
 The poll thread only talks to the hub and hands each answer over through a queue; everything that touches the daemon
 (the term, the hub's keys, the commands and their results) happens in `tick`, in the daemon's thread, before `dispatch`.
@@ -7,7 +8,6 @@ import json
 import os
 import queue
 import re
-import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -16,22 +16,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from .. import branches, events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
+from ...dispatch.adapters import front
+from .. import events, machine_file as machine_files, model_use, problems, providers as provider_checks, refs, runtimes, settings
 from ..agents import NAMES
 from ..journal import Journal
-from ..writes import context
 from ..writes import ledger as write_ledger
 from . import begun as begun_, clock, keys, known as known_providers, ledger, reconcile, replica, store
-from .ports import Here, Hold
+from .ports import Hold
 
 STATE_FILE = "runner.json"
 UPDATE_FILE = "update.json"             # the `update` command being carried out: {id, commit, state}; removed once its result is kept
 COMMIT = re.compile("[0-9a-f]{40}")
 RESULTS_FILE = "results.json"           # results the hub does not have yet
 REVOKED = "this hub refused the machine"
+REVOKED_TOKEN = "revoked"
 UNKNOWN = "unknown command"
 EPOCH = re.compile("[0-9a-f]{32}")
-NO_LEASE = {"id": "", "seq": 0, "term": [0, ""]}       # a lease the hub did not describe
 
 
 class Revoked(Exception):
@@ -46,71 +46,14 @@ class Pending(Exception):
     """A handler's work is not finished: the command is tried again at the next tick."""
 
 
-def parse(daemon, reference):
-    repository = reference.rpartition("#")[0] if isinstance(reference, str) else ""
-    if repository not in daemon.served():
-        raise ValueError(f"{reference!r} is not a task of a repository served here")
-    return refs.parse(daemon.loaded_of(repository), reference)
-
-
-def handle_start(daemon, args):
-    runner = daemon.fleet
-    try:
-        ref = parse(daemon, args.get("reference"))
-    except ValueError as error:
-        return "refused", {"reason": str(error)}
-    sent = args.get("term")
-    if runner.term is not None and isinstance(sent, list) and len(sent) == 2 and tuple(sent) < runner.term:
-        return "refused", {"reason": "the term of the command is older than the hub's"}
-    lease = args.get("lease")
-    if lease is not None and not (isinstance(lease, dict) and isinstance(lease.get("id"), str) and type(lease.get("seq")) is int):
-        return "refused", {"reason": "the lease of the command is malformed"}
-    term = list(sent if isinstance(sent, list) and len(sent) == 2 else runner.term or NO_LEASE["term"])
-    if lease is not None:
-        runner.lease(ref.text(), {"id": lease["id"], "seq": lease["seq"], "term": term})
-    elif runner.lease_of(ref.text()) is None:       # a `start` without a lease keeps the one already stored
-        runner.lease(ref.text(), {**NO_LEASE, "term": term})
-    daemon.add(ref, "leased")
-    daemon.wake(ref.text(), "leased")
-    return "ok", {}
-
-
 def handle_wake(daemon, args):
     reference = args.get("reference")
+    kind = "stop" if args.get("why") == "stop" else "answered"
+    if isinstance(reference, str) and front.tell(daemon.state, daemon.loaded, kind, reference):      # the core's task
+        return "ok", {}
     if reference not in daemon.known:
         return "unknown", {}
     daemon.wake(reference, str(args.get("why") or "hub"))
-    return "ok", {}
-
-
-def handle_release(daemon, args):
-    """Stop what runs, and report `ok` only once every process of the task is gone (the command is tried again until then)."""
-    from .. import inbox, run
-    from ..rounds import last_ended
-    runner, reference = daemon.fleet, args.get("reference")
-    known = daemon.known.get(reference)
-    if reference not in runner.leases and known is None:
-        return "ok", {}
-    if known is None:
-        raise Pending()
-    engine = daemon.engine(known.repository)
-    if engine is None:
-        raise Pending()
-    journal = Journal(known.repository, known.ref.name(), engine.state)
-    entries = journal.read()
-    handles = run.running_handles(entries[last_ended(entries) + 1:])
-    if handles or reference in daemon.busy or daemon.flying.get(reference):
-        if handles and not run.stopping_of(entries):
-            try:
-                inbox.stop_task(engine, known.ref)
-            except inbox.AnswerError:
-                pass
-        raise Pending()
-    journal.append({"action": "released", "source": "engine"})
-    runner.forget(reference)
-    daemon.known.pop(reference, None)
-    daemon.woken.pop(reference, None)
-    daemon.fleet_waits.pop(reference, None)
     return "ok", {}
 
 
@@ -213,6 +156,22 @@ def handle_answer(daemon, args):
         return "ok", {"status": 409, "body": {"error": str(error)}}
     daemon.kick.set()
     return "ok", {"status": 200, "body": {"ok": True, **found}}
+
+
+def handle_told(daemon, args):
+    """Close a delivered notice in the owning machine's journal."""
+    from .. import inbox
+    qid = args.get("qid")
+    try:
+        repository, name, _ = inbox.parse_qid(qid)
+        if name != "0" or repository not in daemon.served():
+            return "refused", {"reason": "not a served notice"}
+        inbox.close_told(daemon.state, qid, daemon.value("inbox.answer_wait"))
+    except (ValueError, AttributeError):
+        return "refused", {"reason": "invalid notice"}
+    except inbox.AnswerError:
+        raise Pending() from None
+    return "ok", {}
 
 
 def settings_server(daemon):
@@ -368,7 +327,7 @@ def handle_update(daemon, args):
     return "updated", {"commit": commit}
 
 
-HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "start": handle_start, "wake": handle_wake, "release": handle_release,
+HANDLERS = {"reconcile": handle_reconcile, "handoff": handle_handoff, "hold": handle_hold, "admit": handle_admit, "settle": handle_settle, "fence": handle_fence, "answer": handle_answer, "told": handle_told, "wake": handle_wake,
             "stop": handle_stop, "restart": handle_restart, "repin": handle_repin,
             "update": handle_update, "settings.get": handle_settings_get, "settings.put": handle_settings_put, "provider.stop": handle_provider_stop, "chat": handle_chat}
 
@@ -386,10 +345,6 @@ class Runner:
         self.loaded, self.state, self.machine_file = loaded, Path(state), Path(machine_file)
         self.name = settings.machine_name(loaded)
         saved = store.read(store.folder(self.state), STATE_FILE, {})
-        held = saved.get("leases") or {}
-        if isinstance(held, list):                  # an older file kept the references alone
-            held = {reference: dict(NO_LEASE) for reference in held}
-        self.leases = held                          # reference -> {"id", "seq", "term"}
         self.term = tuple(saved["term"]) if saved.get("term") else None
         self.keys_sha = saved.get("keys_sha")
         self.tokens = saved.get("tokens") or {}     # machine -> sha256 of its token, as the hub last said (never a token)
@@ -411,8 +366,7 @@ class Runner:
         self.sent = None                    # elapsed() when the last successful poll was sent; None: no poll yet since the start
         self.revoked = False
         self.noticed = False
-        self.waiting = {}                   # command id -> (kind, args): handled but not finished (a release)
-        self.releasing = set()              # references a pending release is stopping: no step starts for them
+        self.waiting = {}                   # command id -> (kind, args): handled but not finished
         self.results = store.read(store.folder(self.state), RESULTS_FILE, [])   # not yet reported: dicts of C5 `results`
         self.snapshot = {}
         self.asks = []                      # the hub's asks of the last answer: the next report of unprotected handles echoes them
@@ -430,70 +384,24 @@ class Runner:
     # the port
 
     def discovers(self, repository):
-        """Cut off, the runner takes new tasks by `hub.fallback`: `own` of the repositories only it may run, `all` of every
-        one, `none` of none."""
-        daemon = self.daemon
-        if daemon is None or not self.heard or not self.cut_off(daemon.loaded):
-            return False
-        mode = daemon.loaded.value("hub.fallback")
-        if mode != "own":
-            return mode == "all"
-        loaded = self.layer_of(repository)
-        return loaded is not None and list(loaded.value(f"repositories.{repository}.machines") or []) == [self.name]
+        """A runner does not look for work by itself: its core takes it from the hub."""
+        return False
 
     def notifies(self): return False
+    def runner_problems(self): return {}        # a former hub has no runners
     def here(self, reference): return True
     def root_of(self, reference): return None
-    def send(self, daemon, reference, placement): raise AssertionError("a runner does not send tasks")
 
     def place(self, daemon, reference, begun, local_slots):
-        self.daemon = daemon
-        if reference in self.releasing:
-            return Hold("released")
-        repository = reference.rpartition("#")[0]
-        # Before the first poll ends nothing is taken on the fallback: the answer may bring a lease or a release.
-        if reference not in self.leases:
-            if self.discovers(repository) and not self.released(daemon, reference):
-                return Here()
-            return Hold("no lease")
-        if self.cut_off(daemon.loaded):
-            loaded = self.layer_of(repository)
-            if loaded is None or self.shared(loaded, repository) \
-                    and not (self.heard and daemon.loaded.value("hub.fallback") == "all"):
-                return Hold("hub unreachable")
-        return Here()
-
-    def layer_of(self, repository):
-        """The settings of a repository with the fleet keys last received; None when they cannot be read."""
-        try:
-            return self.daemon.load(repository, self.daemon.machine_file)
-        except Exception:
-            return None
-
-    def released(self, daemon, reference):
-        """Whether the hub took the task away and has not started it here again: the journal ends with the release."""
-        try:
-            ref = parse(daemon, reference)
-        except ValueError:
-            return False
-        engine = daemon.engine(ref.repository)
-        if engine is None:
-            return False
-        entries = Journal(ref.repository, ref.name(), engine.state).read()
-        return bool(entries) and entries[-1].get("action") == "released"
+        return Hold("a runner takes only the tasks of a pulled repository")
 
     # the clock rule (C9)
 
     def cut_off(self, loaded):
-        """The last successful poll was sent more than `hub.lease_ttl` ago (sleep counts), or none was yet, or the hub refused the machine."""
+        """The last successful poll was sent more than `lease.ttl` ago (sleep counts), or none was yet, or the hub refused the machine."""
         if self.revoked or self.sent is None:
             return True
-        return clock.elapsed() - self.sent > loaded.value("hub.lease_ttl")
-
-    def shared(self, loaded, repository):
-        """More than this machine may run the repository: the hub may move its tasks once the machine is cut off."""
-        names = loaded.value(f"repositories.{repository}.machines")
-        return bool(names) and bool(set(names) - {self.name})
+        return clock.elapsed() - self.sent > loaded.value("lease.ttl")
 
     # what lives across restarts
 
@@ -501,7 +409,7 @@ class Runner:
         with self.state_lock:
             root = store.folder(self.state)
             root.mkdir(parents=True, exist_ok=True)
-            state = {"leases": dict(self.leases), "term": list(self.term) if self.term else None,
+            state = {"term": list(self.term) if self.term else None,
                      "keys_sha": self.keys_sha, "poll_seq": self.poll_seq, "runner_epoch": self.epoch}
             if done := self.done:
                 state["done_ids"] = list(done)
@@ -522,40 +430,11 @@ class Runner:
         store.write(root, RESULTS_FILE, rows)
         self.results = rows
 
-    def lease(self, reference, row=None):
-        row = dict(row or self.leases.get(reference) or NO_LEASE)
-        if self.leases.get(reference) != row:
-            self.leases[reference] = row
-            self.save()
-
-    def lease_of(self, reference):
-        row = self.leases.get(reference)
-        return None if row is None else dict(row)
-
-    def generation(self, reference):
-        """F13: the generation of this machine's lease row of `reference`: `(0, "", 0)` when no task of it is leased here."""
-        row = self.leases.get(reference)
-        if row is None:
-            return context.NO_GENERATION
-        return (*row["term"], row["seq"])
-
-    def forget(self, reference):
-        self.releasing.discard(reference)
-        if reference in self.leases:
-            del self.leases[reference]
-            self.save()
-
     # the daemon's side
 
     def start(self, daemon):
         self.daemon, self.log = daemon, daemon.log
         self.loaded = daemon.loaded
-        context.set_generation_source(self.generation)
-        for reference in sorted(self.leases):       # a restart: the tasks leased before it come back without a second `start`
-            try:
-                daemon.add(parse(daemon, reference), "leased")
-            except ValueError as error:
-                self.log(f"fleet: {error}")
         self.finish_update(daemon)
         self.publish(daemon)
         self.thread = threading.Thread(target=self.poll_loop, args=(daemon,), daemon=True, name="hub-poll")
@@ -581,7 +460,6 @@ class Runner:
         self.fresh.set()
 
     def stop(self):
-        context.set_generation_source(None)
         self.stopping.set()
         self.drained.set()
         self.fresh.set()
@@ -610,8 +488,6 @@ class Runner:
         for id, (kind, args) in list(self.waiting.items()):
             self.run_command(daemon, id, kind, args)
         cut = self.cut_off(daemon.loaded)
-        if not cut:
-            daemon.found.clear()        # found on the fallback: from here the hub says what this machine takes
         if cut != self.cut:
             self.cut = cut
             self.log("fleet: cut off from the hub" if cut else "fleet: the hub answers again")
@@ -643,8 +519,6 @@ class Runner:
             self.save()
             if changed:
                 daemon.reload(force=True)
-        if isinstance(leases := answer.get("leases"), dict):
-            self.take_leases(daemon, leases)        # before the commands: a `release` among them has the last word
         for command in answer.get("commands") or []:
             id = command.get("id") if isinstance(command, dict) else None
             with self.lock:
@@ -678,28 +552,6 @@ class Runner:
             return
         self.run_command(daemon, id, "update", {"commit": commit, "command_id": id})
 
-    def take_leases(self, daemon, leases):
-        """Store the hub's lease of a task where this machine holds none, or an older one: the hub adopts the claim of a
-        task begun on the fallback, or taken anew under the lease of an ended round, and sends no `start`."""
-        rows = {reference: {"id": row["id"], "seq": row["seq"], "term": row["term"]} for reference, row in leases.items()
-                if reference not in self.releasing and isinstance(row, dict)
-                and isinstance(row.get("id"), str) and type(row.get("seq")) is int
-                and isinstance(row.get("term"), list) and len(row["term"]) == 2}
-        newer = {reference: row for reference, row in rows.items() if reference in self.leases
-                 and (row["term"][0], row["seq"]) > (self.leases[reference]["term"][0], self.leases[reference]["seq"])}
-        for reference, row in newer.items():
-            self.lease(reference, row)
-            daemon.wake(reference, "leased")        # a write refused under the old lease is tried again
-        missing = {reference: row for reference, row in rows.items() if reference not in self.leases}
-        if not missing:
-            return
-        begun = self.begun_offsets(daemon)
-        for reference, row in missing.items():
-            if reference in begun and not self.released(daemon, reference):
-                self.lease(reference, row)
-                daemon.add(parse(daemon, reference), "leased")
-                daemon.wake(reference, "leased")
-
     def older(self, args):
         """Whether the command carries a term lower than this runner's: the hub that sent it has been replaced."""
         sent = args.get("term")
@@ -713,8 +565,6 @@ class Runner:
             else:
                 outcome, detail = handler(daemon, args) if handler else (UNKNOWN, {})
         except Pending:
-            if kind == "release":
-                self.releasing.add(args.get("reference"))
             self.waiting[id] = (kind, args)
             return
         except Exception as error:      # a command that fails is refused; the daemon goes on
@@ -738,9 +588,8 @@ class Runner:
         if repository is None:
             return
         notices = Journal(repository, 0, engines[repository].state)
-        ask = inbox.open_ask(notices.read())
-        if not (ask and ask["asked"] == REVOKED):
-            notices.append({"asked": REVOKED, "options": {}, "head": None, "reason": self.loaded.value("hub.url"), "source": "daemon"})
+        if inbox.open_ask_of(notices.read(), REVOKED_TOKEN, REVOKED) is None:
+            notices.append({"asked": REVOKED, "token": REVOKED_TOKEN, "options": {}, "head": None, "reason": self.loaded.value("hub.url"), "source": "daemon"})
             daemon.inbox_changed = True
         self.noticed = True
 
@@ -748,23 +597,6 @@ class Runner:
 
     def begun_offsets(self, daemon):
         return begun_.local_begun(daemon, self.state)
-
-    def commits_ahead(self, engine, ref, entries):
-        """The commits the worktree of `ref` holds that the remote has not (C15), on the branch its journal names (`branches.branch_of`);
-        None without such a branch or worktree, or when git cannot say."""
-        from .. import run      # run reads the fleet through the engine
-        branch = branches.branch_of(run.workflow_of(engine, ref), entries)
-        if branch is None:
-            return None
-        made = next((data for entry in reversed(entries)
-                     if entry.get("result") == "ok" and (data := entry.get("data") or {}).get("target")), {})
-        epic = made.get("epic_branch")      # a member's base; in the epic's own journal it is the counted branch itself
-        base = epic if epic and epic != branch else made.get("target")
-        try:
-            return engine.git.commits_ahead(branch, base, engine.loaded.workflow_value(ref.repository, ref.workflow, "base_from", "remote"))
-        except (OSError, subprocess.CalledProcessError) as error:
-            self.log(f"fleet: {ref.text()}: the commits of {branch} are not counted: {type(error).__name__}")
-            return None
 
     def managed_report(self, loaded, name, now):
         """C14: a managed provider's state and its own verdict, slots ignored; a check that cannot run closes it with the reason."""
@@ -779,21 +611,6 @@ class Runner:
 
     def publish(self, daemon):
         loaded = daemon.loaded
-        begun, ahead = [], {}
-        for reference in sorted(self.leases):
-            known, engine = daemon.known.get(reference), None
-            engine = daemon.engine(known.repository) if known is not None else None
-            if engine is not None:
-                journal = Journal(known.repository, known.ref.name(), engine.state)
-                try:
-                    entries = journal.read()
-                except UnicodeDecodeError:
-                    data = journal.path.read_bytes()
-                    entries = [json.loads(line) for line in data[:data.rfind(b"\n") + 1].splitlines() if line.strip()]
-                if entries:
-                    begun.append(reference)
-                if (count := self.commits_ahead(engine, known.ref, entries)) is not None:
-                    ahead[reference] = count
         providers = {name: {"kind": loaded.value(f"providers.{name}.kind"), "models": list(loaded.value(f"providers.{name}.models") or []),
                             "account": provider_checks.account_of(loaded, name)}
                      for name in loaded.names("providers")}
@@ -809,9 +626,9 @@ class Runner:
                  and not runtimes.managed(loaded, name)})
         from .. import api
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
-                 "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
-                 "slots_total": loaded.value("queue.parallel"), "leases": sorted(self.leases), "begun": begun, "commits_ahead": ahead,
-                 "begun_offsets": self.begun_offsets(daemon),
+                 "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots() - front.core_held(self.state, loaded), 0),
+                 "slots_total": loaded.value("queue.parallel"),
+                 "begun_offsets": self.begun_offsets(daemon), "problems": problems.report(self.state),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(NAMES)}}
         if asks := list(self.asks):       # the hub asks what this machine's journals show unprotected, after the asks it names
             try:
@@ -848,7 +665,7 @@ class Runner:
             self.drained.wait(self.loaded.value("hub.poll_wait"))
             # The hub's long-poll wait is independent of our timeout and lease TTL.
             # Poll immediately at the hub, and pace heartbeats locally instead.
-            delay = min(self.loaded.value("hub.poll_wait"), self.loaded.value("hub.lease_ttl") / 2)
+            delay = min(self.loaded.value("hub.poll_wait"), self.loaded.value("lease.ttl") / 2)
             self.fresh.wait(delay)
             self.fresh.clear()
 

@@ -382,11 +382,11 @@ def shipped_flow(name, loaded=None):
 
 def _ready(name, delivered=None):
     """A journal that has passed everything before the gate of the merge of `name`, and the facts of its task."""
-    steps = ["take task", "branch", "merge base", "worker", *(["push"] if name == "task" else []), "reviewer", "checks"]
+    steps = ["take task", "branch", "worker", "reviewer", "merge base", *(["push"] if name == "task" else []), "checks"]
     if name == "task":
         steps.append("open PR")
     results = {"worker": "done", "reviewer": "go", "checks": "passed"}
-    journal = [{"step": step, "result": results.get(step, "ok"), "head": "h"} for step in steps] + [{"step": "owner yes on merge", "result": "yes", "head": "h", "source": "owner"}]
+    journal = _entries(*[(step, results.get(step, "ok")) for step in steps], ("owner yes on merge", "yes"))
     found = dict(task=Task(7, "t", "open", None), head="h", base="master", pr=7 if name == "task" else None, checks="passed", closed=False, no_setup=True)
     return journal, lambda **more: Facts(**{**found, **more})
 
@@ -452,18 +452,20 @@ def test_the_step_epic_branch_chooses_the_pair_makes_the_branch_and_is_skipped_o
 
 
 def _entries(*pairs, head="h"):
-    return [{"step": step, "result": result, "head": head} for step, result in pairs]
+    """Entries of the steps; what counts for the change records it."""
+    per = {"reviewer": {"change": f"..{head}"}, "push": {"change": f"..{head}", "remote_head": None}, "owner yes on merge": {"change": f"..{head}"}}
+    return [{"step": step, "result": result, "head": head, **({"per": per[step]} if step in per else {})} for step, result in pairs]
 
 
 @pytest.mark.parametrize("name, delivering", (("task", "merge"), ("task local", "merge locally")))
-def test_a_changed_delivery_in_the_shipped_tables_goes_back_through_merge_base_reviewer_checks_and_the_yes(name, delivering):
+def test_a_changed_delivery_in_the_shipped_tables_goes_back_through_merge_base_then_the_review_checks_and_the_yes(name, delivering):
     flow = shipped_flow(name)
     journal, facts = _ready(name)
     entries = journal + _entries((delivering, "changed"))
     assert flow.decisions(facts(), entries)[0] == Step("merge base")
     entries += _entries(("merge base", "ok"), head="h2")
-    again = [flow.decisions(facts(head="h2"), entries)[0]]
-    again_steps = (("worker", "done"), ("push", "ok"), ("reviewer", "go"), ("rules", "ok"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the open PR is not run again
+    again = [flow.decisions(facts(head="h2"), entries)[0]]     # the new head is another change: the review is stale
+    again_steps = (("reviewer", "go"), ("rules", "ok"), ("merge base", "ok"), ("push", "ok"), ("checks", "passed"), ("owner yes on merge", "yes"))     # the worker and the open PR are not run again
     for step, result in (again_steps if name == "task" else [x for x in again_steps if x[0] != "push"]):
         assert again[-1] == (Wait(step) if step == "owner yes on merge" else Step(step))   # the yes is an ask: the owner is waited for
         entries += _entries((step, result), head="h2")
@@ -523,13 +525,66 @@ def test_with_stack_in_epic_a_blocker_without_a_pr_is_waited_for(stacked):
     assert h.step(12)[0] == "blocked"
 
 
-def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_with_open_prs_wait(stacked):
+BRANCH_13, BRANCH_20 = "feat/sp-13/task-13", "feat/sp-20/task-20"
+
+
+def _commit_on(h, parent, message):
+    """A commit over `parent` in the bare origin (the tree of `parent`), written to no ref."""
+    tree = sh(h.origin, "rev-parse", f"{parent}^{{tree}}")
+    return sh(h.origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", parent, "-m", message)
+
+
+def _outside_pr(h, at):
+    """An open PR of the outside task #20 whose head is the commit `at`."""
+    h.w.prs[BRANCH_20] = {"number": 200, "base": "master", "state": "open", "merge_commit": "", "body": ""}
+    sh(h.origin, "update-ref", f"refs/heads/{BRANCH_20}", at)
+
+
+def _facts(h):
+    sh(h.repo, "fetch", "-q", "origin")       # a head only in the origin is not held until it is fetched
+    return works_on.task_facts(h.engine, h.ref(12), h.journal(12).read())
+
+
+def test_with_stack_in_epic_stacks_on_member_containing_outside_blocker(stacked):
     h = stacked(blockers={11: [], 12: [11, 20], 13: []})
     h.deliver(11, ("open PR", "ok"))
-    h.w.prs["feat/sp-20/task-20"] = {"number": 200, "base": "master", "state": "open", "merge_commit": "", "body": ""}
-    h.git.ensure_branch("feat/sp-20/task-20", "master", True)
-    sh(h.origin, "update-ref", "refs/heads/feat/sp-20/task-20", sh(h.origin, "rev-parse", "refs/heads/master"))
+    _outside_pr(h, sh(h.origin, "rev-parse", "refs/heads/master"))      # the outside head is an ancestor of the member's
+    assert h.step(12)[0] == "branch"
+    assert (Path(h.git.folder(12)) / "t11.txt").exists()
+
+
+def test_with_stack_in_epic_stacks_on_outside_blocker_containing_member(stacked):
+    h = stacked(blockers={11: [], 12: [11, 20], 13: []})
+    h.deliver(11, ("open PR", "ok"))
+    _outside_pr(h, _commit_on(h, h.host.rhead(BRANCH_11), "outside on top of the member"))
+    found = _facts(h)
+    assert found.blocked == () and found.wanted == BRANCH_20, found
+
+
+def test_with_stack_in_epic_stacks_on_the_member_that_contains_the_other_members(stacked):
+    h = stacked(blockers={11: [], 12: [11, 13], 13: []})
+    h.deliver(11, ("open PR", "ok"))
+    h.deliver(13, ("open PR", "ok"))
+    sh(h.origin, "update-ref", f"refs/heads/{BRANCH_13}", _commit_on(h, h.host.rhead(BRANCH_11), "13 over 11"))
+    found = _facts(h)
+    assert found.blocked == () and found.wanted == BRANCH_13, found
+
+
+def test_with_stack_in_epic_incomparable_heads_wait_for_every_open_blocker(stacked):
+    h = stacked(blockers={11: [], 12: [11, 20], 13: []})
+    h.deliver(11, ("open PR", "ok"))
+    _outside_pr(h, _commit_on(h, h.host.rhead("master"), "outside on its own"))
+    found = _facts(h)
+    assert found.blocked == (11, 20) and found.wanted == EPIC_BRANCH, found
     assert h.step(12)[0] == "blocked"
+
+
+def test_with_stack_in_epic_incomparable_member_heads_wait(stacked):
+    h = stacked(blockers={11: [], 12: [11, 13], 13: []})
+    h.deliver(11, ("open PR", "ok"))
+    h.deliver(13, ("open PR", "ok"))
+    found = _facts(h)
+    assert found.blocked == (11, 13) and found.wanted == EPIC_BRANCH, found
 
 
 def test_a_stacked_member_is_retargeted_onto_the_epic_branch_when_its_blocker_merges(stacked):
@@ -576,7 +631,7 @@ def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_without_a_pr
     h = stacked(blockers={11: [], 12: [11, 20], 13: []})
     h.deliver(11, ("open PR", "ok"))
     found = works_on.task_facts(h.engine, h.ref(12), h.journal(12).read())
-    assert found.blocked == (11, 20) and found.wanted == EPIC_BRANCH, found
+    assert found.blocked == (20,) and found.wanted == BRANCH_11, found
 
 
 def test_a_restarted_member_starts_a_fresh_branch_from_the_epic_branch_and_journals_it(remote):

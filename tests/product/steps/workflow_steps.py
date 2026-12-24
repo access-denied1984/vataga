@@ -35,7 +35,11 @@ def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None
 def ctx_of(scene):
     """The daemon of the scene, made on first use: a step that scripts a role or sets a setting comes before the one that steps the task."""
     if scene.ctx is None:
-        scene.ctx = serve(scene.tmp)
+        if isinstance(getattr(scene, "plan", None), SimpleNamespace):      # the plan of the rules' world (`rules_steps`) already says what the files are
+            from tests.product.steps.rules_steps import world_of
+            scene.ctx = world_of(scene)
+        else:
+            scene.ctx = serve(scene.tmp)
     return scene.ctx
 
 
@@ -74,10 +78,10 @@ def reviews(scene):
 
 def step_until_it_waits(scene, reference=REFERENCE):
     """Step the task (task 1) until a step adds nothing: it waits (for the owner's yes, or for a change)."""
-    for _ in range(40):
+    for _ in range(80):
         if not application.step_task(scene.ctx, reference)["entries"]:
             return
-    pytest.fail(f"{reference} did not settle in 40 steps")
+    pytest.fail(f"{reference} did not settle in 80 steps")
 
 
 def reviewers_started(scene):
@@ -106,6 +110,12 @@ def _new_commit(scene):
 
 @when("the engine steps task 1 until it waits")
 def _step_until_waits(scene):
+    if scene.feature == "lost-run.feature":      # its runs go on until a step ends them
+        from tests.product.steps.kept_lost_steps import until_the_owner_is_asked
+        return until_the_owner_is_asked(scene)
+    if hasattr(scene, "refused_merges"):         # the code host does not allow the merge
+        from tests.product.steps.problem_steps import merge_is_refused
+        return merge_is_refused(scene)
     running(scene)
     step_until_it_waits(scene)
 

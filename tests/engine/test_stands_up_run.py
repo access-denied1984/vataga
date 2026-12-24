@@ -326,6 +326,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -340,7 +343,7 @@ next = "reviewer"
         outcome = run.step(engine, REF)
         name = getattr(outcome.decision, "name", None)
         if name == "worker" and outcome.result == "started":
-            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original")
+            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original", committed=True)
         if name == "reviewer" and outcome.result == "started":
             break
         time.sleep(0.05)

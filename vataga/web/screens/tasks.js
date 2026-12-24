@@ -11,12 +11,23 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
     Object.entries(labels).map(([name, label]) => el("ion-segment-button", { value: name }, el("ion-label", {}, el("span", {}, label)))));
   const MARK = "\u2713";
 
-  const sheet = async (header, buttons) => {
+  const sheet = async (header, buttons, subHeader) => {
     const made = el("ion-action-sheet", { header });
-    made.buttons = buttons;
+    Object.assign(made, { subHeader, buttons });
     document.body.append(made);
     await made.present();
   };
+
+  // ---- the problems that stop tasks (ADR 0024): above the segment, so Now, Queue and Done all show them
+  const problem = (found) => el("ion-item", { "data-problem": found.key, button: "", detail: "false",
+    onclick: () => sheet(found.name, [...found.waiting.map((ref) => ({ text: ref, handler: () => show("task", ref) })),
+      { text: t("button.cancel"), role: "cancel", handler: () => {} }], found.reason) },
+    el("ion-label", {},
+      el("h3", {}, found.name),
+      el("p", {}, found.reason),
+      el("p", {}, t("tasks.since", { since: found.since }) + " · " + t("problems.waiting", { count: found.waiting.length })),
+      found.repair ? el("p", {}, t("problems.repair", { ref: found.repair })) : null));
+  const problemsOf = ({ found, error }) => error ? unread(error) : found.length ? [el("ion-list", {}, found.map(problem))] : [];
 
   // ---- the lists
   const epicHeader = (epic) => !epic ? t("tasks.no_epic")
@@ -122,10 +133,12 @@ export function register(PAGES, { el, button, guard, notice, refresh, show, foot
     async render(root) {
       const shown = view;
       const reading = shown === "queue" ? queueReads().then((found) => ({ found }), (error) => ({ error })) : null;   // beside the tasks
+      const stopping = SP.get("/api/problems").then((found) => ({ found }), (error) => ({ error }));
       const list = await SP.get("/api/tasks?view=page");
+      const problems = await stopping;
       const queued = await reading;
       const body = queued ? (queued.error ? unread(queued.error) : queue(list, queued.found)) : shown === "done" ? done(list) : now(list);
-      root.replaceChildren(segment(view, { now: t("segment.now"), queue: t("segment.queue"), done: t("segment.done") }, (value) => { view = value; guard(() => PAGES.tasks.render(root)); }), ...body);
+      root.replaceChildren(...problemsOf(problems), segment(view, { now: t("segment.now"), queue: t("segment.queue"), done: t("segment.done") }, (value) => { view = value; guard(() => PAGES.tasks.render(root)); }), ...body);
     },
   };
 

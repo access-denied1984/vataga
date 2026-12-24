@@ -13,7 +13,7 @@ from vataga.engine.journal import Journal
 from tests.product.world import REF1, REPOSITORY, build, go
 
 REFERENCE = f"{REPOSITORY}#1"
-QUESTION = {"question": "who?", "options": [{"id": "retry", "label": "Retry it by hand"}, {"id": "other", "label": "Another way"}]}
+QUESTION = {"question": "who?", "options": [{"id": "done", "label": "Retry it by hand"}, {"id": "other", "label": "Another way"}]}
 ASKING = {("worker", 1): ("ask_owner", QUESTION)}
 
 
@@ -85,12 +85,20 @@ def test_answer_choice_equals_api(tmp_path):
     assert recorded(two) == recorded(one) and recorded(two)[-1]["data"] == {"text": "my own words"}
 
 
-def test_option_and_choice_with_same_value_take_their_paths(tmp_path):
-    one, two = pair(tmp_path, verdicts=ASKING)
-    application.answer_option(one, qid(one), "retry", None)
-    application.answer_choice(two, qid(two), "retry", None)
+def test_option_and_choice_take_their_paths(tmp_path):
+    one, two = pair(tmp_path, verdicts=ASKING)      # no role option is named like an engine option
+    with pytest.raises(inbox.BadOption):            # a choice is a role's option or the owner's text: never an engine option
+        application.answer_choice(two, qid(two), "retry", None)
+    application.answer_option(one, qid(one), "retry", None)             # an engine option
+    application.answer_choice(two, qid(two), "done", None)              # a role's option
     assert "data" not in recorded(one)[-1]
-    assert recorded(two)[-1]["data"] == {"option": "retry", "label": "Retry it by hand"}
+    assert recorded(two)[-1]["data"] == {"option": "done", "label": "Retry it by hand"}
+
+
+def test_option_also_takes_an_option_the_role_offered(tmp_path):
+    ctx = serve(tmp_path / "w", verdicts=ASKING)
+    application.answer_option(ctx, qid(ctx), "done", None)
+    assert recorded(ctx)[-1]["data"] == {"option": "done", "label": "Retry it by hand"}
 
 
 @pytest.mark.parametrize("answer", [application.answer_option, application.answer_choice])

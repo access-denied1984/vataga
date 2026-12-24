@@ -14,7 +14,7 @@ TOP_KEYS = ("start", "on_end", "again_when", "starts_when", "nodes", "edges", "i
 STRINGS = ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why_from", "legacy", "reason", "requires",
            "next", "on_limit", "until", "done_when")
 LISTS = ("run", "env", "options", "resets", "passes", "per", "tags")
-INTS = ("timeout", "max_visits")
+INTS = ("timeout", "max_visits", "recheck")
 NODE_KEYS = ("kind", "args", "repeat", "approves", "interruptible", "join", "disabled") + STRINGS + LISTS + INTS
 EDGE_KEYS = ("from", "to", "when", "via", "limit_of", "order", "return", "counts", "disabled")
 INTERRUPT_KEYS = ("phase", "when", "to", "via", "after_abort", "order", "return", "reset_on", "disabled")
@@ -59,6 +59,7 @@ class Node:
     legacy: str = ""
     reason: str = ""
     requires: str = ""
+    recheck: int | None = None      # a wait: seconds after which it is decided again
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,8 @@ def _node(id, raw, name):
             if _check(raw[key], "int", path, key) < 1:
                 raise SchemeError("must be at least 1", path, key)
             kw[key] = raw[key]
+    if "recheck" in raw and kind != "wait":
+        raise SchemeError("only a wait is decided again", path, "recheck")
     for key in ("repeat", "approves"):
         if key in raw:
             _check(raw[key], "str", path, key)
@@ -298,8 +301,6 @@ def parse(name, table):
             edges[f"{id}: next"] = Edge(f"{id}: next", id, target)
         elif node.passes is not None or node.role:
             edges[f"{id}: next"] = Edge(f"{id}: next", id, target, "passed()", 1000)
-            if not any(e.from_ == id and not e.when for e in edges.values()):
-                edges[f"{id}: else"] = Edge(f"{id}: else", id, "@owner", "", 1001)
         else:
             raise SchemeError("next needs passes, a role or a wait or xor node", path, "next")
     for id in nodes:
@@ -322,7 +323,7 @@ def _plain(obj, skip=("id",)):
             v = list(v)
         elif isinstance(v, ResetOn):
             v = _plain(v, ())
-        if (f.name != "requires" or v) and (f.name != "counts" or not v):       # absent when empty or true: a pin made before the key stays equal to its scheme
+        if (f.name != "requires" or v) and (f.name != "counts" or not v) and (f.name != "recheck" or v):       # absent when empty or true: a pin made before the key stays equal to its scheme
             out[f.name] = v
     return out
 

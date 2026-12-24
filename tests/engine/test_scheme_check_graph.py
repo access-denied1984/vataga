@@ -101,11 +101,10 @@ def test_a_node_that_cannot_reach_an_end_is_named():
     assert at(run(t), "workflows.task.nodes.loop", "id")
 
 
-def test_the_default_edge_is_mandatory_for_a_guarded_node():
+def test_the_graph_check_leaves_the_default_of_a_node_with_results_to_the_check_of_results():
     t = table()
     del t["edges"]["review: rest"]
-    found = at(run(t), "workflows.task.nodes.review", "edges")
-    assert found and found[0].level == "error"
+    assert at(run(t), "workflows.task.nodes.review", "edges") == []
 
 
 def test_an_xor_needs_its_default_too():
@@ -222,3 +221,60 @@ def test_an_uncounted_edge_to_a_node_that_does_not_run_is_refused(target):
 def test_an_uncounted_edge_from_a_step_or_an_ask_to_a_node_that_runs_is_allowed(kind):
     assert not uncounted("work", "virtual", kind=kind)
     assert not uncounted("virtual", "work", kind="ask")
+
+
+def test_a_return_on_a_result_that_follows_a_real_move_needs_no_limit():
+    """`base moved` only follows a move of the base or the head: its edge is no unbounded loop."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "checks", "passes": ["passed"], "next": "review"}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: base moved"] = {"from": "gate", "to": "work", "when": "result == 'base moved'", "return": True}
+    assert [p for p in run(t) if "cycle" in p.message] == []
+    t["edges"]["gate: base moved"]["when"] = "result == 'moved'"
+    assert [p for p in run(t) if "cycle" in p.message]
+
+
+@pytest.mark.parametrize("result", ["behind", "changed"])
+def test_a_return_of_a_merge_on_a_move_of_the_target_needs_no_limit(result):
+    """`behind` and `changed` of a merge follow a move of the target the merge saw; the same results of another action are loops."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "merge", "passes": ["ok"], "next": "review"}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: moved"] = {"from": "gate", "to": "work", "when": f"result == '{result}'"}
+    assert [p for p in run(t) if "cycle" in p.message] == []
+    t["nodes"]["gate"]["do"] = "checks"
+    assert [p for p in run(t) if "cycle" in p.message]
+
+
+def test_a_push_that_takes_in_returns_to_itself_on_moved_with_no_limit():
+    """each turn of `push: moved` needs a new push of somebody else; a push that takes nothing in, or another action, is a loop."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "push", "passes": ["ok"], "next": "review", "args": {"take_in": True}}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: moved"] = {"from": "gate", "to": "gate", "when": "result == 'moved'"}
+    assert [p for p in run(t) if "cycle" in p.message] == []
+    del t["nodes"]["gate"]["args"]
+    assert [p for p in run(t) if "cycle" in p.message]
+
+
+@pytest.mark.parametrize("bound, loop", [
+    ("role_answers('broke') && visits('broke') < 2", False),
+    ("visits('broke') < 2 && role_answers('broke')", False),
+    ("role_answers('broke')", True),                                  # the answering role could send it round for ever
+    ("role_answers('broke') && visits('work') < 2", True),            # the count of another node
+    ("role_answers('broke') || visits('broke') < 2", True),           # no bound: either side is enough
+    ("", True),                                                       # no edge to the answering role at all
+])
+def test_a_cycle_through_an_ask_is_bounded_when_the_answering_role_gets_it_a_counted_number_of_times(bound, loop):
+    """the role answers an ask at most N times, past that every turn needs an answer of the owner."""
+    t = table()
+    t["nodes"]["gate"] = {"kind": "action", "do": "push", "passes": ["ok"], "next": "review"}
+    t["nodes"]["broke"] = {"kind": "ask", "options": ["retry"]}
+    t["nodes"]["answering"] = {"kind": "role", "role": "{setting:questions.answered_by}"}
+    t["nodes"]["work"]["next"] = "gate"
+    t["edges"]["gate: broke"] = {"from": "gate", "to": "broke", "when": "result == 'refused'"}
+    t["edges"]["broke: retry"] = {"from": "broke", "to": "gate", "when": "result == 'retry'"}
+    t["edges"]["broke: owner"] = {"from": "broke", "to": "@owner"}
+    if bound:
+        t["edges"]["broke: answering"] = {"from": "broke", "to": "answering", "when": bound}
+    assert bool([p for p in run(t) if "cycle" in p.message]) is loop

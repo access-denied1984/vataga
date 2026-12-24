@@ -160,6 +160,12 @@ class Context:
         self.listener, self.loaded = listener, loaded
 
 
+def _command(found):
+    """Whether the key is of a need of the machine: its commands are never written from the public listener, whatever
+    `web.public_readonly` says."""
+    return tuple(found[:len(settings.NEEDS)]) == settings.NEEDS
+
+
 def _machine_leaves(loaded, prefix):
     """The segments of every leaf the machine layer sets at or under `prefix`."""
     return [found for path, found in loaded.segments.items()
@@ -182,7 +188,7 @@ def check_edit(context, set, reset):
             raise Refused(400, key, f"{key!r} is not a TOML key") from None
 
     def locked(key, found):
-        if context.listener == "public" and any(matches(pattern, found) for pattern in patterns):
+        if context.listener == "public" and (_command(found) or any(matches(pattern, found) for pattern in patterns)):
             raise Refused(403, key, f"{key} is read-only from the public listener")
 
     for key, value in set.items():
@@ -199,6 +205,8 @@ def check_edit(context, set, reset):
         if settings.leaf_of(found) is not None:
             locked(key, found)
         elif settings.is_table(found):
+            if context.listener == "public" and _command(found):      # a need with no key in the machine layer too
+                raise Refused(403, key, f"{key} is read-only from the public listener")
             for leaf in _machine_leaves(loaded, found):
                 locked(key, leaf)
         else:
@@ -242,7 +250,7 @@ def _walk(loaded, node, prefix, leaves, tables):
 
 def _readonly(key, value, listener, edit, public_readonly):
     return (secret(key, value) or listener not in edit
-            or (listener == "public" and any(matches(pattern, key) for pattern in public_readonly)))
+            or (listener == "public" and (_command(key) or any(matches(pattern, key) for pattern in public_readonly))))
 
 
 NEW_DEFAULT_WORKFLOWS = "repository_defaults.enabled_workflows"
@@ -331,7 +339,14 @@ def _merges(base, names, machine_path, text):
         has = lambda name: False
     else:
         has = lambda name: (base.repo / settings.REPOSITORY_FOLDER / f"{name}.toml").is_file()
-    return {name: settings.load(name, machine_path, text, shipped=shipped.DIR) if has(name) else base for name in names}
+    def merge(name):
+        try:
+            return settings.load(name, machine_path, text, shipped=shipped.DIR, others_stop=True)
+        except settings.SettingsError as error:
+            if not settings.of_workflows(error, name):
+                raise
+            return base         # a repository whose workflows do not load is shown as the merge without it
+    return {name: merge(name) if has(name) else base for name in names}
 
 
 def index(machine_path):
@@ -341,24 +356,32 @@ def index(machine_path):
             "sections": [{"path": name, "title": name.replace("_", " ").capitalize()} for name in settings.SPEC.keys]}
 
 
-def view(machine_path, repository, listener, now_=None, section=None, state=None):
+def view(machine_path, repository, listener, now_=None, section=None, state=None, read=None):
     """The settings of `repository` (None: the merge without one) as seen from `listener`: all of them, or with `section` (the
     first segment of the keys) that section's leaves and tables, with `providers` for the providers and roles sections and
-    `roles` for the roles one. Providers and roles are judged by the readings stored in `state`, no probe runs. Every string
-    that quotes a secret is already `***`. `UnknownRepository` when the machine's settings list no such repository, `UnknownSection` when there is no such section."""
-    if section is not None and section not in settings.SPEC.keys:
-        raise UnknownSection(f"unknown section {section!r}")
+    `roles` for the roles one. With `read` (the names of sections, sorted) the answer of a write: only those sections, `read`
+    itself, and `providers` / `roles` when `read` names the providers or roles section (the roles one holds both).
+    Providers and roles are judged by the readings stored in `state`, no probe runs. Every string that quotes a secret is
+    already `***`. `UnknownRepository` when the machine's settings list no such repository, `UnknownSection` when there is
+    no such section."""
+    for name in ([section] if section is not None else []) + list(read or []):
+        if name not in settings.SPEC.keys:
+            raise UnknownSection(f"unknown section {name!r}")
     now_ = now_ or providers.now()
     text, version = machine_file.read(settings.engine_file(machine_path))
-    base = settings.load(None, machine_path, text, shipped=shipped.DIR)
+    base = settings.load(None, machine_path, text, shipped=shipped.DIR, others_stop=True)
     names = base.names("repositories")
     if repository is not None and repository not in names:
         raise UnknownRepository(f"unknown repository {repository!r}")
     merges = _merges(base, names, machine_path, text)
     loaded = merges[repository] if repository is not None else base
     leaves, tables = [], []
-    node, at = (settings.SPEC, ()) if section is None else (settings.SPEC.keys[section], (section,))
-    _walk(loaded, node, at, leaves, tables)
+    if read is not None:
+        for name in read:
+            _walk(loaded, settings.SPEC.keys[name], (name,), leaves, tables)
+    else:
+        node, at = (settings.SPEC, ()) if section is None else (settings.SPEC.keys[section], (section,))
+        _walk(loaded, node, at, leaves, tables)
     schema = settings.schema()
     body = {"version": version, "repository": repository, "listener": listener,
             "editable": listener in loaded.value("web.settings_edit"),
@@ -367,9 +390,12 @@ def view(machine_path, repository, listener, now_=None, section=None, state=None
                         "names": names_} for prefix, _, names_ in tables]}
     if section is not None:
         body["section"] = section
+    if read is not None:
+        body["read"] = list(read)
     stored = providers.stored_readings(state, now_, loaded)
-    if section in (None, "providers", "roles"):
+    named = set(read) if read is not None else None
+    if (named is None and section in (None, "providers", "roles")) or (named and named & {"providers", "roles"}):
         body["providers"] = _providers(loaded, [base, *merges.values()], now_, stored)
-    if section in (None, "roles"):
+    if (named is None and section in (None, "roles")) or (named and "roles" in named):
         body["roles"] = _roles(loaded, now_, stored, state)
     return redact(body, secrets([base, *merges.values()]))

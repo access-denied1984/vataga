@@ -13,6 +13,8 @@ from typing import Literal
 
 PROTOCOL = 1
 RUN_FILE, EVENTS_FILE, OUTCOME_FILE = "run.json", "events.jsonl", "outcome.json"
+SESSION_FILE = "session"            # <home>/session: the client's session id, written as soon as it is known
+FAILURE_KINDS = ("limit", "unavailable", "auth", "too large", "no result", "client")
 
 
 class ProtocolError(Exception):
@@ -63,6 +65,16 @@ class RunSpec:
     title: str
     question_reply: str
     result_retries: int
+
+
+@dataclass(frozen=True)
+class Failure:
+    """Why a run ended without a result. The engine reads an unknown kind as client."""
+    kind: str                                   # one of FAILURE_KINDS
+    scope: Literal["model", "provider"] | None = None   # None reads as "none"
+    retry_after: float | None = None            # epoch seconds the failure reopens at
+    stage: Literal["resume"] | None = None      # the client refused the session to resume
+    detail: str = ""
 
 
 def write_run(home: Path, spec: RunSpec) -> None:
@@ -154,16 +166,91 @@ def read_outcome(home: Path) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def write_session(home: Path, session_id: str) -> None:
+    """The client's session id, written as soon as it is known, so a run killed before its
+    outcome still names its session."""
+    home = Path(home)
+    with tempfile.NamedTemporaryFile("w", dir=home, delete=False, prefix=".session") as out:
+        out.write(session_id)
+    os.replace(out.name, home / SESSION_FILE)
+
+
+def read_session(home: Path) -> str | None:
+    try:
+        value = (Path(home) / SESSION_FILE).read_text().strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def failure(kind: str, scope=None, retry_after=None, stage=None, detail: str = "") -> dict:
+    """A `Failure` as the dict an outcome carries."""
+    return failure_of(Failure(kind, scope, retry_after, stage, detail))
+
+
+def failure_of(value) -> dict | None:
+    """The failure of an outcome as a dict; an unknown kind reads as client, absent keys as None."""
+    if isinstance(value, Failure):
+        value = {"kind": value.kind, "scope": value.scope, "retry_after": value.retry_after,
+                 "stage": value.stage, "detail": value.detail}
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    if kind not in FAILURE_KINDS:
+        kind = "client"
+    return {"kind": kind, "scope": value.get("scope"), "retry_after": value.get("retry_after"),
+            "stage": value.get("stage"), "detail": (value.get("detail") or "")[:500]}
+
+
+# the words of JSON Schema a table of one schema for all verdicts holds; a table by verdict is keyed by verdicts, none of which is one of these
+SCHEMA_WORDS = frozenset(("$schema", "$id", "$ref", "$defs", "$comment", "type", "title", "description", "required", "properties",
+                          "additionalProperties", "patternProperties", "propertyNames", "minProperties", "maxProperties", "dependentRequired",
+                          "dependentSchemas", "unevaluatedProperties", "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "enum", "const"))
+
+
+def by_verdict(table) -> bool:
+    """Whether a `result_schema` holds a schema for each verdict, not one schema for all."""
+    return bool(table) and not SCHEMA_WORDS & set(table) and all(isinstance(own, dict) for own in table.values())
+
+
+def _union(owns: list) -> dict:
+    """One schema of `data` that takes what any of `owns` takes by its names; None in `owns`: a verdict whose `data` is any object."""
+    held: dict = {}
+    for own in filter(None, owns):
+        for name, one in own.get("properties", {}).items():
+            if one not in held.setdefault(name, []):
+                held[name].append(one)
+    found: dict = {"type": "object"}
+    if held:
+        found["properties"] = {name: ones[0] if len(ones) == 1 else {"anyOf": ones} for name, ones in held.items()}
+    required = [name for name in (owns[0] or {}).get("required", ()) if all(own and name in own.get("required", ()) for own in owns)] if owns else []
+    if required:
+        found["required"] = required
+    if owns and all(own and own.get("additionalProperties") is False for own in owns):
+        found["additionalProperties"] = False
+    return found
+
+
+def _schema(verdicts, data: dict) -> dict:
+    return {"type": "object", "required": ["verdict", "data"], "properties": {"verdict": {"enum": list(verdicts)}, "data": data}}
+
+
 def result_schema(spec: RunSpec) -> dict:
-    return {"type": "object", "required": ["verdict", "data"],
-            "properties": {"verdict": {"enum": list(spec.verdicts)},
-                           "data": {"type": "object", **(spec.result_schema or {})}}}
+    """The schema a client is given. With a schema for each verdict it is the union of their fields: a client's tool schema takes no
+    `oneOf` at its top. `validate` holds the answer to the schema of its own verdict."""
+    table = spec.result_schema
+    data = _union([table.get(verdict) for verdict in spec.verdicts]) if by_verdict(table) else {"type": "object", **(table or {})}
+    return _schema(spec.verdicts, data)
 
 
 def validate(spec: RunSpec, value) -> list[str]:
-    """The errors of `value` against `result_schema(spec)` as text; empty when it is valid."""
+    """The errors of `value` as text, `data` held to the schema of its verdict; empty when it is valid."""
     import jsonschema
-    validator = jsonschema.Draft202012Validator(result_schema(spec))
+    table = spec.result_schema
+    if by_verdict(table):
+        verdict = value.get("verdict") if isinstance(value, dict) else None
+        table = table.get(verdict) if isinstance(verdict, str) else None
+    validator = jsonschema.Draft202012Validator(_schema(spec.verdicts, {"type": "object", **(table or {})}))
     return [f"{'/'.join(map(str, e.absolute_path)) or '<result>'}: {e.message}" for e in sorted(validator.iter_errors(value), key=lambda e: list(map(str, e.path)))]
 
 

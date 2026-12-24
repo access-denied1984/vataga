@@ -15,6 +15,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from ..intake.domain.budget import REFUSED_FOR
 from ..ports.tracker import TrackerError
 from . import agents, guard, settings
 from .ports import (Comment, Epic, IncompleteRead, Mention, MissingLabels, NotifyError, Pr, PushRefused, QueueEntry, RemoteMoved, StaleHead, Task, Thread,
@@ -23,7 +24,7 @@ from .settings_view import redact, secrets
 
 LOG = print                     # where the process's stderr lines and the bridge's notes go (the daemon sets its own)
 PROTOCOL = 1
-KINDS = ("not_found", "incomplete", "missing_labels", "stale_head", "remote_moved", "refused", "unsupported", "transient", "other")
+KINDS = ("not_found", "incomplete", "missing_labels", "stale_head", "remote_moved", "refused", "unsupported", "transient", "rate_limited", "other")
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "adapters" / "schema"
 EVENTS = ("changed", "tap")     # the methods a process may send without an id (C4)
 MASK = "***"
@@ -32,9 +33,18 @@ MASK = "***"
 class AdapterError(Exception):
     """What an adapter (or the bridge speaking to it) failed with: `kind` is one of `KINDS`, `adapter` its name."""
 
-    def __init__(self, message, kind="other", adapter="", names=()):
+    def __init__(self, message, kind="other", adapter="", names=(), until=None):
         super().__init__(message)
-        self.kind, self.adapter, self.names = kind, adapter, list(names)
+        self.kind, self.adapter, self.names, self.until = kind, adapter, list(names), until      # `until`: `rate_limited` only, epoch seconds
+
+
+def adapter_error(method, error, adapter):
+    """The `AdapterError` of the `error` object a process answered `method` with."""
+    data = error.get("data") if isinstance(error.get("data"), dict) else {}
+    names = [name for name in data.get("labels", []) if isinstance(name, str)] if isinstance(data.get("labels"), list) else []
+    until = data.get("until")
+    until = until if isinstance(until, (int, float)) and not isinstance(until, bool) and until > 0 else None
+    return AdapterError(f"{method}: {error.get('message', 'failed')}", data.get("kind") if data.get("kind") in KINDS else "other", adapter, names, until)
 
 
 class HostError(Exception):
@@ -175,6 +185,8 @@ class Process:
         cls = RAISES[port][error.kind if error.kind in KINDS else "other"]
         raised = cls([self.scrub(name) for name in error.names]) if cls is MissingLabels else cls(self.scrub(error))
         raised.kind, raised.adapter = error.kind, self.name
+        if error.kind == "rate_limited":        # never slept on: the account is busy until then
+            raised.rate_limited_until = error.until if error.until is not None else time.time() + REFUSED_FOR
         return raised
 
     # the program
@@ -343,10 +355,7 @@ class Process:
         finally:
             watchdog.cancel()
         if isinstance(value.get("error"), dict):
-            error = value["error"]
-            data = error.get("data") if isinstance(error.get("data"), dict) else {}
-            names = [name for name in data.get("labels", []) if isinstance(name, str)] if isinstance(data.get("labels"), list) else []
-            raise AdapterError(f"{method}: {error.get('message', 'failed')}", data.get("kind") if data.get("kind") in KINDS else "other", self.name, names)
+            raise adapter_error(method, value["error"], self.name)
         if "result" not in value:
             self._kill()
             raise AdapterError(f"the adapter {self.name} answered {method} with neither result nor error", "transient", self.name)
@@ -500,17 +509,56 @@ def _entry(found):
     return QueueEntry("task", task=_task(one)) if found["kind"] == "task" else QueueEntry("epic", epic=_epic(one))
 
 
+class _Raw(threading.local):
+    """A dict of each thread: a pass reads a list and asks `answers` of it on its own thread, whatever another thread of the proxy read between."""
+
+    def __init__(self):
+        self.found = {}
+
+    def __getitem__(self, method):
+        return self.found[method]
+
+    def __setitem__(self, method, value):
+        self.found[method] = value
+
+    def get(self, method):
+        return self.found.get(method)
+
+
+def _listed(self, port, decoders):
+    """`lists` and `answers` of a proxy: only for an adapter that listed them at `hello`; the others are no attributes, so a caller asks
+    `getattr(port, "answers", None)`."""
+    def lists():
+        return [(one["method"], tuple(one["args"])) for one in self.process.call(port, "lists", {})]
+
+    def answers(method, args, result):
+        pair = self.raw.get(method)     # this thread's last read of the method: `(what the caller got, the adapter's answer)`
+        if pair is None or pair[0] is not result:
+            return {}                   # not the read this thread made last: no answer is made from another read's raw
+        found = self.process.call(port, "answers", {"method": method, "args": list(args), "result": pair[1]})
+        return {(one["method"], tuple(one["args"])): decoders.get(one["method"], lambda value: value)(one["result"]) for one in found}
+    return {"lists": lists, "answers": answers}
+
+
 class TrackerProxy:
     """The `ports.Tracker` of a repository whose `tracker` is `process:<name>`."""
+
+    def __getattr__(self, name):
+        if name in ("lists", "answers") and name in self.process.methods.get("tracker", ()):
+            return _listed(self, "tracker", {"task": _task, "queue": lambda found: [_entry(one) for one in found]})[name]
+        raise AttributeError(name)
 
     def __init__(self, process, statuses):
         self.process = process
         self.statuses = statuses        # {event: the tracker's status}; the guard reads it
+        self.raw = _Raw()               # {method: (what the caller got, the answer as the adapter gave it)} of this thread: what `answers` sends back
 
     def _call(self, method, decode=None, **params):
         result = self.process.call("tracker", method, params)
         try:
-            return result if decode is None else decode(result)
+            decoded = result if decode is None else decode(result)
+            self.raw[method] = (decoded, result)
+            return decoded
         except (KeyError, TypeError, ValueError) as error:
             raise self.process.fail("tracker", f"{method}: the answer cannot be used: {error}") from None
 
@@ -619,6 +667,12 @@ class HostProxy:
 
     def __init__(self, process):
         self.process = process
+        self.raw = _Raw()               # {method: (what the caller got, the answer as the adapter gave it)} of this thread: what `answers` sends back
+
+    def __getattr__(self, name):
+        if name in ("lists", "answers") and name in self.process.methods.get("host", ()):
+            return _listed(self, "host", {"pr_for_branch": lambda found: None if found is None else _pr(found), "pr": _pr})[name]
+        raise AttributeError(name)
 
     def supports(self):
         return frozenset(self.process.methods.get("host", ())) & frozenset(host_methods())
@@ -628,7 +682,9 @@ class HostProxy:
             raise self.process.fail("host", f"{method}: the adapter {self.process.name} does not support it", "unsupported")
         result = self.process.call("host", method, params)
         try:
-            return result if decode is None else decode(result)
+            decoded = result if decode is None else decode(result)
+            self.raw[method] = (decoded, result)
+            return decoded
         except (KeyError, TypeError, ValueError) as error:
             raise self.process.fail("host", f"{method}: the answer cannot be used: {error}") from None
 
@@ -643,6 +699,9 @@ class HostProxy:
 
     def merge(self, pr, head):
         return self._call("merge", pr=pr, head=head)
+
+    def close_pr(self, pr, note):
+        return self._call("close_pr", pr=pr, note=note)
 
     def retarget(self, pr, base):
         return self._call("retarget", pr=pr, base=base)

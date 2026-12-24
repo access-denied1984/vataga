@@ -494,7 +494,7 @@ def test_the_conflict_runs_of_a_moved_base_count_up_to_the_conflict_limit(name):
     assert plain(decision) == plain(Ask("base conflict: round limit", CONFLICT_LIMIT))
 
 
-# ---- the worker does its task whole: a `split` it answers anyway files nothing (ADR 0006)
+# ---- the worker does its task whole: a `split` it answers anyway files nothing
 
 from vataga.engine import run
 from tests.engine import test_qa_prompt as prompt
@@ -541,7 +541,7 @@ def test_a_worker_split_files_no_task_and_goes_to_the_owner(tmp_path, confirm):
 
 
 @pytest.mark.parametrize("workflow", ["task", "task local"])
-def test_a_worker_split_goes_to_the_configured_answering_role(tmp_path, workflow):
+def test_a_worker_split_is_no_question_and_goes_to_the_owner(tmp_path, workflow):
     config = '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
     loaded = prompt.load(tmp_path, config)
     world = base.World(tmp_path)
@@ -553,7 +553,7 @@ def test_a_worker_split_goes_to_the_configured_answering_role(tmp_path, workflow
     engine.workflow = SchemeFlow(loaded.scheme(base.REPOSITORY, workflow), settings.SettingsLive(loaded, base.REPOSITORY), False)
     engine.git.main_checkout, engine.git.checkout_busy = lambda: str(tmp_path), lambda target, folder: False
     drive_until(engine, lambda o: isinstance(o.decision, (Ask, Wait, End)))
-    assert [m["role"] for m in agent.started] == ["worker", "orchestrator"]
+    assert [m["role"] for m in agent.started] == ["worker"]      # only a question reaches the answering role
     assert getattr(world, "split_calls", []) == []
     assert inbox.open_ask(base.journal(tmp_path).read()) is not None
 

@@ -12,7 +12,7 @@ import pytest
 
 from vataga import shipped
 from vataga.engine import api, settings
-from vataga.engine.fleet import admission, channel, claims, clock, keys, replica, store
+from vataga.engine.fleet import channel, claims, clock, keys, replica, store
 from vataga.engine.fleet.ports import Hold
 
 
@@ -85,13 +85,6 @@ def test_poll_updates_snapshot_and_sent_at(server):
     assert row.poll_sent_at == "2030-01-01T00:00:00+00:00" and row.last_seen and row.capabilities == {"agents": ["claude"]}
     by = {r["name"]: r for r in owner(server, "/api/machines")[1]}
     assert by["beta"]["slots"] == {"free": 2, "total": 3} and by["beta"]["commit"] == "abc"
-
-
-def test_poll_renews_listed_leases(server):
-    token = joined(server)
-    lease = store.grant(server.state, "owner/app#1", "beta", (1, "alpha"))
-    hub(server, "/api/hub/poll", {"machine": "beta", "leases": ["owner/app#1"]}, token)
-    assert store.leases(server.state)["owner/app#1"].renewed != lease.renewed
 
 
 def test_poll_returns_pending_commands(server):
@@ -226,12 +219,11 @@ def test_stale_heartbeat_cannot_restore_a_revoked_token(server):
     stale = store.machines(server.state)["beta"]
     rejoin(server, "new")
     fresh = store.machines(server.state)["beta"]
-    lease = store.grant(server.state, "owner/app#1", "beta", (1, "alpha"))
     now = datetime.now(timezone.utc) + timedelta(seconds=5)
-    body = {"version": "old", "leases": ["owner/app#1"]}
+    body = {"version": "old"}
     assert channel.heartbeat(server.state, "beta", stale.token_sha256, body, now) is None
     assert store.machines(server.state)["beta"] == fresh
-    assert store.leases(server.state)["owner/app#1"] == lease and "beta" not in channel.SEEN
+    assert "beta" not in channel.SEEN
     assert hub(server, "/api/hub/poll", {"machine": "beta", **body}, "old") == (401, {"error": "refused"})
     assert store.machines(server.state)["beta"] == fresh
 
@@ -325,27 +317,6 @@ def test_claim_visible_while_ingest_paused(server, monkeypatch):
     pause.go.set()
     thread.join(10)
     assert found[0][0] == 200 and found[0][1]["acks"]["journal"] == {ONE: 3}
-
-
-def test_paused_poll_blocks_grant(server, monkeypatch):
-    token = joined(server)
-    pause, append = Pause(), replica.append
-
-    def paused(*args):
-        pause()
-        return append(*args)
-
-    monkeypatch.setattr(replica, "append", paused)
-    poll, _ = in_thread(server, token, sequenced(A, 1, {ONE: 120}, "{}\n"))
-    assert pause.reached.wait(10)
-    found = []
-    grant = threading.Thread(target=lambda: found.append(admission.grant_if_clear(server.state, ONE, "alpha", (1, "alpha"))),
-                             daemon=True)
-    grant.start()
-    grant.join(10)
-    assert found == [Hold("claimed by beta")] and replicated(server) == b""
-    pause.go.set()
-    poll.join(10)
 
 
 @pytest.mark.parametrize("change, field", [({"poll_seq": 0}, "poll_seq"), ({"runner_epoch": "x"}, "runner_epoch")])

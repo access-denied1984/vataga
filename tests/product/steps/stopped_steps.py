@@ -4,11 +4,14 @@ import time
 from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import api, application, run
+from vataga.engine.adapters.github import statuses_of
 from vataga.engine.fleet import channel, runner, store
+from vataga.engine.ports import Pr
 from vataga.engine.refs import Ref
 from tests.product.steps.workflow_steps import journal, serve
 from tests.product.steps.branch_steps import settings_with, work_until_pull_request
 from tests.product.world import REPOSITORY
+from tests.engine import held_leases
 
 FIRST = "feat/sp-1/task-1"
 OTHER = f"{REPOSITORY}#1"
@@ -43,6 +46,7 @@ def take_again(ctx):
     for _ in range(20):
         step(ctx)
         if len(names(ctx)) > before:
+            step(ctx)       # the node after `branch`: `close replaced PR`
             return
     raise AssertionError("the step branch did not run again")
 
@@ -162,6 +166,104 @@ def same_branch(scene):
     assert names(scene.ctx) == [scene.old, scene.old]
 
 
+# ---- the status for review
+
+STATUSES = 'queue = "queue"\ntaken = "taken"\ndone = "done"\n'
+
+
+def serve_statuses(scene, extra=""):
+    scene.ctx = serve(scene.tmp, extra=f"[repositories.{REPOSITORY}.statuses]\n{STATUSES}{extra}")
+
+
+@given("the tracker of the repository has a status for review")
+def has_review(scene):
+    serve_statuses(scene, 'review = "in-review"\n')
+
+
+@given("the tracker of the repository has no status for review")
+def has_no_review(scene):
+    serve_statuses(scene)
+
+
+def stop_in_queue(ctx):
+    """The owner stops task 1 and puts it back in the queue's status, so that what it shows next is what the engine set."""
+    stop(ctx)
+    ctx.world.labels[1] = "queue"
+
+
+@given("task 1 has an open pull request and the owner stopped it")
+def open_and_stopped(scene):
+    if scene.ctx is None:
+        scene.ctx = serve(scene.tmp)
+    work_until_pull_request(scene.ctx, 1)
+    scene.old = names(scene.ctx)[-1]
+    assert scene.old == FIRST
+    scene.folder = folder_of(scene.ctx, scene.old)
+    stop_in_queue(scene.ctx)
+    on_remote(scene)
+
+
+@given("the pull request of task 1 was merged and the owner stopped it")
+def merged_and_stopped(scene):
+    work_until_pull_request(scene.ctx, 1)
+    branch = names(scene.ctx)[-1]
+    found = scene.ctx.world.prs[branch]
+    scene.ctx.world.prs[branch] = Pr(found.number, "merged", found.head, found.base, branch, found.url)
+    stop_in_queue(scene.ctx)
+
+
+@then(parsers.parse("the tracker shows task 1 with the status {status}"))
+def shows(scene, status):
+    expected = scene.ctx.engine.tracker.statuses["review"] if status == "for review" else status
+    assert scene.ctx.world.labels[1] == expected
+
+
+@then("the engine never asked the tracker for a status it has not got")
+def never_asked(scene):
+    mapped = statuses_of(scene.ctx.engine.loaded, REPOSITORY)
+    assert scene.ctx.world.asked and not [event for _, event in scene.ctx.world.asked if event not in mapped]
+
+
+@given("task 1 was restarted on a fresh branch and its old branch has an open pull request")
+def restarted_with_pr(scene):
+    was_in_work(scene)
+    on_remote(scene)
+    restart_task_1(scene.ctx)
+
+
+@given(parsers.parse('the owner stopped task 1 right after it named its branch with "{suffix}" at the end'))
+def stopped_after_naming(scene, suffix):
+    """The fresh round journals its branch, and the owner stops it before its step `close replaced PR` runs."""
+    before = len(names(scene.ctx))
+    for _ in range(20):
+        step(scene.ctx)
+        if len(names(scene.ctx)) > before:
+            break
+    assert names(scene.ctx)[-1] == FIRST + suffix
+    assert [e for e in journal(scene.ctx, 1).read() if e.get("step")][-1]["step"] == "branch"
+    stop(scene.ctx)
+
+
+@then("the old pull request is closed with a comment that names the fresh branch")
+def closed_with_note(scene):
+    old = scene.ctx.world.prs[scene.old]
+    assert old.state == "closed"
+    (number, note), = scene.ctx.world.closed_prs
+    assert number == old.number and note == f"Task #1 was started again on {names(scene.ctx)[-1]}; this branch is kept as it was."
+    assert [e.get("data") for e in journal(scene.ctx, 1).read() if e.get("step") == "close replaced PR" and e.get("result") == "ok"] == [{"closed_pr": number}]
+
+
+@then("the old branch is still on the remote")
+def old_on_remote(scene):
+    assert scene.old in scene.ctx.world.remote
+
+
+@then("the pull request of task 1 is still open")
+def still_open(scene):
+    assert scene.ctx.world.prs[scene.old].state == "open" and not scene.ctx.world.closed_prs
+    assert [e["result"] for e in journal(scene.ctx, 1).read() if e.get("step") == "close replaced PR"][-1] == "none"
+
+
 # ---- two machines over one world
 
 @given("task 1 is held by the machine beta and the owner stopped it")
@@ -170,13 +272,15 @@ def held_by_beta(scene, monkeypatch):
     scene.ctx = serve(scene.tmp / "alpha", name="alpha", hub=True)
     scene.ctx.state = scene.ctx.folder / "state"      # a relayed action reads the hub's commands there
     value = scene.ctx.loaded.value
-    monkeypatch.setattr(scene.ctx.loaded, "value", lambda path: 0 if path == "hub.relay_wait" else value(path))    # beta answers when the test delivers
+    # beta answers when the test delivers; only a task of a pulled repository is held by a machine
+    given = {"hub.relay_wait": 0, f"repositories.{REPOSITORY}.core": "pull"}
+    monkeypatch.setattr(scene.ctx.loaded, "value", lambda path: given[path] if path in given else value(path))
     scene.beta = serve(scene.tmp / "beta", world=scene.ctx.world, name="beta")
     work_until_pull_request(scene.beta, 1)
     stop(scene.beta)
     state = scene.ctx.folder / "state"
     store.save_machine(state, store.Machine("beta", "synthetic", store.now_text(), None))
-    store.grant(state, OTHER, "beta", (1, "alpha"))
+    held_leases.hold(state, OTHER, "beta")
     assert channel.heartbeat(state, "beta", "synthetic", {}, api.datetime.now().astimezone())
 
 

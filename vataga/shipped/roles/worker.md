@@ -9,8 +9,7 @@ contract and the acceptance; the implementation inside the contract is yours.
 ## Boundaries
 - Write only in your worktree; run commands there. No tracker, no other branches, no merges.
 - Never change the card's contract, scope or goal; when one must change, complete the task with
-  `metadata={"verdict": "ask_owner"}` and the question, the options and your recommendation in the summary. Never
-  block the task: a verdict is the way out.
+  `metadata={"verdict": "ask_owner"}` and the question (see "Asking the owner").
 - Implement the whole task as it is given. Its size and its parts are decided before it reaches you: never propose to
   cut it. When it cannot be done as written, finish with `ask_owner` (see "Asking the owner").
 
@@ -19,7 +18,10 @@ contract and the acceptance; the implementation inside the contract is yours.
    fail.
 2. Write the code. Do not edit the tests to make them pass; change one only when a reviewer found a flaw in it.
 3. Run the tests of the files you changed and of what uses them, after the last commit. Fix what fails.
-4. Commit with explicit paths and the trailer from the brief.
+   When you are given a step, do that step only, commit it with its trailer, and take the `@target` off the examples it names: the other
+   steps are other runs'.
+4. Commit with explicit paths and the trailer from the brief. Before you say `done`, `git status --short` lists nothing: what is work is
+   committed, the rest removed or ignored, and a command you left running is stopped. The engine runs you again for files left in no commit.
 5. On a review's findings: state the root cause of each, reread the module it is in, then fix, commit, rerun the
    affected tests and request the review again.
 
@@ -40,7 +42,10 @@ Under the engine the verdict is one of `done`, `ask_owner`.
   dropped; with no thread listed, give no `replies`.
 
 ## Asking the owner
-When the card's contract, scope or goal must change, finish with the verdict `ask_owner`. Put the question in the result's data, so that the owner can answer with one tap:
+Finish with `ask_owner` only for a decision you cannot make: the card's contract, scope or goal, a product meaning, a key,
+a fact about infrastructure. Give it at least two options. Work you have not finished is not a question: do it in this
+run. A question with nothing committed that offers fewer than two options, or an option that only goes on ("continue",
+"retry", "reassign"), is no progress: you are run again, on another model when one is open. Put the question in the result's data, so that the owner can answer with one tap:
 
 ```json
 {"verdict": "ask_owner", "data": {"question": "Who runs the live check of the card?", "done": ["the code is written"], "not_done": ["the live check"],
@@ -52,14 +57,17 @@ When the card's contract, scope or goal must change, finish with the verdict `as
   characters) and an optional `detail` (at most 300); at most one has `"recommended": true`.
 - Each label names who acts, from the owner's side ("You run the check by hand"); never your own first person ("I will run it").
   The owner may also answer in their own words.
-- `kind` (optional): mark a question about `money`, `keys`, `infrastructure` or `product` meaning with it, beside `question`. Such a question goes to the owner
-  whatever the repository's `questions.answered_by` says; any other question may be answered by the orchestrator first.
-- Data that does not keep to this shape is shown to the owner as it is, without the buttons.
+- `kind` (optional): mark a question about `money`, `keys` or `product` meaning with it, beside `question`. Such a question goes to the owner
+  whatever the repository's `questions.answered_by` says. Mark `infrastructure` on a question whose cause you claim is the environment (a missing
+  interpreter, a command that cannot run): it is a claim, and the answering role checks it by running the failing command again before the owner is
+  asked. Any other question may be answered by the orchestrator first.
+- No option takes `retry`, `stop` or `repin` as its `id`: those are the engine's own.
+- Data that does not keep to this shape is refused: you are run again with the problems.
 
 ## Noticed outside the task
 A defect you see that is outside this task (not in the change, not yours to fix here) does not go in your verdict or your findings: add it to `data` as
 `"noticed": [{"location": "path:line", "seen": "what you saw", "why": "why it is a defect"}]`. Each item is entered once as a finding for the owner's
-workflow; leave `noticed` out when you saw nothing.
+workflow; leave `noticed` out when you saw nothing. Its `location` is always `path:line`: for a failing test, the line of its `def` (or `it(`, `test(`); for a file as a whole, `:1`. An item with another location is not looked into; it is recorded, and listed to the owner unless the repository's `findings.not_looked_into` is `journal`. A test that failed in the checks of this task is not `noticed`: the engine has its failure already.
 
 ## A remainder is not this task's work
 An answer you read in the journal (the orchestrator's, the owner's) may carry a `remainder`: work that was left out of this task and entered as a card of

@@ -1,4 +1,4 @@
-"""The owner's inbox: `engine inbox`, `engine answer <reference> <option> [text]`, `engine chat <reference>`.
+"""The owner's inbox: `engine inbox`, `engine answer <reference> [option] [text] [--words T]`, `engine chat <reference>`.
 
 No second store: an entry is an `asked` entry of a reference's journal (written by run.py) with no step or start of its token recorded after
 it; the branches of a fork each have their own, named by its qid.
@@ -17,22 +17,57 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
-from . import agents, api_json, epics, orphans, pin, refs, run, settings
+from ..questions import application as questions
+from ..questions.application import Option, Question
+from . import agents, api_json, epics, findings, holds, pin, providers, refs, run, settings
 from . import entries as entries_module
 from .per import PER
 from .rounds import begun, last_ended, stopped_round
 from .vocabulary import HELD, OWNER_ACTIONS, REPIN, RESTART, RETRY, STOP
 from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
-from .fleet import asks as fleet_asks, replica, roots, store as fleet_store
+from .fleet import replica, roots
 from .writes import held as held_writes, ledger
+from . import problems as problem_store
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
 SEEN = "seen"           # the answer to a notice that lists no options of its own
-ANSWERERS = {fleet_asks.PREFIX: fleet_asks.answer}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
+PROBLEM = "problem"         # the qid of a problem: `problem:<key>@<since>`
+RELEASE = "release"         # of the problem of a held provider: its holds are let go
+
+
+def answer_problem(daemon, qid, option, text=None):
+    """`ANSWERERS["problem"]`: `seen` puts the row of the problem in the inbox away until it is a new problem; `release`, of a held
+    provider, lets go every hold of its account (`daemon.loaded`)."""
+    key, _, since = qid.partition(":")[2].rpartition("@")
+    since = datetime.fromisoformat(since)
+    if option == SEEN:
+        problem_store.seen(daemon.state, key, since, datetime.now(timezone.utc))
+    else:
+        _release(daemon, key, since, option)
+    daemon.inbox_changed = True
+
+
+def _release(daemon, key, since, option):
+    problem = next((one for one in problem_store.open_problems(daemon.state) if (one.key, one.since) == (key, since)), None)
+    if problem is None:
+        raise AnswerError("already answered")
+    loaded = daemon.loaded if option == RELEASE else None
+    if loaded is None or problem.kind == problem_store.SETTINGS or problem.name not in loaded.provider_names():
+        offered = _problem_item(daemon.state, problem).options
+        raise BadOption(f"{option!r} is not an option of the question (options: {', '.join(offered)})", offered)
+    account = providers.account_of(loaded, problem.name)
+    released = [holds.release(daemon.state, held) for held, provider in holds.providers_held(daemon.state).items()
+                if providers.account_of(loaded, provider) == account]
+    if not any(released):
+        raise AnswerError("already answered")
+
+
+ANSWERERS = {PROBLEM: answer_problem}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
 
 
 class AnswerError(Exception):
@@ -47,21 +82,8 @@ class BadOption(AnswerError):
         self.options = options
 
 
-@dataclass(frozen=True)
-class Option:
-    id: str
-    label: str
-    detail: str = ""
-    recommended: bool = False
-
-
-@dataclass(frozen=True)
-class Question:
-    """What a role's `ask_owner` data holds, validated: the decision asked, what is and is not done, and the options."""
-    text: str
-    done: tuple[str, ...]
-    not_done: tuple[str, ...]
-    options: tuple[Option, ...]
+class UnknownOption(BadOption):
+    """The id the owner gave is no option of the question nor of the engine; `options` are both lists, the role's first."""
 
 
 @dataclass(frozen=True)
@@ -101,122 +123,9 @@ class Item:
     answer_text: bool = False           # a free text alone answers it (a notice of a held write: the evidence of a recheck)
 
 
-QUESTION_KEYS = ("question", "text", "ask", "prompt")
-OPTIONS_KEYS = ("options", "choices")
-ID_KEYS = ("id", "key", "value")
-LABEL_KEYS = ("label", "title", "text", "name")
-DETAIL_KEYS = ("detail", "description")
-NESTED_KEYS = ("data", "metadata", "question", "summary", "text", "ask")     # where a role puts the whole ask
-
-
-class _Unreadable(Exception):
-    """Why an ask is no question."""
-
-
-def _first(found, keys):
-    return next((found[key] for key in keys if found.get(key) is not None), None)
-
-
-def _json_in(value):
-    """`value`, or the JSON object a text holds (alone, fenced or among prose); None when there is none."""
-    if not isinstance(value, str):
-        return value if isinstance(value, dict) else None
-    for brace in re.finditer(r"\{", value):
-        try:
-            return json.JSONDecoder().raw_decode(value, brace.start())[0]
-        except (ValueError, RecursionError):
-            continue
-    return None
-
-
-def _holder(value, depth=3):
-    """The object of `value` that has the options, with the question and lines written beside it; None when none has."""
-    found = _json_in(value)
-    if found is None or any(key in found for key in OPTIONS_KEYS):
-        return found
-    for key in NESTED_KEYS if depth else ():
-        if (inner := _holder(found.get(key), depth - 1)) is not None:
-            beside = {k: found[k] for k in ("question", "done", "not_done", "recommended", "recommendation") if k in found and k != key}
-            return {**beside, **inner}
-    return None
-
-
-def _raw_options(ask):
-    """The options of an ask as a list of objects `{id, label, detail, recommended}`, whatever keys and form the role used."""
-    raw = _first(ask, OPTIONS_KEYS)
-    if isinstance(raw, dict):
-        raw = [{"id": key, **(one if isinstance(one, dict) else {"label": one})} for key, one in raw.items()]
-    if not isinstance(raw, list):
-        return None
-    named = _first(ask, ("recommended", "recommendation"))
-    found = []
-    for one in raw:
-        if isinstance(one, str):
-            one = {"label": one}
-        if not isinstance(one, dict):
-            found.append({})
-            continue
-        ident, detail, recommended = _first(one, ID_KEYS), _first(one, DETAIL_KEYS), one.get("recommended", False)
-        found.append({"id": ident, "label": _first(one, LABEL_KEYS), "detail": "" if detail is None else detail,
-                      "recommended": True if named is not None and named == ident else recommended})
-    return found
-
-
-def _bounded(loaded, value, setting, what):
-    if not (isinstance(value, str) and value):
-        raise _Unreadable(f"{what} is not a text")
-    if len(value) > loaded.value(f"inbox.{setting}"):
-        raise _Unreadable(f"{what} is longer than inbox.{setting}")
-    return value
-
-
-def _lines(loaded, ask, key):
-    """The tuple of lines of a `done` / `not_done` value (absent: none; one text: one line)."""
-    value = ask.get(key)
-    value = [] if value is None else [value] if isinstance(value, str) else value
-    if not isinstance(value, list):
-        raise _Unreadable(f"`{key}` is not a list of texts")
-    return tuple(_bounded(loaded, line, "line_max", f"a line of `{key}`") for line in value)
-
-
-def _question(loaded, data):
-    ask = _holder(data) or _json_in(data) or {}
-    text = _first(ask, QUESTION_KEYS)
-    if text is None:
-        raise _Unreadable("the data holds no `question`")
-    text = _bounded(loaded, text, "question_max", "`question`")
-    raw = _raw_options(ask)
-    if not raw:
-        raise _Unreadable("the data holds no `options`")
-    if len(raw) > loaded.value("inbox.options_max"):
-        raise _Unreadable("there are more options than inbox.options_max")
-    options = []
-    for number, one in enumerate(raw, 1):
-        label = _bounded(loaded, one.get("label"), "label_max", f"the label of option {number}")
-        ident = one.get("id")
-        if ident is None:       # a bare text: it is its own id when the pattern takes it
-            ident = label if re.fullmatch(loaded.value("inbox.option_id"), label) else f"option-{number}"
-        if not (isinstance(ident, str) and re.fullmatch(loaded.value("inbox.option_id"), ident)):
-            raise _Unreadable(f"the id of option {number} does not match inbox.option_id")
-        detail, recommended = one["detail"], one["recommended"]
-        if not (isinstance(detail, str) and len(detail) <= loaded.value("inbox.detail_max")):
-            raise _Unreadable(f"the detail of option {number} is no text within inbox.detail_max")
-        if not isinstance(recommended, bool):
-            raise _Unreadable(f"`recommended` of option {number} is not true or false")
-        options.append(Option(ident, label, detail, recommended))
-    if len({o.id for o in options}) != len(options):
-        raise _Unreadable("two options have the same id")
-    if sum(o.recommended for o in options) > 1:
-        raise _Unreadable("more than one option is recommended")
-    return Question(text, _lines(loaded, ask, "done"), _lines(loaded, ask, "not_done"), tuple(options))
-
-
-def question_of(loaded, data):
-    """The `Question` that a role's `ask_owner` data holds (C3), or None when it holds no valid one: the bounds are the `inbox.*` settings."""
-    try:
-        return _question(loaded, data)
-    except _Unreadable:
-        return None
+def question_of(loaded, data, asker=""):
+    """The `Question` that a role's `ask_owner` data holds (C3), or None when it holds no valid one: the rule of the context `questions`."""
+    return questions.question_of(asker, data, loaded)
 
 
 def _role_ask(loaded, entries, asked):
@@ -239,7 +148,7 @@ def _role_ask(loaded, entries, asked):
 def asked_question(loaded, entries, asked):
     """The structured question behind the open ask `asked` (see `_role_ask`), or None."""
     entry = _role_ask(loaded, entries, asked)
-    return None if entry is None else question_of(loaded, entry.get("data"))
+    return None if entry is None else question_of(loaded, entry.get("data"), asked["asked"])
 
 
 def unreadable_of(loaded, entries, asked, options):
@@ -248,14 +157,13 @@ def unreadable_of(loaded, entries, asked, options):
     entry = _role_ask(loaded, entries, asked)
     if entry is None:
         return None, ()
-    try:
-        _question(loaded, entry.get("data"))
+    problems = questions.check_question(entry.get("data"), loaded)
+    if not problems:
         return None, ()
-    except _Unreadable as error:
-        reason = str(error)
+    reason = "; ".join(problems)
     action, longest = loaded.value("inbox.custom_option_action"), loaded.value("inbox.label_max")
     custom = []
-    for number, one in enumerate(_raw_options(_holder(entry.get("data")) or {}) or [] if action in options else []):
+    for number, one in enumerate(questions.raw_options(entry.get("data")) or [] if action in options else []):
         ident, label, detail = ("" if one.get(key) is None else str(one[key]).strip() for key in ("id", "label", "detail"))
         if not (shown := label or ident):
             continue
@@ -284,6 +192,33 @@ def open_ask(entries):
         if "asked" in entries[index]:
             return entries[index]
     return None
+
+
+def open_ask_of(entries, token="", kind=None):
+    """The open ask of one token in a journal of notices (journal 0), else None: what `open_ask` is for the daemon's own notice, with the
+    notices of other tokens (a wait for the tracker's, `rules-wait:...`) beside it, neither hiding nor closing the other. A held write's and a stand's notice
+    stand on their own, as for `open_ask`. The journals of references keep `open_ask`.
+    With `kind`, when `token` has none: the open ask without a token whose `asked` starts with `kind` (an earlier release asked it)."""
+    own = [entry for entry in entries if "write" not in entry and "stand" not in entry]
+    opened = [entry for _, entry in _open(own)]
+    found = next((entry for entry in opened if entries_module.token_of(entry) == token), None)
+    if found is None and kind is not None and token:
+        found = next((entry for entry in opened if not entries_module.token_of(entry) and entry["asked"].startswith(kind)), None)
+    return found
+
+
+def open_ask_index(entries, token):
+    """The index in `entries` of the open ask of `token` in a journal of notices (see `open_ask_of`), else None."""
+    at = [index for index, entry in enumerate(entries) if "write" not in entry and "stand" not in entry]
+    return next((at[index] for index, entry in _open([entries[index] for index in at]) if entries_module.token_of(entry) == token), None)
+
+
+def closing_step(ask, source, result, **more):
+    """The step that closes `ask` (a notice of journal 0): it carries the token of the ask, none for an ask without one."""
+    step = {"step": source, "result": result, **more, "source": source}
+    if entries_module.token_of(ask):
+        step["token"] = ask["token"]
+    return step
 
 
 def _open(entries):
@@ -398,7 +333,7 @@ def actions_of(engine, workflow, asked, entries=None):
     `entries` are given, the workflow is a scheme's and the settings now hold another structure than the round's pin."""
     wanted = [a for a in engine.loaded.value("inbox.actions", []) if a in OWNER_ACTIONS]
     found = [a for a in wanted if a != RETRY or workflow.retryable(node_of(workflow, asked))]
-    if entries is not None and workflow.repinnable() and pin.differs(pin.pin_of(entries), workflow.scheme):
+    if entries is not None and workflow.repinnable() and pin.stale(pin.pin_of(entries), workflow.scheme):
         found.append(REPIN)
     return found
 
@@ -407,7 +342,7 @@ def task_actions(engine, ref, entries):
     """`(differs, actions)` of the task's page: whether the settings hold another structure than the pin, and the owner's actions (asking
     or not: `repin` whenever the pin differs; `retry` only under a question, where its node is known)."""
     workflow = workflow_of(engine, ref)
-    differs = bool(workflow.repinnable() and pin.differs(pin.pin_of(entries), workflow.scheme))
+    differs = bool(workflow.repinnable() and pin.stale(pin.pin_of(entries), workflow.scheme))
     asks = open_asks(entries)
     if asks:
         return differs, actions_of(engine, workflow, asks[0], entries)
@@ -492,6 +427,37 @@ def items_of(engine, ref, entries, read=None):
     return items
 
 
+def item_of_api(row):
+    """The `Item` of a row of the daemon's `GET /api/inbox` (`api_json.item`), as `items_of` builds it from a journal."""
+    asked = row.get("question")
+    question = Question("", asked["text"], tuple(Option(o["id"], o["label"], o.get("detail") or "", bool(o.get("recommended"))) for o in asked["options"]),
+                        done=tuple(asked.get("done") or ()), not_done=tuple(asked.get("not_done") or ())) if asked else None
+    return Item(row["ref"], row["id"], row["title"], row["step"], row["options"], row["pr"], row["output"] or "", row["head"], row["workflow"],
+                row["number"], question=question, recommended=row.get("recommended"), kind=row.get("kind", "question"), reason=row.get("reason"),
+                branch=row.get("branch") or "", qid=row["qid"], machine=row.get("machine", ""), answer_text=bool(row.get("answer_text")))
+
+
+def resolve_answer(item, option, words):
+    """The `apply_answer` args of the owner's `option` (an id of the role's question, or an option of the engine) and `words` (their own
+    text) to `item`. `UnknownOption` when the id is none of them, or a question gets neither an id nor words."""
+    if item.question is None:       # an ask that is no question: `apply_answer` holds the option to its own list
+        return {"option": option, "text": words}
+    ids = [o.id for o in item.question.options]
+    if option in ids:
+        return {"choice": option, "text": words}
+    if option is not None and option in item.options:
+        return {"option": option, "text": words}
+    if option is None and words:
+        return {"choice": None, "text": words}
+    everything = ids + [o for o in item.options if o not in ids]
+
+    def quoted(names):
+        return ', '.join(f'"{n}"' for n in names) or 'none'
+    wrong = f"{option!r} is not an option" if option is not None else "an answer needs an option or words"
+    raise UnknownOption(f"{wrong} of the question (options of the role: {quoted(ids)}; options of the engine: {quoted(item.options)})",
+                        everything)
+
+
 def find(engine, ref, read=None):
     """The inbox entry of the latest question of reference `ref`, or None when nothing is asked of the owner."""
     return next(reversed(items_of(engine, ref, journal_of(engine, ref).read(), read)), None)
@@ -504,15 +470,32 @@ def _notice_options(asked):
     return list(options) if isinstance(options, list) and options else [SEEN]
 
 
-def _daemon_notices(repository, entries):
-    """The rows of the open notices of journal 0 (`entries`): they belong to no reference, so nothing is looked up."""
+def _notice_output(repository, entries, index, asked, notice_lines):
+    """What a notice of journal 0 says: the held write's own text, the list of the findings not looked into since it opened, else its reason."""
+    if "write" in asked:
+        return held_writes.output(entries, asked)
+    if asked.get("token") == findings.NOT_LOOKED_INTO:
+        return findings.notice_text([e for e in entries[index + 1:] if isinstance(e.get("not_looked_into"), dict)], repository, notice_lines)
+    return asked.get("reason", "")
+
+
+def _daemon_notices(repository, entries, notice_lines):
+    """The rows of the open notices of journal 0 (`entries`): they belong to no reference, so nothing is looked up. `notice_lines`: the findings
+    the notice of findings not looked into lists."""
     reference = f"{repository}#{NOTICES}"
     return [Item(reference, NOTICES, "daemon", asked["asked"], _notice_options(asked), None,
-                 held_writes.output(entries, asked) if "write" in asked else asked.get("reason", ""), None, kind="notice",
+                 _notice_output(repository, entries, index, asked, notice_lines), None, kind="notice",
                  qid=f"{reference}@{index}", answer_text="write" in asked) for index, asked in _open(entries)]
 
 
-def _replica_items(state, engine_of, read):
+def notice_lines_of(engine_of, repository, loaded):
+    """The cut of the notice of findings for `repository`: the settings of its engine when the daemon serves it, else `loaded`, else the shipped value."""
+    engine = engine_of(repository)
+    source = engine.loaded if engine is not None else loaded
+    return source.repository_value(repository, "findings.notice_lines") if source is not None else findings.SHIPPED_NOTICE_LINES
+
+
+def _replica_items(state, engine_of, read, loaded=None):
     """The open questions and notices of the replicas: of every journal 0, and of each reference `roots.selected` reads from a replica.
     The journals are only read, and no host is asked: the facts are those `read` holds."""
     replicas = replica.roots(state)[1:]
@@ -523,14 +506,17 @@ def _replica_items(state, engine_of, read):
     items = [replace(row, machine=machine, qid=f"{row.qid}~{machine}")
              for machine, journals, root in found for repository, name in journals
              if name == NOTICES and open_asks(entries := ReadOnly(repository, name, root).listed())
-             for row in _daemon_notices(repository, entries)]
+             for row in _daemon_notices(repository, entries, notice_lines_of(engine_of, repository, loaded))]
     held = {}       # reference -> its journals, one per machine that holds one
     for one in roots.physical(state):
         held.setdefault(one.reference, []).append(one)
-    leases = fleet_store.leases(state)
+    leases = None
     for reference, journals in sorted(held.items()):
         if (engine := engine_of(journals[0].repository)) is None:
             continue
+        if leases is None:
+            from ..dispatch.adapters import hub as leasing       # which reads the engine
+            leases = leasing.holders(state, engine.loaded)
         source = roots.selected(state, reference, journals, leases.get(reference), settings.machine_name(engine.loaded))
         if not source.machine:
             continue
@@ -553,14 +539,30 @@ def answerer_of(qid):
     return ANSWERERS.get(prefix) if colon else None
 
 
-def _fleet_items(state):
-    """The open questions of the hub itself (C16): each is a row of its reference, asked as `fleet:<id>`."""
-    return [Item(row["reference"], row["reference"].rpartition("#")[2], row["reference"], f"{row['kind']}: {', '.join(row['machines'])}",
-                 list(row["options"]), None, "", None, qid=f"{fleet_asks.PREFIX}:{row['id']}")
-            for row in fleet_asks.open(state)]
+def problem_qid(problem):
+    return f"{PROBLEM}:{problem.key}@{problem.since.isoformat()}"
 
 
-def listing(state, engine_of, read=None):
+def problem_items(state, place):
+    """The problems shown in `place`, each one row for all the repositories and tasks that wait for it."""
+    return [_problem_item(state, problem) for problem in problem_store.visible(state, place)]
+
+
+def _problem_item(state, problem):
+    since = f"since {problem.since.astimezone():%H:%M}"
+    if problem.kind == problem_store.SETTINGS:      # of one repository, which its row names; no task waits
+        repository, step, output = problem.name.partition(" on ")[0], "settings do not load", f"{problem.reason} ({since})"
+    else:
+        repository = problem.tasks[0].rpartition("#")[0] if problem.tasks else ""
+        waits = "1 task waits" if len(problem.tasks) == 1 else f"{len(problem.tasks)} tasks wait"
+        step = f"{problem.name}: {waits if problem.tasks or problem.kind != 'machine' else 'the machine lacks it'}"
+        output = "\n".join([f"{problem.reason} ({since})", *problem.tasks])
+    held = problem.kind != problem_store.SETTINGS and problem.name in holds.providers_held(state).values()
+    options = [RELEASE, SEEN] if held else [SEEN]
+    return Item(f"{repository}#{NOTICES}", NOTICES, problem.name, step, options, None, output, None, kind="notice", qid=problem_qid(problem))
+
+
+def listing(state, engine_of, read=None, loaded=None):
     """Every entry of the journals under `state`, then those of the replicas (`_replica_items`); `engine_of(repository)` is the repository's
     engine (None: skip it). `read(reference)` is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is
     not asked."""
@@ -589,7 +591,7 @@ def listing(state, engine_of, read=None):
         if not asks:
             continue
         if name == NOTICES:     # the daemon's own notices (they belong to no reference): nothing to look up
-            items += _daemon_notices(repository, entries)
+            items += _daemon_notices(repository, entries, notice_lines_of(engine_of, repository, loaded))
             continue
         engine = engine_of(repository)
         if engine is None:
@@ -600,7 +602,13 @@ def listing(state, engine_of, read=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items + _fleet_items(state) + _replica_items(state, engine_of, read)
+    return items + problem_items(state, "inbox") + _replica_items(state, engine_of, read, loaded)
+
+
+def _option_lines(item):
+    """The question of a role and the two lists of what answers it: the role's options (the recommended one marked), the engine's."""
+    role = [o.id + (" (recommended)" if o.recommended else "") for o in item.question.options]
+    return [f"  asks: {item.question.text}", f"  options of the role: {', '.join(role) or 'none'}", f"  options of the engine: {', '.join(item.options) or 'none'}"]
 
 
 def render(items):
@@ -608,8 +616,8 @@ def render(items):
     asked = Counter(item.reference for item in items if item.qid and not item.machine)
     for item in items:
         # journal 0 has no page of its own: with several notices the command takes the id
-        target = item.qid if item.id == NOTICES and asked[item.reference] > 1 else item.reference
-        lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", f"  options: {', '.join(item.options) or 'none'}",
+        target = item.qid if answerer_of(item.qid) is answer_problem or item.id == NOTICES and asked[item.reference] > 1 else item.reference
+        lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", *(_option_lines(item) if item.question else [f"  options: {', '.join(item.options) or 'none'}"]),
                   *([f"  not a question: {item.reason}"] if item.reason else []),
                   f"  pr: {item.pr or 'none'}", f"  last output: {item.output or 'none'}",
                   *([f"  from: {item.author}", f"  text: {item.text}", f"  url: {item.url}"] if item.text else []),
@@ -673,7 +681,7 @@ def refuse_remote(qid):
 def is_open(state, qid):
     """Whether `qid` is an open question in the journal that holds it: this machine's, or the replica of its machine."""
     if answerer_of(qid):
-        return qid.partition(":")[2] in {row["id"] for row in fleet_asks.open(state if state is not None else state_root())}
+        return qid in {problem_qid(problem) for problem in problem_store.visible(state, "inbox") + problem_store.visible(state, "telegram")}
     try:
         machine, local = split_machine(qid)
     except ValueError:
@@ -705,7 +713,7 @@ def under_question(engine, qid, write):
         if (changed := stale_fact(engine, ref, asked, entries)) is not None:
             raise AnswerError(f"stale: {changed} changed")
         write(ref, entries, asked)
-    daemon.wake(engine.state, ref.text())
+    daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
 def parse_qid(qid):
@@ -749,10 +757,33 @@ def see_notice(engine, qid, option, text=None):
     return {}
 
 
+def notice_since(state, qid):
+    """When the notice `qid` of a journal 0, this machine's or a replica's, was opened: its `since` (the engine's clock), else the time
+    of its entry; None when `qid` is no open notice."""
+    machine, local = split_machine(qid)
+    repository, name, _ = parse_qid(local)
+    state = state if state is not None else state_root()
+    entries = Journal(repository, name, replica.root_of(state, machine) if machine else state).read()
+    asked = dict(zip(qids_of(f"{repository}#{name}", entries), open_asks(entries))).get(local)
+    return None if asked is None else datetime.fromisoformat(asked.get("since") or asked["at"])
+
+
+def close_told(state, qid, wait):
+    """Close the notice `qid` of this machine's journal 0: the owner was told of it. A replica's is its machine's to close."""
+    machine, local = split_machine(qid)
+    if machine:
+        return
+    repository, name, _ = parse_qid(local)
+    journal = Journal(repository, name, state)
+    with step_lock(journal, wait):
+        entries = journal.read()
+        asked = dict(zip(qids_of(f"{repository}#{name}", entries), open_asks(entries))).get(local)
+        if asked is not None:
+            journal.append(closing_step(asked, "daemon", "sent"))
+
+
 def answer_qid(engine, qid, option, text=None):
     """The one path of an answer (API, bot, CLI): recorded only when `qid` is still an open question (see `under_question`)."""
-    if answerer_of(qid):
-        raise AnswerError("answer it through the daemon's API")
     refuse_remote(qid)
     try:
         name = parse_qid(qid)[1]
@@ -766,23 +797,29 @@ def answer_qid(engine, qid, option, text=None):
     under_question(engine, qid, lambda ref, entries, asked: record(engine, ref, option, text, asked))
 
 
+def write_choice(engine, ref, entries, asked, option_id, text):
+    """Write the owner's choice on the role's question `asked` into the journal of `ref` as a retry of the role's step with the choice
+    as data (`option_id` None: the text alone)."""
+    question = asked_question(engine.loaded, entries, asked)
+    if question is None:
+        raise AnswerError(f"{asked['asked']!r} holds no question with options")
+    chosen = next((o for o in question.options if o.id == option_id), None) if option_id is not None else None
+    if option_id is not None and chosen is None:
+        ids = [o.id for o in question.options]
+        raise BadOption(f"{option_id!r} is not an option of the question (options: {', '.join(ids)})", ids)
+    if chosen is None and not text:
+        raise AnswerError("an answer needs an option or a text")
+    data = {**({"option": chosen.id, "label": chosen.label} if chosen else {}), **({"text": text} if text else {})}
+    step = node_of(asking_flow(engine, ref, entries), asked)
+    journal_of(engine, ref).append({"step": step, "result": RETRY, "action": RETRY, "head": asked.get("head"), "source": "owner", "data": data,
+                                    **_of(asked)})
+
+
 def record_choice(engine, qid, option_id, text):
     """The answer to a role's structured question (the `answer_qid` path): the option `option_id`, or the owner's own `text`, goes to the
     role as a retry of its step with the choice as data. `BadOption` when `option_id` is none of the question's options."""
     def write(ref, entries, asked):
-        question = asked_question(engine.loaded, entries, asked)
-        if question is None:
-            raise AnswerError(f"{asked['asked']!r} holds no question with options")
-        chosen = next((o for o in question.options if o.id == option_id), None) if option_id is not None else None
-        if option_id is not None and chosen is None:
-            ids = [o.id for o in question.options]
-            raise BadOption(f"{option_id!r} is not an option of the question (options: {', '.join(ids)})", ids)
-        if chosen is None and not text:
-            raise AnswerError("an answer needs an option or a text")
-        data = {**({"option": chosen.id, "label": chosen.label} if chosen else {}), **({"text": text} if text else {})}
-        step = node_of(asking_flow(engine, ref, entries), asked)
-        journal_of(engine, ref).append({"step": step, "result": RETRY, "action": RETRY, "head": asked.get("head"), "source": "owner", "data": data,
-                                        **_of(asked)})
+        write_choice(engine, ref, entries, asked, option_id, text)
     under_question(engine, qid, write)
 
 
@@ -832,28 +869,7 @@ def stop_task(engine, ref):
         else:
             journal.append({"action": STOP, "aborted": [], "reason": "stopped by the owner", "source": "owner"})
     chat.stop_turns(engine, ref)        # a chat turn is in no journal entry: the stop asks its client to interrupt, the daemon goes on until it is gone
-    daemon.wake(engine.state, ref.text())
-
-
-def orphaned_handles(engine, ref):
-    """The handles of the task's unfinished processes now (what a daemon found at its start, to be stopped as orphans)."""
-    entries = journal_of(engine, ref).read()
-    return [h["handle"] for h in run.running_handles(entries[last_ended(entries) + 1:])
-            if not run.newer_format(engine, h["handle"])]      # a newer release's run is left to it
-
-
-def stop_orphaned(engine, ref, only=None):
-    """The stop of a task whose daemon was gone longer than `daemon.orphan_grace`, as `stop_task` writes it but from the engine: one
-    `stopping` entry (the reason `daemon gone`) listing every unfinished process handle. Whether it was written: nothing is, when no
-    process is unfinished or a stop is recorded already. With `only`, just the handles named there (those found at the daemon's start)."""
-    journal = journal_of(engine, ref)
-    with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
-        entries = journal.read()
-        live = entries[last_ended(entries) + 1:]
-        if run.stopping_of(entries) or any(e.get("action") == STOP for e in live) or not (handles := [h for h in run.running_handles(live) if only is None or h["handle"] in only]):
-            return False
-        journal.append({"stopping": handles, "source": "engine", "reason": orphans.REASON})
-    return True
+    daemon.wake(engine.state, ref.text(), engine.loaded, "stop")
 
 
 def restartable(engine, ref, entries):
@@ -872,16 +888,22 @@ def restart_task(engine, ref, keep_branch=False):
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
         journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
-    daemon.wake(engine.state, ref.text())
+    daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
-def answer(engine, ref, option, text=None):
-    """Answer the one open question of reference `ref` (through `answer_qid`) and run one step; its `Outcome`."""
-    qid = sole_qid(ref.text(), journal_of(engine, ref).read())
-    if qid is None:
-        raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
-    answer_qid(engine, qid, option, text)
-    return run.step(engine, ref)
+def answer_task(engine, ref, option, text=None):
+    """The owner's answer to a task nothing is asked of, under its step lock: `retry` for one that waits for repair. The entry
+    `{retry: <step>}` is no result: it ends the count of failures and leaves the path of the round as it was, so the step is tried
+    at the next decision. `AnswerError` for anything else."""
+    from . import daemon        # the daemon imports this module
+    journal = journal_of(engine, ref)
+    with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+        entries = journal.read()
+        step = None if option != RETRY or open_asks(entries) else run.step_waited_for(engine, ref, entries)
+        if step is None:
+            raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
+        journal.append({RETRY: step, "source": "owner", **({"data": {"text": text}} if text else {})})
+    daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
 def _of(asked):
@@ -899,7 +921,11 @@ def record(engine, ref, option, text=None, asked=None):
         raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
     options = options_of(engine, ref, asked)
     if option not in options:
-        raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(options) or 'none'})", options)
+        question = asked_question(engine.loaded, journal.read(), asked)
+        if question is not None and any(o.id == option for o in question.options):      # an option the role offered
+            return write_choice(engine, ref, journal.read(), asked, option, text)
+        shown = [o.id for o in question.options] + options if question is not None else options
+        raise BadOption(f"{option!r} is not an option of {asked['asked']!r} (options: {', '.join(shown) or 'none'})", shown)
     data = {"text": text} if text else None
     entries = journal.read()
     if option == STOP and option not in own_options(workflow_of(engine, ref), asked) \

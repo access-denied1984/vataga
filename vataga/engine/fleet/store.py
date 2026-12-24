@@ -1,4 +1,4 @@
-"""The hub's store (C4): machines, leases, the term, join codes, commands and their results.
+"""The hub's store (C4): machines, the number of the grants, the term, join codes, commands and their results.
 
 Files under `<state>/fleet/`, one JSON file per kind, each written atomically (a temporary file in the same folder,
 then `os.replace`) while `<state>/fleet/.lock` is held with `fcntl.flock`. A crash leaves the old file whole.
@@ -40,19 +40,7 @@ class Machine:
     capabilities: dict = field(default_factory=dict)
     poll_sent_at: str | None = None
     running: dict = field(default_factory=dict)      # {account: runs in flight} of the latest poll
-    ahead: dict = field(default_factory=dict)        # {reference: {"count", "at"}}: commits not on the remote (C15)
-
-
-@dataclass(frozen=True)
-class Lease:
-    reference: str
-    machine: str
-    term: tuple[int, str]
-    since: str
-    renewed: str
-    releasing: str | None = None
-    id: str = ""                    # "" and seq 0: a row written before leases carried them
-    seq: int = 0
+    problems: list = field(default_factory=list)     # the open problems of the latest poll, as reported
 
 
 @dataclass(frozen=True)
@@ -70,15 +58,6 @@ class Result:
     outcome: str
     detail: dict
     at: str
-
-
-class LeaseTaken(Exception):
-    """The reference is leased to another machine."""
-
-    def __init__(self, reference, holder):
-        super().__init__(f"{reference} is leased to {holder}")
-        self.reference = reference
-        self.holder = holder
 
 
 def folder(state):
@@ -123,14 +102,6 @@ def now_text():
 def make(kind, row):
     known = {item.name for item in fields(kind)}
     return kind(**{key: value for key, value in row.items() if key in known})
-
-
-def lease_of(row):
-    return make(Lease, {**row, "term": tuple(row["term"])})
-
-
-def lease_row(lease):
-    return {**asdict(lease), "term": list(lease.term)}
 
 
 # machines
@@ -187,65 +158,18 @@ def by_token(state, token: str) -> Machine | None:
     return found
 
 
-# leases
+# the number of a grant
 
-def leases(state) -> dict[str, Lease]:
+def take_seq(root) -> int:
+    """The next number of a grant, under the store's lock: it lives outside the core's store, so it rises across a lost one."""
+    seq = read(root, "lease-seq.json", {"next": 1})["next"]
+    write(root, "lease-seq.json", {"next": seq + 1})       # first: a crash leaves a gap, never a number used twice
+    return seq
+
+
+def next_seq(state) -> int:
     with locked(state) as root:
-        return {reference: lease_of(row) for reference, row in read(root, "leases.json", {}).items()}
-
-
-def grant(state, reference, machine, term) -> Lease:
-    with locked(state) as root:
-        rows = read(root, "leases.json", {})
-        held = rows.get(reference)
-        if held is not None:
-            if held["machine"] != machine:
-                raise LeaseTaken(reference, held["machine"])
-            return lease_of(held)
-        seq = read(root, "lease-seq.json", {"next": 1})["next"]
-        write(root, "lease-seq.json", {"next": seq + 1})       # first: a crash leaves a gap, never a number used twice
-        at = now_text()
-        lease = Lease(reference, machine, tuple(term), at, at, id=uuid.uuid4().hex, seq=seq)
-        rows[reference] = lease_row(lease)
-        write(root, "leases.json", rows)
-        return lease
-
-
-def renew(state, machine, references, at) -> None:
-    with locked(state) as root:
-        rows = read(root, "leases.json", {})
-        changed = False
-        for reference in references:
-            row = rows.get(reference)
-            if row is not None and row["machine"] == machine:
-                row["renewed"] = at
-                changed = True
-        if changed:
-            write(root, "leases.json", rows)
-
-
-def set_lease(state, lease: Lease) -> None:
-    with locked(state) as root:
-        rows = read(root, "leases.json", {})
-        rows[lease.reference] = lease_row(lease)
-        write(root, "leases.json", rows)
-
-
-def generation(lease: Lease | None) -> tuple[int, str, int]:
-    """Which grant this is: the hub's term and the lease's number; `(0, "", 0)` for no lease."""
-    return (0, "", 0) if lease is None else (*lease.term, lease.seq)
-
-
-def drop_lease(state, reference, holder: str | None = None) -> Lease | None:
-    """Drop the lease; with `holder`, only when that machine holds it."""
-    with locked(state) as root:
-        rows = read(root, "leases.json", {})
-        row = rows.get(reference)
-        if row is None or holder is not None and row["machine"] != holder:
-            return None
-        del rows[reference]
-        write(root, "leases.json", rows)
-        return lease_of(row)
+        return take_seq(root)
 
 
 # term

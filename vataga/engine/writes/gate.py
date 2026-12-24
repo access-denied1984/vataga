@@ -13,6 +13,7 @@ from typing import Protocol
 
 from ...adapters.github.git_tools import git as run_git
 from .. import guard, ports
+from ...intake.domain.budget import RateLimited
 from . import context, ledger, legacy, scopes
 
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
@@ -119,6 +120,10 @@ class _Gate:
         self.repository, self.writer, self.resolve = repository, writer, resolve
 
     def write(self, port, method, inner, *args, **kwargs):
+        with context.calling():     # the gate's own reads and the adapter's are spent as writes
+            return self._write(port, method, inner, *args, **kwargs)
+
+    def _write(self, port, method, inner, *args, **kwargs):
         signature = inspect.signature(getattr(PORTS[port], method))
         call = signature.bind(None, *args, **kwargs)
         full = signature.bind(None, *args, **kwargs)
@@ -129,6 +134,7 @@ class _Gate:
         reference, generation, step = context.current()
         op = scopes.op_of(self.repository, reference, step, context.next_ordinal(), port, method, given, generation, self.resolve)
         spec = scopes.WRITES[(port, method)]
+        context.touch(op.scopes)
         if spec.body == "tasks":
             call.arguments["tasks"] = [{**task, "body": _marked(task.get("body", ""), op.id)} for task in given["tasks"]]
         elif spec.body is not None:
@@ -146,10 +152,16 @@ class _Gate:
             raise WriteRefused(answer.reason)
         if op.detail.get("before_event") is not None:
             self._still_last(op)
+        context.mark_sent()
         try:
             result = inner(*call.args[1:], **call.kwargs)
+        except RateLimited:         # the budget refused a request: before the call's first change nothing is written, after it part of the write may be
+            if context.call_changes() == 0:
+                self.writer.settle(self.repository, op.id, "failed", None)
+            raise
         except Exception as error:
-            if isinstance(error, NOTHING_WRITTEN) or getattr(error, "write", None) == "none":
+            refused_after_change = getattr(error, "rate_limited_until", None) is not None and context.call_changes() > 0
+            if not refused_after_change and (isinstance(error, NOTHING_WRITTEN) or getattr(error, "write", None) == "none"):
                 self.writer.settle(self.repository, op.id, "failed", None)
             raise
         self.writer.settle(self.repository, op.id, "done", _recorded(result))

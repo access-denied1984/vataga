@@ -12,7 +12,7 @@ def test_linear_builds_a_scheme_that_passes_scheme_check():
     built = schemes.linear("w", ("take task", "branch", "worker", "owner yes on push", "push"),
                            per={"commit": ("push",)}, on={"push: moved": "worker"}, again_when="head")
     assert isinstance(built, Scheme) and built.start == "take task"
-    problems = [p for p in scheme_check.check(built, settings.SettingsLive(LOADED, REPOSITORY)) if p.level == "error"]
+    problems = [p for p in scheme_check.check(built, settings.SettingsLive(LOADED, REPOSITORY)) if p.level == "error" and p.key != "interrupts"]      # no failure interrupt: test_scheme_check.py
     assert problems == [], problems
     assert built.nodes["push"].per == ("commit",) and built.again_when == "head"
     assert [(e.from_, e.to) for e in built.edges if e.when == "result == 'moved'"] == [("push", "worker")]
@@ -43,5 +43,5 @@ def test_cut_takes_gates_nodes_and_interrupts_from_the_shipped_scheme():
     assert [(e.from_, e.to) for e in built.edges if e.when == "passed()"][0] == ("merge base", "checkout gate")      # the chain runs through the gate
     assert [e.to for e in built.edges_from("checkout gate")] == ["merge locally"]
     assert [i.id for i in built.interrupts if i.id == "blocked"] == ["blocked"]
-    problems = [p for p in scheme_check.check(built, settings.SettingsLive(LOADED, REPOSITORY)) if p.level == "error"]
+    problems = [p for p in scheme_check.check(built, settings.SettingsLive(LOADED, REPOSITORY)) if p.level == "error" and p.key != "interrupts"]      # no failure interrupt: test_scheme_check.py
     assert problems == [], problems

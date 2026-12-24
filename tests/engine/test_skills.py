@@ -5,7 +5,7 @@ import json
 import pytest
 
 from vataga import cli
-from vataga.engine import describe, settings, skills
+from vataga.engine import describe, problems, settings, skills
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 
@@ -37,10 +37,18 @@ def settings_with(tmp_path, extra="", installed=("test-driven-development", "sys
     return settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
 
 
+def lacks(tmp_path):
+    """The one problem of the machine, which no question of the task repeats."""
+    assert not [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
+    [problem] = problems.open_problems(tmp_path / "state")
+    assert (problem.key, problem.kind, problem.waiting) == ("need:skills", "machine", (f"{REPOSITORY}#{NUMBER}",))
+    return problem.reason
+
+
 def worker_prompt(tmp_path, loaded):
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 4)
+    drive(engine, 5)
     return world, agent, engine
 
 
@@ -53,7 +61,7 @@ def test_a_worker_with_the_shipped_skills_is_told_to_load_the_three(tmp_path):
 
 def test_the_reviewer_is_given_no_skill(tmp_path):
     world, agent, engine = worker_prompt(tmp_path, settings_with(tmp_path))
-    drive(engine, 3)                                    # the worker's result, its push, the reviewer starts
+    drive(engine, 4)                                    # the worker's result, its push, the reviewer starts
     assert agent.started[1]["role"] == "reviewer"
     assert "working practices" not in agent.started[1]["prompt"].lower()
 
@@ -78,27 +86,26 @@ def test_a_role_with_no_skills_gets_no_lines(tmp_path):
     assert len(agent.started) == 1 and "working practices" not in agent.started[0]["prompt"].lower()
 
 
-def test_a_missing_skill_starts_no_agent_and_names_it_in_the_inbox(tmp_path):
+def test_a_missing_skill_starts_no_agent_and_the_task_waits_for_the_need(tmp_path):
     loaded = settings_with(tmp_path, installed=("test-driven-development",))
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     outcome = engine_step(engine)
     assert outcome.decision == Wait("worker") and agent.started == []
-    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
-    assert len(asked) == 1 and asked[0]["asked"] == "worker: missing skills"
-    assert "systematic-debugging" in asked[0]["reason"] and "verification-before-completion" in asked[0]["reason"]
-    assert "test-driven-development" not in asked[0]["reason"].split("Install")[0]
-    assert "claude plugin install superpowers@claude-plugins-official" in asked[0]["reason"]
+    reason = lacks(tmp_path)
+    assert "systematic-debugging" in reason and "verification-before-completion" in reason
+    assert "test-driven-development" not in reason.split("Install")[0]
+    assert "claude plugin install superpowers@claude-plugins-official" in reason
     engine_step(engine)
-    assert len([e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]) == 1   # asked once
+    assert len([e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if e.get("waiting_for") == "machine"]) == 1
 
 
 def test_the_step_starts_once_the_skills_are_installed(tmp_path):
     loaded = settings_with(tmp_path, installed=())
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     assert engine_step(engine).decision == Wait("worker")
     install("claude", WORKER)
     engine_step(engine)
@@ -129,10 +136,10 @@ def test_skill_missing_named_with_install_hint(tmp_path):
     loaded = settings_with(tmp_path, installed=("test-driven-development",))
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     engine_step(engine)
-    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
-    assert "systematic-debugging" in asked[0]["reason"] and "Install: claude plugin install" in asked[0]["reason"]
+    reason = lacks(tmp_path)
+    assert "systematic-debugging" in reason and "Install: claude plugin install" in reason
 
 
 def test_describe_failure_reason_shown(tmp_path):
@@ -143,10 +150,9 @@ def test_describe_failure_reason_shown(tmp_path):
     assert port.ready("claude", WORKER, {}) == WORKER
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     engine_step(engine)
-    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
-    assert agent.started == [] and "the client printed no system/init" in asked[0]["reason"]
+    assert agent.started == [] and "the client printed no system/init" in lacks(tmp_path)
 
 
 def test_dirs_key_refused(tmp_path):
@@ -171,7 +177,7 @@ def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
 
 
 def test_role_probe_reports_from_describe(tmp_path, monkeypatch, capsys):
-    client = claude_client.install(tmp_path, monkeypatch, {"verdict": "disproved", "data": {}})
+    client = claude_client.install(tmp_path, monkeypatch, {"verdict": "disproved", "data": {"reason": "r"}})
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr("vataga.engine.processes.STATE", tmp_path / "state")
     install("claude", ["superpowers:systematic-debugging"])
@@ -191,10 +197,9 @@ def test_transient_listing_failure_is_reported_once(tmp_path, monkeypatch):
     monkeypatch.setattr(describe, "of", lambda *args: next(answers))
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 3)
+    drive(engine, 4)
     engine_step(engine)
-    asked = [e for e in Journal(REPOSITORY, NUMBER, tmp_path / "state").read() if "asked" in e]
-    assert "temporary listing failure" in asked[0]["reason"]
+    assert "temporary listing failure" in lacks(tmp_path)
 
 
 def test_empty_skills_do_not_query_client(tmp_path, monkeypatch):
@@ -206,7 +211,7 @@ def test_empty_skills_do_not_query_client(tmp_path, monkeypatch):
     assert probe.report_skills("worker", "claude:sonnet", loaded)[0].endswith("none")
     world, agent, engine = build(tmp_path, SCRIPT)
     engine.loaded = loaded
-    drive(engine, 4)
+    drive(engine, 5)
     assert agent.started
 
 

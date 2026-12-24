@@ -187,7 +187,7 @@ def reference_of(args):
     from .engine import refs, settings
     repository = args.reference.rpartition("#")[0]
     try:
-        loaded = settings.load(repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True)
         return loaded, refs.parse(loaded, args.reference)
     except (settings.SettingsError, ValueError) as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -267,34 +267,60 @@ def engine_of(args):
 
 
 def run_engine_answer(args):
-    """`engine answer <reference> <option> [text]`: the owner's answer to the question of the reference, then one step."""
+    """`engine answer <reference> [option] [text] [--words T]`: the owner's answer to the question of the reference, then one step.
+    An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer.
+    With nothing asked, `retry` tries a task that waits for repair at once."""
+    from types import SimpleNamespace
     from .engine import inbox, run as engine_run, settings
     from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
     try:
+        if inbox.answerer_of(args.reference) is inbox.answer_problem:      # its id names no repository
+            if args.option is None:
+                raise inbox.AnswerError(f"say which option answers {args.reference}")
+            loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True) if args.option == inbox.RELEASE else None
+            inbox.answer_problem(SimpleNamespace(state=None, loaded=loaded, inbox_changed=False), args.reference, args.option)
+            print(f"answered {args.reference}")
+            return 0
         repository, _, name = args.reference.rpartition("#")
         if repository and name.partition("@")[0] == NOTICES:      # journal 0 is no reference: `#0`, or a notice's id
-            loaded = settings.load(repository, args.config, shipped=shipped.DIR)
-            engine = engine_run.connect(loaded, repository)
+            try:
+                engine = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True), repository)
+            except settings.SettingsError as error:
+                if not settings.of_workflows(error, repository):
+                    raise
+                # its workflows do not load: the notice that says so is still answered
+                from .engine import daemon
+                loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
+                settings.require_handed_over(loaded, repository)
+                engine = daemon.without_host(repository, None, loaded)
             journal = Journal(repository, NOTICES, engine.state)
             qid = args.reference if "@" in args.reference else inbox.sole_qid(args.reference, journal.read())
             if qid is None:
                 raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-            found = inbox.apply_answer(engine, qid, {"option": args.option, "text": args.text})
+            if args.option is None:
+                raise inbox.AnswerError(f"say which option answers {args.reference}")
+            found = inbox.apply_answer(engine, qid, {"option": args.option, "text": args.words or args.text})
             print({True: "settled", False: "still open", None: f"answered {args.reference}"}[found.get("settled")])
             return 0
         engine, ref = engine_of(args)
         if engine is None:
             return 2
         from .engine import daemon
-        if daemon.running(engine.state):        # the daemon moves the task on, under its queue
-            qid = inbox.sole_qid(ref.text(), inbox.journal_of(engine, ref).read())
-            if qid is None:
+        qid = inbox.sole_qid(ref.text(), inbox.journal_of(engine, ref).read())
+        if qid is None:     # nothing is asked: a task that waits for repair still takes `retry`
+            inbox.answer_task(engine, ref, args.option, args.words or args.text)
+        else:
+            entries = inbox.journal_of(engine, ref).read()
+            # the item is built from the journal alone: a `read` that finds nothing keeps the answer off the tracker and the code host
+            asked = next((i for i in inbox.items_of(engine, ref, entries, read=lambda _: None) if i.qid == qid), None)
+            if asked is None:
                 raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
-            inbox.answer_qid(engine, qid, args.option, args.text)
+            inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
+        if daemon.running(engine.state):        # the daemon moves the task on, under its queue
             print(f"answered {args.reference}: the daemon moves it on")
         else:
-            print(engine_run.render(inbox.answer(engine, ref, args.option, args.text)))
+            print(engine_run.render(engine_run.step(engine, ref)))
     except inbox.AnswerError as error:
         print(f"engine: {error}", file=sys.stderr)
         return 2
@@ -309,10 +335,10 @@ def run_engine_finding(args):
     from .engine import findings, run as engine_run, settings
     from .ports.tracker import TrackerError
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         finding = findings.make(args.location, args.seen, args.why)
         findings.workflow_of(loaded, args.repository)      # refused before anything is connected
-        ref, entered = findings.enter(engine_run.connect(loaded, args.repository), finding)
+        ref, entered = findings.enter(engine_run.connect(loaded, args.repository), finding, by_owner=True)
     except ValueError as error:
         print(f"engine: {error}", file=sys.stderr)
         return 2
@@ -378,7 +404,7 @@ def run_engine_runtime(args):
     from datetime import datetime, timedelta, timezone
     from .engine import runtimes, settings
     from .engine.journal import state_root
-    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+    loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
     if args.provider not in loaded.names("providers") or loaded.value(f"providers.{args.provider}.kind") != "local":
         print(f"engine: {args.provider!r} is not a local provider of the settings", file=sys.stderr)
         return 2
@@ -522,7 +548,7 @@ def run_engine_funnel(args):
     """`engine funnel on|off|status`: the Tailscale Funnel in front of the public listener."""
     from .engine import funnel, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         command = funnel.argv(args.funnel_action, loaded)
         done = funnel.execute(command)
     except (settings.SettingsError, OSError, subprocess.SubprocessError) as error:
@@ -542,7 +568,7 @@ def run_engine_adapter(args):
     """`engine adapter check <name> --repository <r>`: every method of the ports the adapter serves, one line each (exit 1 on a failure)."""
     from .engine import adapter_check, settings
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         lines = adapter_check.check(loaded, args.name, args.repository, args.task, args.pr, args.write)
     except adapter_check.Refused as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -556,7 +582,7 @@ def run_engine_tools(args):
     """`engine tools check`: one line per adapter and tool, `ready` or `not ready: <install>` (exit 1 when one is not ready)."""
     from .engine import journal, settings, tools
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
     except settings.SettingsError as error:
         print(f"engine: {error}", file=sys.stderr)
         return 2
@@ -576,7 +602,7 @@ def run_engine_webhook(args):
     from .engine import machine_file, settings, webhooks
     from .engine.adapters import github
     try:
-        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+        loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
         provider = webhooks.provider_of(loaded, args.repository)
         if provider is None:
             print(f"engine: repositories.{args.repository}.code_host is {loaded.repository_value(args.repository, 'code_host')!r}, which has no webhooks",
@@ -619,7 +645,7 @@ def run_machine_join(args):
     from .engine import machine_file, settings
     url = args.hub_url.rstrip("/")
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         if loaded.value("hub.url"):
             print(f"machine: this machine already joined {loaded.value('hub.url')}: remove hub.url from its engine.toml first", file=sys.stderr)
             return 1
@@ -668,7 +694,7 @@ def run_hub_promote(args):
     """`hub promote`: this runner becomes the hub with a higher term (the local daemon does it, then restarts)."""
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         answer = api.ask_local(loaded, "/api/hub/promote", {})
     except (settings.SettingsError, api.LocalRefused, OSError) as error:
         print(f"hub: {error}", file=sys.stderr)
@@ -682,7 +708,7 @@ def run_hub_status(args):
     from .engine import journal, settings
     from .engine.fleet import kind, runner, store
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         state = journal.state_root()
     except (settings.SettingsError, OSError) as error:
         print(f"hub: {error}", file=sys.stderr)
@@ -700,7 +726,7 @@ def run_machine_list(args):
     """`machine list`: the machines the local daemon (a hub) knows, from its local API."""
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         rows = api.ask_local(loaded, "/api/machines")
     except (settings.SettingsError, OSError) as error:
         print(f"machine: {error}", file=sys.stderr)
@@ -717,7 +743,7 @@ def run_machine_switch(args):
     from urllib.parse import quote
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         version = api.ask_local(loaded, "/api/settings")["version"]
         path = f"/api/machines/{quote(args.name, safe='')}/repositories/{quote(args.repository, safe='')}"
         api.ask_local(loaded, path, {"on": args.state == "on", "version": version}, method="PUT")
@@ -734,7 +760,7 @@ def run_machine_update(args):
     from urllib.parse import quote
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         answer = api.ask_local(loaded, f"/api/machines/{quote(args.name, safe='')}/update", {})
     except (settings.SettingsError, OSError) as error:
         print(f"machine: {error}", file=sys.stderr)
@@ -748,7 +774,7 @@ def run_machine_settings(args):
     local daemon (a hub, which asks the machine). A refusal (`<m> offline`, a stale version, an unknown key) is printed as the hub gave it."""
     from .engine import api, machine_settings, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         ask = lambda path, body=None, method=None: api.ask_local(loaded, path, body, method)
         if args.settings_action == "show":
             print("\n".join(machine_settings.show(ask, args.name, args.key)))
@@ -766,33 +792,11 @@ def run_machine_settings(args):
     return 0
 
 
-def run_machine_move(args):
-    """`machine move <ref> <machine> [--yes]`: move a leased task to another machine, which starts it at once (the local daemon, a
-    hub, answers). It prints the commits the task's worktree holds that the remote has not (they stay on the old machine) and
-    moves only with `--yes`, naming that count to the hub, which refuses when it changed."""
-    from urllib.parse import quote
-    from .engine import api, settings
-    try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
-        ahead = api.ask_local(loaded, f"/api/task?ref={quote(args.ref, safe='')}").get("ahead")
-        count = 0 if ahead is None else ahead["count"]
-        print(f"{args.ref} has {count} commit(s) not on the remote{'' if ahead is None else ' as of ' + ahead['as_of']}; they stay on the old machine.")
-        if not args.yes:
-            print("machine: nothing moved; run again with --yes to move it", file=sys.stderr)
-            return 1
-        answer = api.ask_local(loaded, "/api/task/move", {"ref": args.ref, "machine": args.name, "ahead_seen": count})
-    except (settings.SettingsError, OSError) as error:
-        print(f"machine: {error}", file=sys.stderr)
-        return 1
-    print(f"{args.ref} moved to {answer['lease']['machine']} (lease {answer['lease']['seq']})")
-    return 0
-
-
 def run_engine_open(args):
     """`engine open`: the standalone window, the default browser at the local listener with the token in the fragment."""
     from .engine import api, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         url = f"http://{api.HOST}:{loaded.value('api.port')}/#auth={api.token(loaded)}"
     except (settings.SettingsError, OSError) as error:
         print(f"engine: {error}", file=sys.stderr)
@@ -810,7 +814,7 @@ def run_engine_endpoint(args):
     """`engine endpoint --json`: where the local API is and which file holds its token (never the token itself)."""
     from .engine import settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         print(json.dumps({"api": f"http://127.0.0.1:{loaded.value('api.port')}",
                           "token_file": str(Path(loaded.value("api.token_file")).expanduser()),
                           "answer_wait": loaded.value("inbox.answer_wait")}))      # how long the API may hold an answer
@@ -818,6 +822,21 @@ def run_engine_endpoint(args):
         print(json.dumps({"error": str(error)}))
         return 1
     return 0
+
+
+def run_engine_core(args):
+    """`engine core`: step the repositories whose settings say `core = "pull"`, in the foreground until stopped. Exit 3 when a core runs already."""
+    from .dispatch.adapters import serve
+    from .engine import settings
+    from .ports.tracker import TrackerError
+    try:
+        return serve.run_core(args.config)
+    except serve.AlreadyRunning as error:
+        print(error, file=sys.stderr)
+        return serve.LOCK_HELD
+    except (settings.SettingsError, TrackerError, OSError) as error:
+        print(f"engine: {error}", file=sys.stderr)
+        return 1
 
 
 def run_engine_install(args):
@@ -828,7 +847,8 @@ def run_engine_install(args):
     except daemon.CannotUpdate as error:
         print(f"engine: the runtime clone is not made: {error}", file=sys.stderr)
         return 1
-    print(f"wrote {file}\nstart it with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}")
+    print(f"wrote {file} and {file.with_name(daemon.CORE_UNIT)}\nstart them with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}"
+          f"\nthe core (for repositories that say core = \"pull\"): systemctl --user enable --now {daemon.CORE_UNIT}")
     return 0
 
 
@@ -865,7 +885,7 @@ def run_engine_setup(args):
     import tomllib
     from .engine import machine_file, settings
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         if refused := hermes_profiles(args.host, loaded):
             print("engine: " + "\nengine: ".join(refused), file=sys.stderr)
             return 1
@@ -910,9 +930,7 @@ def run_engine_lists(args):
             elif args.action == "queue":
                 lines = daemon.render_queue(found.loaded, tasks(asked["tasks"]), asked)
             elif args.action == "inbox":
-                lines = inbox.render([inbox.Item(i["ref"], i["id"], i["title"], i["step"], i["options"], i["pr"], i["output"] or "", i["head"],
-                                                 i["workflow"], i["number"], branch=i["branch"] or "", qid=i["qid"],
-                                                 machine=i.get("machine", "")) for i in asked]) or ["the inbox is empty"]
+                lines = inbox.render([inbox.item_of_api(i) for i in asked]) or ["the inbox is empty"]
             else:
                 lines = json.dumps(asked, indent=2).splitlines()
         else:
@@ -934,12 +952,12 @@ def run_engine_lists(args):
                 def engine_of_repository(repository):
                     if repository not in engines:
                         try:
-                            engines[repository] = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR), repository)
+                            engines[repository] = engine_run.connect(settings.load(repository, args.config, shipped=shipped.DIR, others_stop=True), repository)
                         except (settings.SettingsError, TrackerError, OSError, ValueError) as error:
                             print(f"engine: {repository}: {error}", file=sys.stderr)
                             engines[repository] = None
                     return engines[repository]
-                lines += inbox.render(inbox.listing(state, engine_of_repository, facts.get)) or ["the inbox is empty"]
+                lines += inbox.render(inbox.listing(state, engine_of_repository, facts.get, found.loaded)) or ["the inbox is empty"]
             else:
                 status, body = api.weekly(found.loaded, state, facts, getattr(args, "week", None))
                 if status != 200:
@@ -960,7 +978,7 @@ def run_engine_writes(args):
     from .engine.writes import ledger, verify
     from .ports.tracker import TrackerError
     try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
         names = [args.repository] if args.repository else loaded.names("repositories")
         found = {name: ledger.open_ops(None, name) for name in names}
         if args.writes_action != "recheck":
@@ -979,7 +997,7 @@ def run_engine_writes(args):
         for name, opened in found.items():
             if not opened:
                 continue
-            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR), name)
+            engine = engine_run.connect(settings.load(name, args.config, shipped=shipped.DIR, others_stop=True), name)
             done = verify.recheck(engine, engine.state, name, [o.op.id for o in opened], args.evidence,
                                   log=lambda text: print(text, file=sys.stderr))
             for id, proven in done.items():     # said at once: a later repository may fail
@@ -996,7 +1014,7 @@ def run_engine_isolation(args):
     """`engine isolation probe`: try the boundary of `isolation.adapter` on this machine; one JSON object, exit 0 only when all passed."""
     from .engine import isolation, settings
     try:
-        found = isolation.probe(settings.load(None, args.config, shipped=shipped.DIR))
+        found = isolation.probe(settings.load(None, args.config, shipped=shipped.DIR, others_stop=True))
     except (settings.SettingsError, OSError) as error:
         print(f"engine: {error}", file=sys.stderr)
         return 1
@@ -1016,6 +1034,8 @@ def run_engine_command(args):
             return run_engine_step(args)
         if args.action == "daemon":
             return run_engine_daemon(args)
+        if args.action == "core":
+            return run_engine_core(args)
         if args.action == "install":
             return run_engine_install(args)
         if args.action == "isolation":
@@ -1052,7 +1072,7 @@ def run_engine_command(args):
             return run_engine_chat(args)
         if args.action == "providers":
             from .engine import providers
-            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
             from .engine.journal import state_root
             if args.release:
                 return run_engine_release(args.release, state_root())
@@ -1061,7 +1081,7 @@ def run_engine_command(args):
             return run_engine_runtime(args)
         if args.action == "settings":
             from .engine import scheme_cli
-            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR)
+            loaded = settings.load(args.repository, args.config, shipped=shipped.DIR, others_stop=True)
             print("\n".join([*loaded.lines(), *loaded.elsewhere_lines(), *scheme_cli.asks(loaded, args.repository)]))
             return 0
         if args.action == "scheme":
@@ -1070,7 +1090,7 @@ def run_engine_command(args):
             if args.scheme_action == "check":
                 return scheme_cli.check(loaded_for, args.repository, sys.stdout)
             return scheme_cli.show(loaded_for, args.repository, args.workflow, sys.stdout)
-        loaded = settings.load(None, args.config, shipped=shipped.DIR)
+        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
     except settings.SettingsError as error:
         print(f"engine: {error}", file=sys.stderr)
         if args.action == "scheme":
@@ -1120,6 +1140,7 @@ def run(argv=None):
     eng_step = eng_actions.add_parser("step", help="read the facts and the journal, decide, do one step of the task and record it")
     eng_step.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_actions.add_parser("daemon", help="keep the queue, notice changes and move workflows on (foreground; the unit runs this)")
+    eng_actions.add_parser("core", help="step the repositories whose settings say core = \"pull\" (foreground; the unit vataga-core.service runs this)")
     eng_funnel = eng_actions.add_parser("funnel", help="the Tailscale Funnel in front of the public listener: on, off or status")
     eng_funnel.add_argument("funnel_action", choices=["on", "off", "status"])
     eng_adapter = eng_actions.add_parser("adapter", help="an adapter program (adapters.<name>) against the ports it serves")
@@ -1139,7 +1160,7 @@ def run(argv=None):
     eng_endpoint = eng_actions.add_parser("endpoint", help="print where the local API is and the token file's path, as JSON (never the token)")
     eng_endpoint.add_argument("--json", action="store_true", help="accepted for symmetry: the output is always JSON")
     eng_actions.add_parser("open", help="open the page in the default browser, signed in to the local daemon")
-    eng_install = eng_actions.add_parser("install", help="write the user systemd unit vataga-engine.service (nothing is started)")
+    eng_install = eng_actions.add_parser("install", help="write the user systemd units vataga-engine.service and vataga-core.service (nothing is started)")
     eng_install.add_argument("--unit-dir", default=None, help="where to write it (default: ~/.config/systemd/user)")
     eng_isolation = eng_actions.add_parser("isolation", help="the boundary a role runs in (`isolation.*`)")
     eng_isolation.add_argument("isolation_action", choices=["probe"], help="probe: try it on this machine and print one JSON object")
@@ -1156,8 +1177,9 @@ def run(argv=None):
     eng_actions.add_parser("report", help="the week's merges, ends, rounds and owner answers").add_argument("--week", default=None, help="YYYY-Www (default: this week)")
     eng_answer = eng_actions.add_parser("answer", help="answer a task's question, then run one step of it; or a notice (`<repository>#0`)")
     eng_answer.add_argument("reference", metavar="REPOSITORY#TASK")
-    eng_answer.add_argument("option")
+    eng_answer.add_argument("option", nargs="?", default=None, help="an id of the role's question, or an option of the engine")
     eng_answer.add_argument("text", nargs="?", default=None, help="a text for the worker or the record")
+    eng_answer.add_argument("--words", default=None, help="the owner's own words as the answer (no option needed)")
     eng_repin = eng_actions.add_parser("repin", help="move a task that is asking to the scheme the settings hold now")
     eng_repin.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_stop = eng_actions.add_parser("stop", help="stop a task's running agent or check (or every running one with --all)")
@@ -1211,10 +1233,6 @@ def run(argv=None):
     machine_switch.add_argument("name", help="the machine")
     machine_switch.add_argument("repository")
     machine_switch.add_argument("state", choices=["on", "off"])
-    machine_move = machine_actions.add_parser("move", help="move a leased task to another machine, which starts it at once (the local daemon, a hub, answers)")
-    machine_move.add_argument("ref", help="<repository>#<task>")
-    machine_move.add_argument("name", metavar="machine", help="the machine to take the task")
-    machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
     machine_update = machine_actions.add_parser("update", help="have a machine install the hub's commit, when its checks passed (the local daemon, a hub, answers)")
     machine_update.add_argument("name", metavar="machine")
     machine_settings = machine_actions.add_parser("settings", help="a machine's own settings: show, set <key>=<value> ..., reset <key> ... (the local daemon, a hub, answers)")
@@ -1233,7 +1251,7 @@ def run(argv=None):
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
     if args.command == "hub":
         return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":

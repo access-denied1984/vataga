@@ -3,6 +3,7 @@
 The old journal is made by driving the engine as it is now to the wanted point and writing the old name into the journal file."""
 import pytest
 
+from tests.engine.test_history import told
 from vataga.engine import entries as entries_module
 from vataga.engine import inbox, migrations, pin, run
 from vataga.engine.journal import NOTICES, Journal
@@ -182,14 +183,14 @@ def test_a_busy_task_leaves_the_migration_to_be_run_again(tmp_path):
 
 
 def test_readers_of_a_role_name_read_old_entries_through_the_mapping():
-    old = [{"step": "architect", "result": "split", "source": "role", "data": {"tasks": PARTS}},
-           {"role_renamed": {"architect": "splitter"}, "source": "engine"}]
+    old = [{"step": "inspector", "result": "go", "source": "role", "data": {"n": 1}},
+           {"role_renamed": {"inspector": "reviewer"}, "source": "engine"}]
     renamed = entries_module.renames(old)
-    assert entries_module.role_of(old[0], ["splitter"], renamed) == "splitter"             # legacy: the step names it
-    assert entries_module.role_of({"role": "architect"}, [], renamed) == "splitter"
+    assert entries_module.role_of(old[0], ["reviewer"], renamed) == "reviewer"             # legacy: the step names it
+    assert entries_module.role_of({"role": "inspector"}, [], renamed) == "reviewer"
     later = [*old, {"step": "worker", "result": "done", "source": "role", "data": {"summary": "s"}}]
-    recorded = run.history(later, "splitter")          # what was recorded since the role's last run, which was as `architect`
-    assert "worker: done" in recorded and "architect" not in recorded
+    recorded = told(later, "reviewer")          # what was recorded since the role's last hand-over, which was as `inspector`
+    assert "worker: done" in recorded and "inspector" not in recorded
 
 
 def old_pin(tmp_path):

@@ -18,12 +18,12 @@ def repin(engine, ref) -> dict:
         entries = journal.read()
         if not inbox.open_asks(entries):
             raise inbox.AnswerError(f"nothing is asked of the owner on {ref.text()}")
-        differs = pin.differs(pin.pin_of(entries), scheme)
+        differs = pin.stale(pin.pin_of(entries), scheme)
         if differs:
             if (why := replay.valid_under(scheme, entries[last_ended(entries) + 1:])) is not None:
                 raise inbox.AnswerError(f"cannot repin: {why}")
             journal.append({"action": REPIN, "source": "owner", "scheme": {"hash": pin.digest(scheme)}})
             journal.append({"scheme": pin.pin_record(scheme)})
     if differs:
-        daemon.wake(engine.state, ref.text())
+        daemon.wake(engine.state, ref.text(), engine.loaded)
     return {"hash": pin.digest(scheme), "differs": differs}

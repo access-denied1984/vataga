@@ -336,7 +336,7 @@ def test_a_required_role_waits_without_an_adapter(tmp_path):
     chosen = []
     pick = engine.choose
     engine.choose = lambda *args, **keys: chosen.append(args) or pick(*args, **keys)
-    outcome = test_run.drive(engine, 4)[-1]
+    outcome = test_run.drive(engine, 5)[-1]
     assert outcome.note == "isolation required for demo: isolation.adapter is none"
     assert agent.started == [] and chosen == [] and starts(tmp_path) == []
 
@@ -345,7 +345,7 @@ def test_a_required_role_waits_without_an_adapter(tmp_path):
 def test_the_started_entry_of_a_role_names_the_boundary(tmp_path, monkeypatch, require, adapter, recorded, isolate):
     monkeypatch.setattr(isolation, "check", lambda loaded, worktree=None: None)
     world, agent, engine, seen = bounded(tmp_path, require, adapter)
-    test_run.drive(engine, 4)
+    test_run.drive(engine, 5)
     assert [entry["isolation"] for entry in starts(tmp_path)] == [recorded] and seen == [isolate]
 
 
@@ -383,9 +383,10 @@ def test_checks_and_setup_start_inside_the_boundary(tmp_path, monkeypatch, actio
     entries, runner = [], Runner()
     values = {"isolation.require": require, "isolation.adapter": "bwrap", "repositories.demo.check": "true"}
     ctx = SimpleNamespace(loaded=SimpleNamespace(value=lambda key, default=None: values.get(key, default)), branch="b",
-                          engine=SimpleNamespace(repository="demo", command=runner), flow=SimpleNamespace(name="task"),
+                          engine=SimpleNamespace(repository="demo", command=runner, state=tmp_path), flow=SimpleNamespace(name="task"),
                           facts=SimpleNamespace(head="c0", commit="c0"), works=SimpleNamespace(exact_head=False),
-                          journal=SimpleNamespace(append=entries.append))
+                          journal=SimpleNamespace(append=entries.append),
+                          git=SimpleNamespace(clean=lambda folder, keep: []))
     found = action(ctx, "step")
     if reason:
         assert found == run.Pending(f"isolation required for demo: {reason}")
@@ -436,7 +437,7 @@ def test_a_role_is_not_given_a_credential_inside_the_boundary(tmp_path, monkeypa
     monkeypatch.setattr(run, "live_check_env", lambda ctx, role: {"LIVE_VALUE": f"Bearer {CREDENTIAL}"})
     world, agent, engine, _ = bounded(tmp_path, require, "bwrap")
     agent.start = lambda *args, **keys: agent.started.append(args)
-    outcome = test_run.drive(engine, 4)[-1]
+    outcome = test_run.drive(engine, 5)[-1]
     if waits_for:
         assert outcome.note == "isolation required for demo: credential value in variable LIVE_VALUE"
         assert agent.started == [] and starts(tmp_path) == []
@@ -490,3 +491,34 @@ def test_a_command_node_is_not_given_a_credential_inside_the_boundary(tmp_path, 
     outcome = run.step(engine, test_command_node.REF)
     assert outcome.note == f"isolation required for {test_command_node.REPOSITORY}: credential value in variable {name}"
     assert engine.command.started == [] and command_starts(engine) == []
+
+
+@needs_boundary
+def test_an_interpreter_behind_a_symlinked_folder_starts_inside_the_boundary(secrets_of, monkeypatch):
+    """A virtualenv python that reaches its base through a linked folder (uv: `cpython-3.11-… -> cpython-3.11.18-…`)."""
+    from tests.agents.specs import spec as base_spec
+    from tests.engine.test_adapter_agent import FAKE
+    from tests.engine.test_isolation_check import SYSTEM, REPOSITORY
+    base = Path(os.path.realpath(sys.base_prefix))
+    if any(str(base).startswith(folder + "/") for folder in SYSTEM) or str(secrets_of).startswith(tuple(SYSTEM)):
+        pytest.skip("the base installation is inside SYSTEM, which the boundary shows whole")
+    link = secrets_of / "linked-base"
+    link.symlink_to(base)                      # the link name leads to the installation; the files inside are not links
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    venv = secrets_of / "python-env"
+    subprocess.run([str(link / "bin" / f"python{version}"), "-m", "venv", "--without-pip", str(venv)], check=True,
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(secrets_of), "TMPDIR": str(secrets_of)})
+    interpreter = venv / "bin" / "python"
+    assert os.readlink(venv / "bin" / f"python{version}") == str(link / "bin" / f"python{version}")
+    dependencies = next(path for path in sys.path if (Path(path) / "jsonschema").is_dir())
+    (next((venv / "lib").glob("python*/site-packages")) / "test-dependencies.pth").write_text(dependencies + "\n")
+    monkeypatch.setattr(sys, "executable", str(interpreter))     # `program_paths` follows the engine's own interpreter
+    program = f'[agents.claude]\nprogram = [{json.dumps(str(interpreter))}, {json.dumps(str(FAKE))}]\n'
+    loaded = load(secrets_of, ADAPTER, REPOSITORY + program,
+                  expose=[*SYSTEM, str(venv), dependencies, str(secrets_of / "tools"), str(FAKE.parent), "~/shown", "~/state"])
+    agent = adapter_agent.AdapterAgent(loaded, "claude", secrets_of / "runs" / "agents")
+    handle = agent.start(base_spec(folder=str(secrets_of / "work"), prompt="done", hooks=(), endpoint=None, tools=(),
+                                   mcp_servers={}), isolate=True)
+    finished(agent, handle)
+    done = agent.result(handle)
+    assert done["verdict"] == "done", done

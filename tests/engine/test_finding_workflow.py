@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import findings, inbox, refs, run, scheme_check, settings
+from vataga.engine import findings, guard, inbox, refs, run, scheme_check, settings
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Epic
@@ -61,6 +62,9 @@ class Git(base.Git):
         subprocess.run(["git", "init", "-q", str(path)], check=True)
         return str(path), "c0"
 
+    def main_checkout(self):
+        return str(self.w.tmp / "checkout")
+
     def remove(self, branch, folder):
         self.removed.append(folder)
 
@@ -93,21 +97,21 @@ def drive(engine, ref, limit=30):
     raise AssertionError(f"not settled in {limit} steps: {Journal(REPOSITORY, ref.name(), engine.state).read()[-3:]}")
 
 
-def settle(engine, ref, limit=60, notices=True):
-    """Steps until it ends, or asks or waits at a node that is not a role or an action: the last decision. The notice of filed tasks is answered
-    (`notices=False` stops at it)."""
+def settle(engine, ref, limit=60):
+    """Steps until it ends, or asks or waits at a node that is not a role or an action: the last decision."""
     for _ in range(limit):
         decision = run.step(engine, ref).decision
-        if notices and isinstance(decision, (Ask, Wait)) and decision.step == NOTICE:
-            inbox.answer(engine, ref, "noted")
-            continue
         if isinstance(decision, (End, Ask)) or (isinstance(decision, Wait) and decision.step in ASKS):
             return decision
     raise AssertionError(f"not settled: {steps(engine, ref)}")
 
 
-ASKS = ("owner yes on outcome", "owner yes on tasks", "owner notice: filed")
-NOTICE = "owner notice: filed"
+ASKS = ("owner yes on outcome", "owner yes on tasks")
+
+
+def notices(engine):
+    """The open notices of filed tasks in journal 0 of the repository."""
+    return [ask for ask in inbox.open_asks(Journal(REPOSITORY, 0, engine.state).read()) if ask.get("token", "").startswith("filed:")]
 
 
 def steps(engine, ref):
@@ -123,7 +127,7 @@ def closing(engine, ref):
     return next(e["data"] for e in Journal(REPOSITORY, ref.name(), engine.state).read() if str(e.get("step", "")).startswith("close finding") and e.get("result") == "ok")
 
 
-def run_with(tmp_path, orchestrator, triage=(), text="", origin=7, epic="E1", labels=(), confirm="none", notices=True, **record):
+def run_with(tmp_path, orchestrator, triage=(), text="", origin=7, epic="E1", labels=(), confirm="none", **record):
     """A finding seen in task `origin` (in `epic`), the orchestrator saying `orchestrator`, triage `triage`: `(engine, ref, last decision)`."""
     tracker = Tracker()
     if epic and origin is not None:
@@ -131,7 +135,7 @@ def run_with(tmp_path, orchestrator, triage=(), text="", origin=7, epic="E1", la
         tracker.labels_of_epic[epic] = list(labels)
     engine, agent = world_of(tmp_path, {"orchestrator": [orchestrator], "triage": list(triage)}, text, tracker, confirm)
     ref = enter(engine, task=origin, **record)
-    return engine, ref, settle(engine, ref, notices=notices)
+    return engine, ref, settle(engine, ref)
 
 
 # ---- a role that keeps failing in a finding is asked about at its round limit
@@ -175,14 +179,14 @@ def test_standalone_after_epic_is_blocked_by_the_epic_and_is_no_member(tmp_path)
 def test_attach_to_epic_waits_for_the_owners_yes_and_then_attaches(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("attach to epic", "the epic's change touches it"), [("confirmed", TRIAGE)])
     assert last == Wait("owner yes on outcome") and engine.tracker.issues == {}      # `findings.outcomes.needs_owner`: nothing is made yet
-    inbox.answer(engine, ref, "yes")
+    answer_of(engine, ref, "yes")
     assert settle(engine, ref) == End("done")
     assert engine.tracker.parents == {100: "E1"} and engine.tracker.edges == {}
 
 
 def test_the_owners_no_makes_nothing_and_ends_the_finding(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("attach to epic"), [("confirmed", TRIAGE)])
-    inbox.answer(engine, ref, "no")
+    answer_of(engine, ref, "no")
     assert settle(engine, ref) == End("stopped") and engine.tracker.issues == {}
 
 
@@ -206,7 +210,7 @@ def test_an_outcome_nobody_knows_is_refused_even_when_listed(tmp_path):
 def test_ask_owner_is_an_owner_item_and_the_owners_answer_files_the_task(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("ask owner", "a product choice"), [("confirmed", TRIAGE)])
     assert isinstance(last, Ask) and last.step == "owner decides place" and engine.tracker.issues == {}
-    inbox.answer(engine, ref, "file standalone")
+    answer_of(engine, ref, "file standalone")
     assert settle(engine, ref) == End("done") and list(engine.tracker.issues) == [100] and engine.tracker.parents == {}
 
 
@@ -227,6 +231,32 @@ def test_comment_on_task_comments_on_the_open_task_and_makes_no_task(tmp_path):
     assert number == 41 and tracker.issues == {}
     assert RECORD["location"] in text and "run.py:120 resets the counter" in text and "Placed by orchestrator: comment on task. Why: the same defect" in text
     assert closing(engine, ref)["tasks"] == [41]
+
+
+def guarded_comment_world(tmp_path, reproduction):
+    """A comment on task 41 whose guard refuses the machine's folders (the test's `tmp_path`); `reproduction` is made from the run's worktree and the checkout."""
+    tracker = Tracker()
+    tracker.tasks[41] = SimpleNamespace(number=41, status="Queue", state="open")
+    triage = dict(TRIAGE)
+    engine, agent = world_of(tmp_path, {"orchestrator": [investigate("comment on task", task=41)], "triage": [("confirmed", triage)]}, tracker=tracker)
+    guard.protect(engine, terms=lambda: [str(tmp_path).lower()])
+    ref = enter(engine, task=7)
+    triage["reproduction"] = reproduction(str(tmp_path / ref.name()), str(tmp_path / "checkout"))
+    return engine, ref, tracker
+
+
+def test_a_comment_names_the_run_worktree_and_the_checkout_interpreter_by_repository_paths(tmp_path):
+    engine, ref, tracker = guarded_comment_world(
+        tmp_path, lambda work, checkout: f"{checkout}/.venv/bin/python -m pytest {work}/tests/test_run.py::test_retry fails; cd {work}")
+    assert settle(engine, ref) == End("done")
+    [(number, text)] = tracker.comments
+    assert number == 41 and str(tmp_path) not in text
+    assert "Reproduction: .venv/bin/python -m pytest tests/test_run.py::test_retry fails; cd ." in text
+
+
+def test_a_comment_with_another_forbidden_word_is_still_refused(tmp_path):
+    engine, ref, tracker = guarded_comment_world(tmp_path, lambda work, checkout: f"{work}/tests/test_run.py fails; {tmp_path}-other/file")
+    assert isinstance(settle(engine, ref), Ask) and tracker.comments == []
 
 
 def test_comment_on_a_closed_task_comments_nowhere_and_asks_the_owner(tmp_path):
@@ -342,7 +372,7 @@ def test_the_roles_have_the_verdicts_the_scheme_routes():
     loaded = settings.load(None, machine_file=base.no_skills_machine(), shipped=shipped.DIR)
     assert {"investigate", "drop"} <= set(loaded.value("roles.orchestrator.verdicts"))
     assert loaded.value("roles.triage.verdicts") == ["confirmed", "disproved", "escalate"]
-    assert loaded.value("roles.orchestrator.inputs") == ["question", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]
+    assert loaded.value("roles.orchestrator.inputs") == ["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]
 
 
 def test_no_engine_module_names_a_role_or_node_of_the_scheme_outside_a_registry():
@@ -367,9 +397,9 @@ def test_with_confirm_owner_the_tasks_wait_for_the_yes_are_shown_one_line_each_a
     assert last == Ask("owner yes on tasks", {"yes": "", "no": ""}) and engine.tracker.issues == {}
     asked = [e for e in Journal(REPOSITORY, ref.name(), engine.state).read() if e.get("asked") == "owner yes on tasks"]
     assert asked[-1]["shows"] == "- run: the retry loop stops"
-    inbox.answer(engine, ref, "yes")
-    assert settle(engine, ref, notices=False) == End("done") and list(engine.tracker.issues) == [100] and engine.tracker.parents == {}
-    assert NOTICE not in [step for step, _ in steps(engine, ref)]
+    answer_of(engine, ref, "yes")
+    assert settle(engine, ref) == End("done") and list(engine.tracker.issues) == [100] and engine.tracker.parents == {}
+    assert notices(engine) == []
 
 
 @pytest.mark.parametrize("outcome, parents, edges", [("standalone", {}, {}), ("standalone after epic", {}, {100: ["E1"]}), ("attach to epic", {100: "E1"}, {})])
@@ -377,41 +407,39 @@ def test_with_confirm_owner_each_outcome_is_filed_where_it_says_after_the_yes(tm
     text = "[repository_defaults.findings.outcomes]\nneeds_owner = []\n"
     engine, ref, last = run_with(tmp_path, investigate(outcome), [("confirmed", TRIAGE)], text=text, confirm="owner")
     assert isinstance(last, Ask) and last.step == "owner yes on tasks" and engine.tracker.issues == {}
-    inbox.answer(engine, ref, "yes")
+    answer_of(engine, ref, "yes")
     assert settle(engine, ref) == End("done") and engine.tracker.parents == parents and engine.tracker.edges == edges
 
 
 def test_with_confirm_owner_the_owners_no_files_nothing_and_ends_the_finding(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("standalone"), [("confirmed", TRIAGE)], confirm="owner")
-    inbox.answer(engine, ref, "no")
+    answer_of(engine, ref, "no")
     assert settle(engine, ref) == End("stopped") and engine.tracker.issues == {}
 
 
 def test_with_confirm_owner_a_place_the_owner_chose_is_not_asked_twice(tmp_path):
     engine, ref, last = run_with(tmp_path, investigate("ask owner"), [("confirmed", TRIAGE)], confirm="owner")
     assert isinstance(last, Ask) and last.step == "owner decides place"
-    inbox.answer(engine, ref, "file standalone")
-    assert settle(engine, ref, notices=False) == End("done") and list(engine.tracker.issues) == [100]
+    answer_of(engine, ref, "file standalone")
+    assert settle(engine, ref) == End("done") and list(engine.tracker.issues) == [100]
 
 
-def test_with_confirm_none_the_tasks_are_filed_at_once_and_the_owner_gets_a_notice(tmp_path):
-    engine, ref, last = run_with(tmp_path, investigate("standalone"), [("confirmed", TRIAGE)], confirm="none", notices=False)
-    assert list(engine.tracker.issues) == [100]
-    assert isinstance(last, (Ask, Wait)) and last.step == NOTICE
-    assert ("owner yes on tasks" not in [step for step, _ in steps(engine, ref)])
-    inbox.answer(engine, ref, "noted")
-    assert settle(engine, ref, notices=False) == End("done")
+def test_with_confirm_none_the_tasks_are_filed_at_once_and_the_finding_ends_with_a_notice(tmp_path):
+    engine, ref, last = run_with(tmp_path, investigate("standalone"), [("confirmed", TRIAGE)], confirm="none")
+    assert last == End("done") and list(engine.tracker.issues) == [100]
+    assert "owner yes on tasks" not in [step for step, _ in steps(engine, ref)]
+    [ask] = notices(engine)
+    assert ask["token"] == f"filed:{ref.name()}" and ask["asked"] == f"filed: {ref.name()}: {RECORD['seen']}"
+    assert ask["reason"] == "#100 run: the retry loop stops"
+
+
+def test_the_owners_seen_closes_the_notice(tmp_path):
+    engine, ref, _ = run_with(tmp_path, investigate("standalone"), [("confirmed", TRIAGE)])
+    [qid] = inbox.qids_of(f"{REPOSITORY}#0", Journal(REPOSITORY, 0, engine.state).read())
+    inbox.see_notice(engine, qid, "seen")
+    assert notices(engine) == []
 
 
 def test_the_notice_is_sent_only_when_tasks_were_filed_without_asking(tmp_path):
     engine, ref, last = run_with(tmp_path, ("drop", {"reason": "a known limit"}), confirm="none")
-    assert last == End("done") and engine.tracker.issues == {} and NOTICE not in [step for step, _ in steps(engine, ref)]
-
-
-def test_the_owner_strings_of_the_notice_are_in_en_and_ru():
-    import json
-    web = Path(settings.__file__).parent.parent / "web" / "strings"
-    scheme = settings.load(None, machine_file=base.no_skills_machine(), shipped=shipped.DIR).scheme(REPOSITORY, "finding")
-    for option in scheme.nodes[NOTICE].options:
-        key = "option." + option.replace(" ", "_")
-        assert all(json.loads((web / f"{lang}.json").read_text()).get(key) for lang in ("en", "ru")), key
+    assert last == End("done") and engine.tracker.issues == {} and notices(engine) == []

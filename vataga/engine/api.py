@@ -27,7 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, providers, refs, report, run, runtimes, settings, settings_view, take, telegram_auth, webhooks
+from . import api_json, chat, events, inbox, journal, look as look_files, machine_file, notify, problems, providers, refs, report, run, runtimes, settings, settings_view, take, telegram_auth, webhooks
 from .adapters import github
 from .fleet import channel, known, relay, roots as fleet_roots, runner as fleet_runner, store, writers
 from .journal import Journal
@@ -134,16 +134,27 @@ def listed_rows(server):
     """The rows of the Tasks screen: the tasks in work and queued, then those delivered this week, each with its epic and place in it."""
     from . import daemon
     daemon_ = server.daemon
-    facts = daemon_.facts()
-    rows = daemon.task_rows(server.loaded, daemon_.engines(), daemon_.state, facts)
+    pulled, facts, rows = read_rows(server)
     shown = {row.reference for row in rows}
     rows += [row for row in daemon.done_rows(server.loaded, daemon_.state, facts, daemon.week_start()) if row.reference not in shown]
-    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}))
+    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled)
 
 
-def with_holds(daemon_, rows):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
-    waits = {**getattr(daemon_, "fleet_waits", {}), **getattr(getattr(daemon_, "fleet", None), "offline_holds", dict)()}
+def read_rows(server):
+    """`(pulled, facts, rows)`: the daemon's `task_rows`, with the tasks of the repositories the core pulls from the core's store, which the daemon
+    has read nothing of. `pulled` is `{reference: dispatch.application.rows.Row}` of those (empty for a daemon that has none), `facts` the daemon's."""
+    from . import daemon
+    daemon_ = server.daemon
+    pulled = daemon_.pulled_rows() if hasattr(daemon_, "pulled_rows") else {}
+    facts = {**{reference: daemon.store.Entry(None, None, 0.0) for reference in pulled}, **daemon_.facts()}
+    rows = daemon.task_rows(server.loaded, daemon_.engines(), daemon_.state, facts, {reference: row.title for reference, row in pulled.items()})
+    return pulled, facts, rows
+
+
+def with_holds(daemon_, rows, pulled=None):
+    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`) and the core's hold of a task it serves (`rows.hold`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
+    waits = {**getattr(daemon_, "fleet_waits", {}),
+             **{reference: row.hold for reference, row in (pulled or {}).items() if row.hold}}
     from .ports import blocked_reason
     from . import rounds, run
     found = []
@@ -191,32 +202,21 @@ def get_task(server, query, headers, body):
             pr = pull.url if pull else None
     row = next((one for one in listed_rows(server) if one.reference == ref.text()), None)
     differs, actions = inbox.task_actions(engine, ref, entries)
-    machine = lease.machine if lease else source.machine if source else ""      # as the task's row names it
+    machine = lease or (source.machine if source else "")      # as the task's row names it
     sessions = [api_json.session(one.machine, *held) for one in found
                 for held in inbox.sessions(engine, daemon.fleet_roots.journal_of(one).listed())]
     return 200, {**api_json.detail(engine, ref, entries, step, pr, facts), "row": api_json.task(row) if row is not None else None,
                  "sessions": sessions,
-                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source),
-                 **({} if (ahead := ahead_of(server, lease)) is None else {"ahead": ahead})}
-
-
-def ahead_of(server, lease):
-    """The commits the lease holder's worktree has that the remote has not, as its last poll said (C15): `{count, as_of}`; None
-    when the task has no lease or its machine has reported none (the answer then has no `ahead`)."""
-    if lease is None:
-        return None
-    state = server.daemon.state if server.daemon.state is not None else journal.state_root()
-    row = store.machines(state).get(lease.machine)
-    seen = row.ahead.get(lease.reference) if row is not None else None
-    return {"count": seen["count"], "as_of": seen["at"]} if seen else None
+                 "pin": {"differs": differs}, "actions": actions, "machine": machine, "runs": runs_of(engine, ref, found, source)}
 
 
 def journals_of(server, reference):
     """`(found, lease, source)`: the physical journals of `reference`, its lease and the journal it is read from (None: none)."""
     from . import daemon
+    from ..dispatch.adapters import hub as leasing      # which reads the engine
     state = server.daemon.state if server.daemon.state is not None else journal.state_root()
     found = [one for one in daemon.fleet_roots.physical(state) if one.reference == reference]
-    lease = store.leases(state).get(reference)
+    lease = leasing.holder(state, server.loaded, reference)
     return found, lease, daemon.fleet_roots.selected(state, reference, found, lease, settings.machine_name(server.loaded))
 
 
@@ -249,7 +249,7 @@ def get_inbox(server, query, headers, body):
     """`GET /api/inbox`: each item with its `epic` and `position` (as its task row has them), so the page reads no task for them."""
     from . import daemon
     daemon_ = server.daemon
-    found = api_json.items(daemon_.state, daemon_.engines().get, daemon_.facts().get)
+    found = api_json.items(daemon_.state, daemon_.engines().get, daemon_.facts().get, server.loaded)
     groups, snapshots = getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}
     for item in found:
         item["epic"], item["position"] = daemon.place_of(item["ref"], item["number"], groups, snapshots)
@@ -258,14 +258,19 @@ def get_inbox(server, query, headers, body):
 
 def get_queue(server, query, headers, body):
     """`GET /api/queue`; `?view=page`: without `tasks`, which the page has from `GET /api/tasks`."""
-    from . import daemon
-    rows = with_holds(server.daemon, daemon.task_rows(server.loaded, server.daemon.engines(), server.daemon.state, server.daemon.facts()))
+    pulled, _, tasks = read_rows(server)
+    rows = with_holds(server.daemon, tasks, pulled)
     engines = server.daemon.engines()
     found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
                            getattr(server.daemon, "repository_rows", list)())
     if query.get("view") == "page":
         del found["tasks"]
     return 200, found
+
+
+def get_problems(server, query, headers, body):
+    """`GET /api/problems`: the problems the queue shows now, the earliest first."""
+    return 200, [problems.public(found, found.tasks) for found in problems.visible(server.daemon.state, "queue")]
 
 
 def post_answer(server, query, headers, body):
@@ -300,6 +305,8 @@ def post_answer(server, query, headers, body):
         inbox.refuse_remote(qid)
         repository = inbox.parse_qid(qid)[0]       # not `locate`: journal 0 (notices) is no reference
         engine = server.daemon.engines().get(repository)
+        if engine is None and inbox.parse_qid(qid)[1] == journal.NOTICES:       # the notice of a repository that does not load
+            engine = server.daemon.answering(repository)
         if engine is None:
             raise UnknownRepository(f"unknown repository {repository!r}")
     except UnknownRepository as error:
@@ -804,9 +811,13 @@ def post_stop_runs(server, query, headers, body):
         return 409, {"error": f"{name} is not a managed provider"}
     state = server.daemon.state if server.daemon.state is not None else journal.state_root()
     try:
-        return 200, {"stopped": run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)}
+        released = run.release_runs(SimpleNamespace(state=state, loaded=server.loaded), name)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
+    from ..dispatch.adapters import front
+    for reference in released:
+        front.tell(state, server.loaded, "stop", reference)      # only a pulled repository is told: its core carries the release on from the event
+    return 200, {"stopped": released}
 
 
 def managed_providers(ask):
@@ -857,8 +868,13 @@ def hidden_of(server, submitted=()):
     machine = server.daemon.machine_file
     try:
         text = machine_file.read(settings.engine_file(machine))[0]
-        base = settings.load(None, machine, text, shipped=shipped.DIR)
-        merges = [base, *(settings.load(name, machine, text, shipped=shipped.DIR) for name in base.names("repositories"))]
+        base = settings.load(None, machine, text, shipped=shipped.DIR, others_stop=True)
+        merges = [base]
+        for name in base.names("repositories"):
+            try:
+                merges.append(settings.load(name, machine, text, shipped=shipped.DIR, others_stop=True))
+            except settings.SettingsError:      # a repository that does not load hides nothing of the others
+                continue
     except settings.SettingsError:      # a file that does not load: the daemon's own merge is what is left
         merges = [server.loaded]
     return settings_view.secrets(merges, submitted)
@@ -909,7 +925,7 @@ def check_repository(server, repository):
     if repository is not None:
         machine = server.daemon.machine_file
         text = machine_file.read(settings.engine_file(machine))[0]
-        if repository not in settings.load(None, machine, text, shipped=shipped.DIR).names("repositories"):
+        if repository not in settings.load(None, machine, text, shipped=shipped.DIR, others_stop=True).names("repositories"):
             raise settings_view.UnknownRepository(f"unknown repository {repository!r}")
 
 
@@ -918,7 +934,7 @@ def commit(server, headers, expected, set_, reset, build, after=None):
     transaction on engine.toml, then the daemon reads its settings again and the `settings` event is appended. The new sha256 of the file."""
     machine = server.daemon.machine_file
     path = settings.engine_file(machine)
-    context = settings_view.Context(headers.get(":listener", LOCAL), settings.load(None, machine, machine_file.read(path)[0], shipped=shipped.DIR))
+    context = settings_view.Context(headers.get(":listener", LOCAL), settings.load(None, machine, machine_file.read(path)[0], shipped=shipped.DIR, others_stop=True))
     settings_view.check_edit(context, set_, reset)
     new = machine_file.transaction(path, expected, build, after)
     server.daemon.reload(force=True)
@@ -943,7 +959,8 @@ def _is_default_workflows(key):
 
 def put_settings(server, query, headers, body):
     """`PUT /api/settings {version, repository?, set?, reset?}` (C5): the keys go into the machine's engine.toml when the edited
-    layer passes every check `settings.load` runs; the answer is the whole view, every section."""
+    layer passes every check `settings.load` runs; the answer is `settings_saved`: the sections of the keys set or reset (`read`,
+    sorted; `[]` when no key is), with `providers` / `roles` as the read of that section carries them, not the whole view."""
     submitted = {}
 
     def work():
@@ -969,8 +986,9 @@ def put_settings(server, query, headers, body):
             settings.validate(server.daemon.machine_file, new)
             return new
         commit(server, headers, version, set_, reset, build)
+        read = sorted({settings.parse_key(key)[0] for key in [*set_, *reset]})
         return 200, settings_view.view(server.daemon.machine_file, repository, headers.get(":listener", LOCAL),
-                                       state=getattr(server.daemon, "state", None))
+                                       state=getattr(server.daemon, "state", None), read=read)
     return guarded(server, submitted, work)
 
 
@@ -1004,7 +1022,7 @@ def read_instruction(server, name, repository, strict=True):
     machine = server.daemon.machine_file
     text, engine = machine_file.read(settings.engine_file(machine))
     check_repository(server, repository)
-    instruction, layer, data = instruction_of(machine, settings.load(repository, machine, text, shipped=shipped.DIR), name)
+    instruction, layer, data = instruction_of(machine, settings.load(repository, machine, text, shipped=shipped.DIR, others_stop=True), name)
     if instruction is None and strict:
         raise settings_view.UnknownRepository(f"unknown role {name!r}")
     return {"role": name, "instruction": instruction, "layer": layer, "text": None if data is None else data.decode(errors="replace"),
@@ -1067,7 +1085,7 @@ def referenced(machine, text):
     collect(tomllib.loads(text))
     repo = settings.settings_repo(machine)
     if repo is not None:
-        for name in settings.load(None, machine, text, shipped=shipped.DIR).names("repositories"):
+        for name in settings.load(None, machine, text, shipped=shipped.DIR, others_stop=True).names("repositories"):
             file = repo / settings.REPOSITORY_FOLDER / f"{name}.toml"
             if file.is_file():
                 collect(tomllib.loads(file.read_text()))
@@ -1115,7 +1133,7 @@ def write_instruction(server, query, headers, body, remove):
         shown = settings.toml_key(key)
 
         def build(current):
-            loaded = settings.load(repository, machine, current, shipped=shipped.DIR)
+            loaded = settings.load(repository, machine, current, shipped=shipped.DIR, others_stop=True)
             if sha(instruction_of(machine, loaded, name)[2] or b"") != current_file:
                 raise machine_file.Stale(sha(current))
             created = None
@@ -1165,7 +1183,7 @@ ROUTES.update({("GET", "/api/roles/{name}/instruction"): get_instruction, ("PUT"
 
 
 ROUTES.update({("POST", "/api/task/stop"): post_stop, ("POST", "/api/task/restart"): post_restart, ("POST", "/api/repin"): post_repin, ("GET", "/api/providers"): get_providers, ("POST", "/api/providers/{p}/stop-runs"): post_stop_runs, ("GET", "/api/settings"): get_settings, ("PUT", "/api/settings"): put_settings, ("POST", "/api/answer-tap"): post_answer_tap, ("GET", "/api/report"): get_report, ("POST", "/api/chat"): post_chat, ("GET", "/api/chat"): get_chat, ("PUT", "/api/queue"): put_queue, ("POST", "/api/answer"): post_answer, ("GET", "/api/tasks"): get_tasks, ("GET", "/api/task"): get_task, ("GET", "/api/inbox"): get_inbox,
-               ("GET", "/api/queue"): get_queue, ("GET", "/api/look"): get_look,
+               ("GET", "/api/queue"): get_queue, ("GET", "/api/problems"): get_problems, ("GET", "/api/look"): get_look,
                ("PUT", "/api/queue/repositories/{name}"): put_repository_queue,
                ("GET", "/api/writes"): get_writes, ("POST", "/api/writes/recheck"): post_writes_recheck})
 

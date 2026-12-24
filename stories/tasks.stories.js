@@ -76,6 +76,36 @@ export const StoppedTaskRestart = story(["task/stopped.json", "task/restart_ok.j
   await waitFor(() => expect(restarts[1]).toEqual({ ref: "demo/app#21" }));
 }, { page: () => screen("tasks", "task", "demo/app#21"), first: [handlerOf(fixtureOf("task/restart_ok.json"), (body) => restarts.push(body))] });
 
+// The problems that stop tasks stand above the segment, one row for each cause; a tap lists the tasks and the reason.
+const opened = [];
+export const Problems = story(["tasks/running.json", "tasks/problems.json"], async (canvas, root) => {
+  const found = [...root.querySelectorAll("[data-problem]")];
+  expect(found.map((row) => row.dataset.problem)).toEqual(["service:github", "repair:open-pr"]);
+  expect(found[0]).toHaveTextContent(/GitHub.*HTTP 503.*since 2026-12-07T14:05:00Z.*waiting: 2/s);
+  expect(found[1]).toHaveTextContent(/open PR.*waiting: 1.*repaired by demo\/engine#40/s);
+  expect(found[0].compareDocumentPosition(root.querySelector("ion-segment")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  opened.length = 0;
+  document.querySelectorAll("ion-action-sheet").forEach((left) => left.remove());   // a story before may leave its own
+  await userEvent.click(found[0]);
+  const offered = await waitFor(() => {
+    const sheet = document.querySelector("ion-action-sheet");
+    expect(sheet).not.toBeNull();
+    return sheet;
+  });
+  expect([offered.header, offered.subHeader]).toEqual(["GitHub", "HTTP 503"]);
+  expect(offered.buttons.map((one) => one.text)).toEqual(["demo/app#11", "demo/app#12", "Cancel"]);
+  offered.buttons[1].handler();
+  expect(opened).toEqual([["task", "demo/app#12"]]);
+  await offered.dismiss();
+}, { page: () => screen("tasks", "tasks", undefined, (...args) => opened.push(args)) });
+
+// A read of the problems that fails says so above the segment and leaves the lists.
+export const ProblemsUnread = story("tasks/running.json", async (canvas, root) => {
+  await expect(canvas.getByText("the store is locked")).toBeInTheDocument();
+  expect(rows(root)).toEqual(["demo/app#11"]);
+}, { first: [handlerOf({ route: "GET /api/problems", status: 500, body: { error: "the store is locked" } })] });
+
 // A call no handler answers is an error of the story, not a request to a daemon.
 export const UnhandledRoute = {
   render: () => screen("tasks", "tasks"),

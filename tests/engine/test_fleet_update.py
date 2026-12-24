@@ -5,6 +5,7 @@ import json
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
+from vataga.engine.fleet.ports import Here
 from vataga import cli
 from vataga.engine import api
 from vataga.engine.fleet import channel, store
@@ -117,11 +118,11 @@ def test_cli_posts_update(monkeypatch, capsys, tmp_path):
 
 import subprocess
 
-from tests.engine.test_fleet_runner import FakeHub, REPOSITORY as APP, World, lease
+from tests.engine.test_fleet_runner import FakeHub, REPOSITORY as APP, World, add_task
 from vataga.engine.journal import Journal
 from vataga.engine import daemon as daemon_
 from vataga.engine.daemon import CannotUpdate, Checkout
-from vataga.engine.fleet import clock, runner as runner_
+from vataga.engine.fleet import runner as runner_
 
 
 def git(folder, *args):
@@ -142,6 +143,14 @@ def repos(tmp_path):
     origin, clone = tmp_path / "origin", tmp_path / "clone"
     origin.mkdir()
     git(origin, "init", "-b", "main")
+    (origin / "engine").mkdir()
+    (origin / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+    (origin / "vataga" / "engine").mkdir(parents=True)
+    (origin / "vataga" / "__init__.py").write_text("")
+    (origin / "vataga" / "shipped.py").write_text("DIR = None\n")
+    (origin / "vataga" / "engine" / "__init__.py").write_text("")
+    (origin / "vataga" / "engine" / "settings.py").write_text("def load(*args, **kwargs): pass\n")
+    git(origin, "add", "engine", "vataga")
     first = commit_file(origin, "__init__.py", "")
     subprocess.run(["git", "clone", str(origin), str(clone)], capture_output=True, check=True)
     return origin, clone, first
@@ -231,10 +240,10 @@ def test_idle_machine_updates_and_exits_with_the_restart_code(world):
 def test_no_new_step_starts_after_the_command_and_the_update_does_not_wait_for_a_run(world):
     origin, clone, first = world.repos
     daemon = updating(world)
-    lease(world, daemon)
-    daemon.fleet.sent = clock.elapsed()
+    daemon.fleet.place = lambda *args: Here()        # a step is in flight here, whoever placed it
+    add_task(world, daemon)
     daemon.tick()                   # the step of task 1 is in flight
-    lease(world, daemon, 2)
+    add_task(world, daemon, 2)
     second = commit_file(origin, "a.txt", "a")
     send(daemon, second)
     assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first

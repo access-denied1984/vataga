@@ -39,7 +39,7 @@ Feature: A finding is looked into
 
   Rule: A finding that nothing looks into reaches the owner
 
-    @target @task-1154
+    @task-1154
     Scenario: The findings of a repository that runs no workflow for findings are shown in one notice
       Given the repository runs only the workflow "task"
       And the worker of task 1 answers "done" and notices "a.py:1" with "one" and "first" and "b.py:2" with "two" and "second"
@@ -49,7 +49,7 @@ Feature: A finding is looked into
       And its output says that 2 findings were not looked into
       And its output names "a.py:1" and "b.py:2"
 
-    @target @task-1154
+    @task-1154
     Scenario: A finding whose location has no line is shown with why it was refused
       Given the repository runs the workflows "task" and "finding"
       And the worker of task 1 answers "done" and notices "tests/live/test_browser_secrets.py" with "it fails" and "no browser"
@@ -59,7 +59,7 @@ Feature: A finding is looked into
       And its output names "tests/live/test_browser_secrets.py" and "location must be file:line"
       And no finding was entered
 
-    @target @task-1154
+    @task-1154
     Scenario Outline: An item that is no finding is shown with why
       Given the repository runs the workflows "task" and "finding"
       And the worker of task 1 answers "done" and notices <item>
@@ -73,7 +73,7 @@ Feature: A finding is looked into
         | the line "the browser is not installed" | a finding is {location, seen, why} |
         | "it fails" and "no browser" with no location | location must be said        |
 
-    @target @task-1154
+    @task-1154
     Scenario: Only the findings not looked into are counted
       Given the repository runs the workflows "task" and "finding"
       And the worker of task 1 answers "done" and notices "a.py:1" with "one" and "first" and "b.py" with "two" and "second"
@@ -84,7 +84,7 @@ Feature: A finding is looked into
       And its output says that 1 finding was not looked into
       And its output names "b.py"
 
-    @target @task-1154
+    @task-1154
     Scenario: The same finding noticed twice is listed once
       Given the repository runs only the workflow "task"
       And the worker and the reviewer of task 1 each notice "a.py:1" with "one" and "first"
@@ -93,7 +93,7 @@ Feature: A finding is looked into
       Then the inbox holds one notice "findings not looked into" of the repository
       And its output says that 1 finding was not looked into
 
-    @target @task-1154
+    @task-1154
     Scenario: A long list is cut
       Given the repository runs only the workflow "task"
       And the repository's findings.notice_lines is 2
@@ -103,7 +103,7 @@ Feature: A finding is looked into
       Then its output says that 3 findings were not looked into
       And its output names "a.py:1" and "b.py:2" and "… and 1 more"
 
-    @target @task-1154
+    @task-1154
     Scenario: After the owner has seen the notice the next finding opens a new one
       Given the repository runs only the workflow "task"
       And the finding "a.py:1" was not looked into and the owner has answered "seen" to its notice
@@ -114,7 +114,7 @@ Feature: A finding is looked into
       And its output says that 1 finding was not looked into
       And its output names "c.py:3" and not "a.py:1"
 
-    @target @task-1154
+    @task-1154
     Scenario: A finding added to an open notice sends nothing to the phone
       Given the repository runs only the workflow "task"
       And the worker of task 1 answers "done" and notices "a.py:1" with "one" and "first"
@@ -133,7 +133,7 @@ Feature: A finding is looked into
       And the daemon steps the findings of the repository until they wait
       Then no finding was entered
 
-    @target @task-1154
+    @task-1154
     Scenario: A repository may keep its findings in the journal without a notice
       Given the repository runs only the workflow "task"
       And the repository's findings.not_looked_into is "journal"
@@ -145,7 +145,7 @@ Feature: A finding is looked into
 
   Rule: The notice of findings leaves the daemon's own notices open
 
-    @target @task-1154
+    @task-1154
     Scenario: The notice of findings leaves the daemon's own notices open
       Given the repository runs only the workflow "task"
       And journal 0 of the repository holds an open notice that nothing has started
@@ -154,7 +154,7 @@ Feature: A finding is looked into
       And the owner opens the inbox
       Then the inbox holds the notice that nothing has started and the notice "findings not looked into"
 
-    @target @task-1154
+    @task-1154
     Scenario: The owner's seen of the notice of findings keeps the daemon's own notice open
       Given the repository runs only the workflow "task"
       And journal 0 of the repository holds an open notice that nothing has started
@@ -162,7 +162,7 @@ Feature: A finding is looked into
       When the daemon checks that nothing has started
       Then journal 0 of the repository holds one notice that nothing has started, still open
 
-    @target @task-1154
+    @task-1154
     Scenario: A question of a task that carries a token still holds the task
       Given the repository runs only the workflow "task"
       And the journal of task 1 holds an open question of a guard with its token
@@ -171,7 +171,7 @@ Feature: A finding is looked into
 
   Rule: A role names a line for each finding
 
-    @target @task-1163
+    @task-1163
     Scenario Outline: The instructions of a role say how a finding names its line
       When the shipped instructions of the role "<role>" are read
       Then they say that a failing test is named by the line of its def

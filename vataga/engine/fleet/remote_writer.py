@@ -31,10 +31,9 @@ class Link:
         return path.read_text(encoding="utf-8").strip()
 
     def generation(self, reference):
-        """The generation of the lease of `reference` as the runner last saved it: the hub admits no other."""
-        row = (store.read(store.folder(self.state), runner.STATE_FILE, {}).get("leases") or {})
-        lease = row.get(reference) if isinstance(row, dict) else None
-        return context.NO_GENERATION if lease is None else (*lease["term"], lease["seq"])
+        """The generation of the lease of `reference` in the runner's core store: the hub admits no other."""
+        from ...dispatch.adapters import hub as leasing       # which imports this package
+        return leasing.generations_held(self.state, self.loaded).get(reference, context.NO_GENERATION)
 
 
 class HubWriter:
@@ -44,7 +43,7 @@ class HubWriter:
         self.runner = runner
 
     def admit(self, op, reference):
-        # A step begun on the fallback has no generation; the lease the hub gave since is in the runner's state.
+        # A write made outside a step has no generation; the lease of its task is in the runner's core store.
         if reference is not None and op.generation == context.NO_GENERATION:
             op = replace(op, generation=self.runner.generation(reference))
         try:

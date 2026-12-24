@@ -1,4 +1,5 @@
 """Shared fixtures of the suite."""
+import ctypes
 import importlib.util
 import os
 import shutil
@@ -32,6 +33,15 @@ def fake_hermes_first_on_path(monkeypatch):
     monkeypatch.delenv("FAKE_HERMES_BOARD", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def machine_ready(monkeypatch):
+    """The daemon's check of the machine (`engine/machine_check.py`) finds nothing wrong: no test reads the real limits or the real disk through it.
+    The test of the check itself calls its functions, or hands the daemon its own `machine_check`."""
+    from vataga.engine import machine_check
+    monkeypatch.setattr(machine_check, "causes", lambda *args: [])
+    monkeypatch.setattr(machine_check, "unmet", lambda *args: [], raising=False)
+
+
 def node_binary() -> str:
     """The `node` that runs the plugin's JavaScript tests: on PATH, else the newest nvm install (the project check
     runs with a PATH that does not include nvm). Missing node is a failure, not a skip."""
@@ -50,6 +60,13 @@ def own_engine_state(tmp_path_factory, monkeypatch):
     """No test reads or writes the engine state of the machine it runs on (`journal.state_root`, the `describe` cache
     among it): each test has its own. A test that sets XDG_STATE_HOME itself overrides it."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
+@pytest.fixture(autouse=True)
+def own_leaders(monkeypatch):
+    """The processes a test started, or its fakes of them, are not those of the next test: `processes.reap_leaders` polls every leader of the process."""
+    from vataga.engine import processes
+    monkeypatch.setattr(processes, "LEADERS", {})
 
 
 @pytest.fixture(autouse=True)
@@ -88,3 +105,64 @@ def describe_starts_no_client(request, monkeypatch):
                 "plugin": None, "hook_timeout": None, "version": "stand-in"}
 
     monkeypatch.setattr(describe, "of", stand_in)
+
+
+def _parent_of(pid):
+    """The parent of `pid`, 0 when its stat cannot be read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as file:
+            stat = file.read()
+        return int(stat[stat.rindex(b")") + 2:].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _is_descendant(pid, ancestor, parents):
+    """Whether `pid` is a descendant of `ancestor` by the parent chain (an orphan counts through the subreaper that adopted it).
+    `parents` (pid -> parent pid) is filled on the way, so that a pid is read once; None: nothing is kept."""
+    parents = {} if parents is None else parents
+    for _ in range(4096):
+        if pid == ancestor:
+            return True
+        if pid <= 1:
+            return False
+        if pid not in parents:
+            parents[pid] = _parent_of(pid)
+        pid = parents[pid]
+    return False
+
+
+@pytest.fixture(autouse=True)
+def scan_sees_only_its_own_processes():
+    """The scan of `processes.owned` runs over every process of the user, and one it cannot read, started after the run, makes a
+    stop `unknown` (production's rule: doubt is `unknown`). A test must not depend on what else the host starts meanwhile (the
+    sshd-session of a new login): a process that is not a descendant of the test and whose environ cannot be read is taken as
+    holding no token. Pytest is a child subreaper, so a setsid child whose leader died (reparented) is still the test's own.
+    The parents read are kept for one scan only: a pid may be another process by the next one."""
+    from vataga.engine import processes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(36, 1)           # PR_SET_CHILD_SUBREAPER
+    real, scan, me = processes.environ_of, processes.owned, os.getpid()
+    parents = None              # of the scan that runs
+
+    def environ_of(pid):
+        try:
+            return real(pid)
+        except OSError:
+            if _is_descendant(pid, me, parents):
+                raise
+            return b""
+
+    def owned(*args, **kwargs):
+        nonlocal parents
+        parents = {}
+        try:
+            return scan(*args, **kwargs)
+        finally:
+            parents = None
+    patch = pytest.MonkeyPatch()        # its own: a test's `monkeypatch.undo()` must not lift the isolation
+    patch.setattr(processes, "environ_of", environ_of)
+    patch.setattr(processes, "owned", owned)
+    yield
+    patch.undo()
+    libc.prctl(36, 0)

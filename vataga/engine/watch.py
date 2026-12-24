@@ -11,6 +11,7 @@ source seen for the first time, at a start or later, starts at its current end t
 """
 import heapq
 import json
+import os
 from pathlib import Path
 
 from .events import Log
@@ -56,6 +57,8 @@ class Watcher:
         """`(index, entry, end offset)` of every complete line from the cursor on whose index is at least `floor`."""
         offset, index = self.cursor.get(source, (0, 0))
         try:
+            if source in self.cursor and os.stat(path).st_size == offset:
+                return                          # nothing was added since the last look: most journals, at most passes
             with open(path, "rb") as handle:
                 if handle.seek(0, 2) < offset:
                     offset, index = 0, 0

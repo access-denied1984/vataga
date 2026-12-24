@@ -9,13 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import held_leases
 from tests.engine.test_daemon import Machine, REPOSITORY as HUB_REPOSITORY
-from tests.engine.test_fleet_runner import REPOSITORY as RUNNER_REPOSITORY, World, lease
+from tests.engine.test_fleet_runner import REPOSITORY as RUNNER_REPOSITORY, World, add_task
 from vataga.engine import api, application, inbox, repin
 from vataga.engine.fleet import channel, relay, replica, store
 from vataga.engine.journal import Journal
 
-HUB = '[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n'
+HUB = '[machine]\nname = "alpha"\n[hub]\nport = 5\nrelay_wait = 90\n[queue]\nparallel = 1\n'
 REF = f"{HUB_REPOSITORY}#1"
 RUNNING = {"started": "worker", "handle": "h1", "runs": "agent", "source": "engine"}
 ROUTES = [("/api/task/stop", "ref", "stop"), ("/api/task/restart", "ref", "restart"), ("/api/repin", "reference", "repin")]
@@ -28,11 +29,11 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(channel, "SEEN", {})
     for name in ("hub", "runner"):
         (tmp_path / name).mkdir()
-    hub = Machine(tmp_path / "hub", HUB)
+    hub = Machine(tmp_path / "hub", 'core = "pull"\n' + HUB)
     daemon = hub.daemon()
     server = SimpleNamespace(daemon=daemon, loaded=daemon.loaded, state=hub.state)
     store.save_machine(hub.state, store.Machine("beta", "digest", store.now_text(), None))
-    store.grant(hub.state, REF, "beta", (1, "alpha"))
+    held_leases.hold(hub.state, REF, "beta", (1, "alpha"))
     runner = World(tmp_path / "runner", SimpleNamespace(url="http://127.0.0.1:9"))
     found = SimpleNamespace(hub=hub, server=server, runner=runner, tmp=tmp_path, monkeypatch=monkeypatch)
     yield found
@@ -55,7 +56,7 @@ def command_status(world, id):
 def runner_task(world):
     """The runner daemon holding the task the hub leased to it."""
     daemon = world.runner.daemon()
-    reference = lease(world.runner, daemon)
+    reference = add_task(world.runner, daemon)
     assert reference.rpartition("#")[2] == "1"
     return daemon, reference
 
@@ -94,7 +95,7 @@ def test_owner_of_is_the_machine_of_the_lease_or_empty(world):
     daemon = world.server.daemon
     assert relay.owner_of(daemon, REF) == "beta"
     assert relay.owner_of(daemon, f"{HUB_REPOSITORY}#2") == ""
-    store.grant(world.hub.state, f"{HUB_REPOSITORY}#3", "alpha", (1, "alpha"))
+    held_leases.hold(world.hub.state, f"{HUB_REPOSITORY}#3", "alpha", (1, "alpha"))
     assert relay.owner_of(daemon, f"{HUB_REPOSITORY}#3") == ""
 
 

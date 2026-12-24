@@ -45,6 +45,16 @@ def token_of(entry: dict) -> str:
     return entry["token"] if isinstance(entry.get("token"), str) else ""
 
 
+def refused_last(entries: list, token: str, role: str, refused: str, roles: Iterable[str], renamed: dict) -> dict | None:
+    """The result of `role` that its check refused with the verdict `refused`, while it is the latest step result of `token`: the role is run
+    again at once. None after anything else: another step, or the owner's answer or retry. The daemon's notices and the entries of no step
+    (a model server's start) are no step result."""
+    last = next((e for e in reversed(entries) if "step" in e and "result" in e and e.get("source") != "daemon" and closing_token(e) == token), None)
+    if last is None or last["result"] != refused or not is_role_source(last) or role_of(last, roles, renamed) != role:
+        return None
+    return last
+
+
 def keeps_question(entry: dict) -> bool:
     """Whether a `step` or `started` entry leaves the open question open: a run of the answering role for it (`answers`) that has not
     answered it, so the owner may still answer first."""

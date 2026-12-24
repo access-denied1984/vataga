@@ -452,16 +452,18 @@ def _verdict(model, loaded, provider, kind, now_, read, record=None, reuse=None,
     return Verdict(model, is_open, reason, reopens)
 
 
-def provider_status(loaded, name, now_, readers=None, stored=None, state=None):
+def provider_status(loaded, name, now_, readers=None, stored=None, state=None, cached=False):
     """The `Verdict` of provider `name` alone (its `model` is the name): a missing field closes it as `incomplete: ...`, a reader
     that fails as `unreadable: ...`. With `stored` (`stored_readings`) no reader runs: what it does not hold is `not read yet`. `state` is where a managed provider's
-    state file is (None: the default state folder)."""
+    state file is (None: the default state folder). With `cached` and a `state`, a recorded reading younger than `report.reading_reuse` seconds is
+    taken instead of running the reader, and a reading that is run is recorded (as `status` does)."""
     kind = loaded.value(f"providers.{name}.kind")
     if kind is None:
         return Verdict(name, False, f"incomplete: providers.{name}.kind is not set")
     try:
         read = _only(stored) if stored else _reader(readers)
-        return _verdict(name, loaded, name, kind, now_, read, reuse=stored, context=KindContext(Path(state) if state is not None else None, None, bool(stored)))
+        record, reuse = (_recorder(loaded, now_, state), _reuse(loaded, now_, state)) if cached and not stored else (None, stored)
+        return _verdict(name, loaded, name, kind, now_, read, record=record, reuse=reuse, context=KindContext(Path(state) if state is not None else None, None, bool(stored)))
     except SettingsError as error:
         return Verdict(name, False, f"incomplete: {error}")
 
@@ -520,16 +522,18 @@ def status(role, loaded, now_, readers=None, state=None, stored=None, edited=Non
     return found
 
 
-def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None):
-    """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening."""
+def choose(role, loaded, now_, readers=None, state=None, stored=None, edited=None, lacks=None, starting_of=None, task=None, held=None, demote=()):
+    """`Pick(model)` of the first open model of `role` (after its model rules), else `Wait` until the earliest reopening. The models in `demote`
+    come last: one is picked only when no other model is open."""
     if role not in loaded.names("roles"):
         raise SettingsError(f"no role {role!r} in the settings (known: {', '.join(loaded.names('roles'))})")
     if edited is None:
         edited = plan(role, loaded, now_, state, stored, task)
     verdicts = status(role, loaded, now_, readers, state, stored, edited, lacks, starting_of, task, held)
-    for verdict in verdicts:
-        if verdict.open:
-            return Pick(verdict.model, edited.matched, edited.commits)
+    opened = [verdict for verdict in verdicts if verdict.open]
+    if opened:
+        first = next((verdict for verdict in opened if verdict.model not in demote), opened[0])
+        return Pick(first.model, edited.matched, edited.commits)
     eligible = [v for v in verdicts if meets(loaded, role, v.model)]
     known = [v.reopens for v in eligible if v.reopens is not None]
     reasons = tuple(f"{v.model}: {v.reason}" for v in eligible or verdicts)
@@ -558,7 +562,7 @@ def when(moment):
 def report(roles, loaded, out=print, readers=None, state=None, at=None):
     """Print each model of `roles` with its state and the choice; 0 when every role has a pick, else 1. The model rules of a role are
     evaluated once, over the readings recorded in `state` (none without one); they, and a line per note, are printed before the models.
-    The holds in force in `state` (ADR 0009) are listed first, each with its reopening, and close their models. `at` is the moment (default: now)."""
+    The holds in force in `state` are listed first, each with its reopening, and close their models. `at` is the moment (default: now)."""
     code, now_ = 0, at or now()
     stored = stored_readings(state, now_, loaded) if state else None
     held = None

@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
+from vataga.adapters.github.issues_transport import GitHubError
 from vataga.engine import providers, run
 from tests.engine import test_live_check as live_check, test_run as base
 
@@ -248,7 +249,7 @@ def test_start_entry_records_model_and_effort(tmp_path):
     agent = live_check.EnvAgent(world, base.SCRIPT)
     engine = run.Engine(live_check.machine(tmp_path, '[roles.worker]\neffort = "high"\n'), base.REPOSITORY, base.Tracker(world),
                         base.Host(world), base.Git(world), agent, state=tmp_path / "state",
-                        choose=lambda role, loaded, now, lacks=None: providers.Pick("claude:sonnet"))
+                        choose=lambda role, loaded, now, lacks=None, demote=(): providers.Pick("claude:sonnet"))
     live_check.until_started(engine, "worker")
     entry = next(e for e in base.journal(tmp_path).read() if e.get("started") == "worker" and e.get("runs") == "agent")
     assert (entry["model"], entry["effort"]) == ("claude:sonnet", "high")
@@ -256,46 +257,11 @@ def test_start_entry_records_model_and_effort(tmp_path):
 
 
 # ---- a gated write runs only on the owner's approval (`run.held_write`)
-from vataga import shipped as shipped_dir   # noqa: E402
 from vataga.engine import scheme as scheme_module, settings   # noqa: E402
 from vataga.engine.journal import Journal   # noqa: E402
 from vataga.engine.replay import valid_under   # noqa: E402
 from vataga.engine.scheme_flow import SchemeFlow   # noqa: E402
-
-HEAD_A, HEAD_B = "a" * 40, "b" * 40
-
-
-class GateJournal(list):
-    def read(self):
-        return list(self)
-
-
-def gate_ctx(tmp_path, do, ask="", requires="", setting="", entries=()):
-    """A context of a two-node scheme: the action `write` (`do`) and, with `ask`, the ask node of that name."""
-    nodes = {"write": {"kind": "action", "do": do, **({"requires": requires} if requires else {})}}
-    if ask:
-        nodes[ask] = {"kind": "ask", "options": ["yes", "no"]}
-    scheme = scheme_module.parse("task", {"start": "write", "nodes": nodes})
-    (tmp_path / "engine.toml").write_text(f"[repositories.demo]\n{setting}\n")
-    loaded = settings.load("demo", tmp_path / "machine.toml", shipped=shipped_dir.DIR)
-    live = settings.SettingsLive(loaded, "demo")
-    facts = SimpleNamespace(head=HEAD_A, commit=HEAD_A, wanted=None, target="master", pr=7)
-    git = SimpleNamespace(commit=lambda branch: facts.commit, branch_head=lambda target, where: facts.head)
-    journal = GateJournal(entries)
-    return SimpleNamespace(flow=SchemeFlow(scheme, live, False), entries=journal, journal=journal, round=journal, loaded=loaded,
-                           engine=SimpleNamespace(repository="demo", git=git), facts=facts, git=git, branch="feat/x", token="", via="", args={}, do="")
-
-
-def asked(ctx):
-    return [e["asked"] for e in ctx.journal if "asked" in e]
-
-
-def said_yes(ctx, step="write", source="owner", **more):
-    """The answer to the latest question, as the inbox records it."""
-    question = next((e for e in reversed(ctx.journal) if "asked" in e), {})
-    entry = {"step": question.get("asked", step), "result": "yes", "source": source, "head": ctx.facts.head, "commit": ctx.facts.commit,
-             **({"payload": question["payload"]} if "payload" in question else {}), **more}
-    ctx.journal.append(entry)
+from tests.engine.gate_context import HEAD_A, HEAD_B, asked, gate_ctx, said_yes   # noqa: E402
 
 
 @pytest.mark.parametrize("do, ask", [("merge", "owner yes on merge"), ("merge locally", "owner yes on merge"), ("split task", "worker: split"),
@@ -432,3 +398,17 @@ def test_owner_yes_cannot_split_replacement_parts_same_head(tmp_path):
     ctx.journal.append(split("one", "two"))
     assert run.held_write(ctx, "write") is not None and asked(ctx)[-1] == "write: approval"
     assert "two" in ctx.journal[-1]["shows"]
+
+
+@pytest.mark.parametrize("what, method", [("done", "set_status"), ("closed", "close")])
+def test_members_do_not_turn_a_failure_of_the_service_into_a_result(monkeypatch, what, method):
+    monkeypatch.setattr(run, "epic_members", lambda ctx: (1, 2))
+    tracker = Epic()
+
+    def down(*args):
+        raise GitHubError("down", reason="transient", write="unknown")
+    monkeypatch.setattr(tracker, method, down)
+    loaded = SimpleNamespace(repository_value=lambda repository, key: "done")
+    ctx = SimpleNamespace(tracker=tracker, loaded=loaded, engine=SimpleNamespace(repository="demo"), args={"what": what})
+    with pytest.raises(GitHubError):
+        run.run_members(ctx, "members")

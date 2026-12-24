@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ... import shipped
+from ...dispatch.adapters import hub as leasing
+from ...dispatch.domain.lease import Executor
 from .. import api, machine_file, settings, settings_view
 from ..writes import context, scopes
 from ..writes import ledger as write_ledger
@@ -153,9 +155,76 @@ def holds(server, machine, op, reference):
     """Whether `op` is of the generation `machine` holds `reference` at (C12); a taskless op has none."""
     if reference is None:
         return op.generation == context.NO_GENERATION
-    lease = store.leases(server.state).get(reference)
-    return (lease is not None and lease.machine == machine and reference.rpartition("#")[0] == op.repository
-            and op.generation == store.generation(lease))
+    if reference.rpartition("#")[0] != op.repository:
+        return False
+    # only a task of a pulled repository is leased to a runner
+    return settings.pulled(server.loaded, op.repository) and leasing.held_at(server.state, server.loaded, machine, reference, op.generation)
+
+
+def is_generation(given):
+    return isinstance(given, list) and [type(part) for part in given] == [int, str, int]
+
+
+def executor_of(given):
+    """The `Executor` a request body names; None when it names none."""
+    found = given.get("executor")
+    if not (isinstance(found, dict) and isinstance(found.get("machine"), str) and type(found.get("epoch")) is int):
+        return None
+    return Executor(found["machine"], found["epoch"])
+
+
+def lease_request(headers, body):
+    """`(body, executor, None)` of a lease request of the machine that sends it, else `(None, None, the answer)`."""
+    given = asked(body) or {}
+    executor = executor_of(given)
+    if executor is None:
+        return None, None, (400, {"error": "expected {executor: {machine, epoch}, ...}"})
+    if executor.machine != headers[":machine"]:
+        return None, None, (403, {"error": "a machine takes leases under its own name"})
+    return given, executor, None
+
+
+def take(server, query, headers, body):
+    """`POST /api/hub/take {executor, slots: {repository: n}, capabilities: {repositories}}`: leases for the runner's free slots."""
+    given, executor, refused = lease_request(headers, body)
+    if refused:
+        return refused
+    slots, capabilities = given.get("slots"), given.get("capabilities") or {}
+    repositories = capabilities.get("repositories", []) if isinstance(capabilities, dict) else None
+    if not (isinstance(slots, dict) and all(type(count) is int for count in slots.values()) and isinstance(repositories, list)):
+        return 400, {"error": "expected {executor, slots: {repository: n}, capabilities: {repositories: []}}"}
+    found = leasing.take(server.state, server.loaded, executor, slots, {name for name in repositories if isinstance(name, str)}, server.clock())
+    ttl = server.loaded.value("lease.ttl")
+    return 200, {"leases": [{"reference": lease.reference, "generation": list(lease.generation), "until": lease.until, "ttl": ttl}
+                            for lease in found]}
+
+
+def renew(server, query, headers, body):
+    """`POST /api/hub/renew {executor, leases: [{reference, generation}]}`."""
+    given, executor, refused = lease_request(headers, body)
+    if refused:
+        return refused
+    rows = given.get("leases")
+    if not (isinstance(rows, list) and all(isinstance(row, dict) and isinstance(row.get("reference"), str)
+                                           and is_generation(row.get("generation")) for row in rows)):
+        return 400, {"error": "expected {executor, leases: [{reference, generation}]}"}
+    held = [(row["reference"], tuple(row["generation"])) for row in rows]
+    renewed, lost = leasing.renew(server.state, server.loaded, executor, held, server.clock())
+    ttl = server.loaded.value("lease.ttl")
+    return 200, {"renewed": [{"reference": lease.reference, "until": lease.until, "ttl": ttl} for lease in renewed], "lost": lost}
+
+
+def done(server, query, headers, body):
+    """`POST /api/hub/done {executor, reference, generation, outcome}`: the outcome of a step; 409 when the lease was given away."""
+    given, executor, refused = lease_request(headers, body)
+    if refused:
+        return refused
+    reference, generation, outcome = (given.get(key) for key in ("reference", "generation", "outcome"))
+    if not (isinstance(reference, str) and is_generation(generation) and isinstance(outcome, dict) and isinstance(outcome.get("decision"), str)):
+        return 400, {"error": "expected {executor, reference, generation, outcome: {decision}}"}
+    if not leasing.done(server.state, server.loaded, executor, reference, tuple(generation), outcome, server.clock()):
+        return 409, {"error": "lost"}
+    return 200, {"ok": True}
 
 
 def write(server, query, headers, body):
@@ -167,7 +236,7 @@ def write(server, query, headers, body):
         return 400, {"error": "expected {op, reference}"}
     if op.repository not in server.loaded.names("repositories"):
         return 200, {"result": "refused", "reason": "unknown repository"}
-    loaded = settings.load(op.repository, machine_file=server.loaded.files[settings.MACHINE], shipped=server.loaded.shipped)
+    loaded = settings.load(op.repository, machine_file=server.loaded.files[settings.MACHINE], shipped=server.loaded.shipped, others_stop=True)
     hub_name = settings.machine_name(server.loaded)
     with claims.admission(server.state):        # the lease is the same at the grant as at its check
         if not holds(server, headers[":machine"], op, reference):
@@ -209,7 +278,7 @@ def listed(server, machine, held, hub_name):
     return {"name": machine.name, "hub": machine.hub, "online": channel.online(machine, server.loaded), "last_seen": machine.last_seen,
             "version": machine.version, "commit": machine.commit, "api_url": machine.api_url,
             "slots": {"free": machine.slots_free, "total": machine.slots_total},
-            "leases": sorted(reference for reference, lease in held.items() if lease.machine == machine.name),
+            "leases": sorted(reference for reference, holder in held.items() if holder == machine.name),
             "repositories": repositories, "providers": machine.capabilities.get("providers", {}),
             "local": machine.capabilities.get("local", {}),
             "readings": ledger.of_machine(server.state, machine.name, machine.name == hub_name)}
@@ -217,7 +286,7 @@ def listed(server, machine, held, hub_name):
 
 def get_machines(server, query, headers, body):
     """`GET /api/machines`: the hub's own row and every joined machine."""
-    held, hub_name = store.leases(server.state), settings.machine_name(server.loaded)
+    held, hub_name = leasing.holders(server.state, server.loaded), settings.machine_name(server.loaded)
     return 200, [listed(server, machine, held, hub_name) for machine in sorted(store.machines(server.state).values(), key=lambda one: (not one.hub, one.name))]
 
 
@@ -282,7 +351,7 @@ def term_notice(server, query, headers, body):
             settings.flatten({"hub": {"url": url}}, settings.SPEC, settings.MACHINE, "notice")
         except settings.SettingsError:
             return 400, {"error": "invalid hub_url"}
-        loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped)
+        loaded = settings.load(None, machine_file=server.daemon.machine_file, shipped=server.loaded.shipped, others_stop=True)
         if loaded.value("hub.url") != url:
             written = []
             if not loaded.value("hub.url"):
@@ -354,7 +423,7 @@ def switch(server, query, headers, body):
         file = server.daemon.machine_file
 
         def read(text):
-            return settings.load(None, file, text, shipped=shipped.DIR)
+            return settings.load(None, file, text, shipped=shipped.DIR, others_stop=True)
 
         current = read(machine_file.read(settings.engine_file(file))[0])
         if name not in placement.may(current, settings.machine_name(current), repository):
@@ -376,30 +445,8 @@ def switch(server, query, headers, body):
             return new
 
         api.commit(server, headers, version, {settings.toml_key(path): [name]}, [], build)
-        return 200, listed(server, row, store.leases(server.state), settings.machine_name(server.loaded))
+        return 200, listed(server, row, leasing.holders(server.state, server.loaded), settings.machine_name(server.loaded))
     return api.guarded(server, {}, work)
-
-
-def move(server, query, headers, body):
-    """`POST /api/task/move {ref, machine, ahead_seen}` (C15): the owner moves a leased task to `machine`, which starts it at once.
-    `409` when the old machine's last reported commits ahead differ from `ahead_seen` (with the count), or `machine` is not in the
-    task's set; `404` for an unknown reference. The old machine is released, whether it is online or not."""
-    given = asked(body) or {}
-    text, target, seen = (given.get(key) for key in ("ref", "machine", "ahead_seen"))
-    if not (isinstance(text, str) and isinstance(target, str) and type(seen) is int and seen >= 0):
-        return 400, {"error": "expected {ref: str, machine: str, ahead_seen: int}"}
-    try:
-        engine, ref = api.locate(server, text)
-    except api.UnknownRepository as error:
-        return 404, {"error": str(error)}
-    except ValueError as error:
-        return 400, {"error": str(error)}
-    if not isinstance(server.daemon.fleet, hub.Hub):
-        return 409, {"error": "this machine is not a hub"}
-    try:
-        return server.daemon.fleet.move(server.daemon, engine, ref, target, seen)
-    except (*UNREADABLE, write_ledger.Moved, write_ledger.LedgerError) as error:
-        return 503, {"error": f"the task is not moved: {error}"}
 
 
 def get_machine_settings(server, query, headers, body):
@@ -443,7 +490,7 @@ def put_machine_settings(server, query, headers, body):
 def check_public_tables(loaded, reset):
     """403 for the reset of a table a `web.public_readonly` pattern reaches into: which of its leaves the other machine set is
     not known here."""
-    patterns = [pattern.split(".") for pattern in loaded.value("web.public_readonly")]
+    patterns = [list(settings.NEEDS), *(pattern.split(".") for pattern in loaded.value("web.public_readonly"))]
     for key in reset:
         found = settings.parse_key(key)
         if settings.is_table(found) and any(all(part in ("*", segment) for part, segment in zip(pattern, found)) for pattern in patterns):
@@ -471,9 +518,10 @@ def ensure_self(loaded, state):
                            store.Machine(name, digest, store.now_text(), None, hub=True, commit=commit, version=version))
 
 
-HUB_ROUTES.update({("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
+HUB_ROUTES.update({("POST", "/api/hub/take"): take, ("POST", "/api/hub/renew"): renew, ("POST", "/api/hub/done"): done,
+                   ("POST", "/api/hub/join"): join, ("POST", "/api/hub/poll"): poll, ("POST", "/api/hub/result"): result,
                    ("POST", "/api/hub/write"): write, ("POST", "/api/hub/term"): term_notice, ("POST", "/api/hub/write-outcome"): write_outcome})
-api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("POST", "/api/task/move"): move, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
+api.ROUTES.update({("POST", "/api/hub/promote"): promote, ("GET", "/api/machines"): get_machines, ("POST", "/api/machines/join-code"): join_code,
                    ("DELETE", "/api/machines/{m}"): delete_machine, ("PUT", "/api/machines/{m}/repositories/{r}"): switch,
                    ("GET", "/api/machines/{m}/settings"): get_machine_settings, ("POST", "/api/machines/{m}/update"): update_machine,
                    ("PUT", "/api/machines/{m}/settings"): put_machine_settings})

@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 
 from .. import isolation, processes, test_runs
-from ..processes import FORMAT, LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, format_of, launching, new_launch, read_launch, stop_run, wrapper, write_json
+from ..processes import (FORMAT, LAUNCH_GRACE, LAUNCH_WAIT, TOKEN_ENV, alive, format_of, launching, lost_reason, new_launch, read_launch,
+                          stop_run, wrapper, write_json)
 
 FINISHED, RUNNING, UNKNOWN = "finished", "running", "unknown"
 STATE = Path.home() / ".local" / "state" / "vataga" / "checks"
@@ -42,7 +43,6 @@ class CommandCheck:
         self.env = env or {}          # variables every `start` adds to its own (the machine's test queue, vataga/engine/test_runs.py)
         self.state = Path(state) if state else STATE
         self.launch_wait, self.launch_grace, self.clock = launch_wait, launch_grace, clock
-        self.children = {}      # the processes this engine started: reaped on poll, so a finished one is no zombie
 
     def start_argv(self, handle, folder, argv, env, given=None, isolate=False):
         """As `start`, for a program and its arguments: no shell parses them and the process gets `env` and `RUN_DIR` only. `RUN_DIR`
@@ -63,7 +63,7 @@ class CommandCheck:
             process = subprocess.Popen(["sh", "-c", script, "sh", *argv], cwd=folder, stdin=subprocess.DEVNULL,
                                        stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
         processes.record_started(home, info, process, "run.json")
-        self.children[handle] = process
+        processes.lead(handle, process)
         return handle
 
     def start(self, handle, folder, command, isolate=False):
@@ -83,7 +83,7 @@ class CommandCheck:
             process = subprocess.Popen(["sh", "-c", script, "sh", *words], cwd=folder, stdin=subprocess.DEVNULL,
                                        stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
         processes.record_started(home, info, process, "run.json")
-        self.children[handle] = process
+        processes.lead(handle, process)
         return handle
 
     def poll(self, handle):
@@ -95,9 +95,7 @@ class CommandCheck:
         if not (home / "run.json").exists():
             return UNKNOWN
         info = read_launch(home)
-        child = self.children.get(handle)
-        if child is not None:
-            child.poll()
+        processes.reap(handle)
         if info.get("pid") is None:        # the engine was cut off between the process and its record
             return RUNNING if launching(info, self.clock()) else FINISHED
         return RUNNING if alive(info) else FINISHED
@@ -126,11 +124,19 @@ class CommandCheck:
             (home / "timeout").touch()
         return self.stop(handle, force=True)
 
+    def output(self, handle):
+        """The whole output of a run (`out.txt`), not the kept head and tail; "" when there is none."""
+        out = self.state / handle / "out.txt"
+        return out.read_text(errors="replace") if out.exists() else ""
+
     def result(self, handle):
-        """`{exit, head, tail}` of a finished run: `exit` is None when the process was lost before it wrote its code; `timeout` is true when `kill` ended it."""
+        """`{exit, head, tail}` of a finished run: `exit` is None when the process was lost before it wrote its code; `timeout` is true when `kill` ended it. A lost run
+        (no code, no timeout) also has `lost`: why."""
         home = self.state / handle
         code = (home / "exit").read_text().strip() if (home / "exit").exists() else None
         text = (home / "out.txt").read_text(errors="replace") if (home / "out.txt").exists() else ""
         found = {"exit": int(code) if code and code.lstrip("-").isdigit() else None,
                  "head": text[:HEAD] if len(text) > TAIL else "", "tail": text[-TAIL:]}
-        return {**found, "timeout": True} if (home / "timeout").exists() else found
+        if (home / "timeout").exists():
+            return {**found, "timeout": True}
+        return found if found["exit"] is not None else {**found, "lost": lost_reason(home)}

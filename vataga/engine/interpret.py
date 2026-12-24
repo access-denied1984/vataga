@@ -11,13 +11,14 @@ after a `failed` result: it is stale with the `per` facts of its node like any v
 An *interrupt* is a scheme-level rule by phase: `first` before any stop or question, `before` after a question and before the chain,
 `after` the chain unless it ended at a holding wait (a `wait` that is not `interruptible` and whose `until` is false), a question
 or the end. A step of a node tagged `releases` is taken as it is: no `before` or `after` interrupt and no stale `per` comes before it. The first true one by `(order, id)` wins; with `return` it is a `Step(to, via=<its via, else its id>)`, an excursion counted under that name, else `to` is entered as a node.
-A *return edge* leads to a node on the path; when the node it counts (`limit_of`, else its `from`) has used its `max_visits`
+A *return edge* leads to a node on the path; when the node it counts (`limit_of`, else its `from`; when that has no limit, is no ask and no `limit_of` is set, the node it returns to) has used its `max_visits`
 (a role node's `rounds` by default), the chain takes that node's `on_limit` instead. A return edge with `counts = false`
 skips this limit check.
 """
-import json
 from dataclasses import replace
 
+from ..dispatch.application import failures
+from ..questions import application as questions
 from . import cel, journal_facts  # noqa: F401  (registers the journal facts)
 from .agent import FAILED
 from .decisions import Ask, End, Step, Wait
@@ -26,7 +27,7 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import RUNS, answers_questions, is_route
+from .scheme_check import FAILURE_COUNTS, JOURNAL_ALONE, RUNS, _names, answers_questions, failure_asks, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
@@ -119,6 +120,13 @@ def _held(journal, token=""):
     return None
 
 
+def standing_question(scheme, entries):
+    """`(asked entry, left to the owner)` of the standing question of an ask a failure leads to, else None."""
+    if not (asks := failure_asks(scheme)):
+        return None
+    return failures.standing_question(entries, asks, {id for id, node in scheme.nodes.items() if answers_questions(node)})
+
+
 class _Chain:
     """The decision from a position, with whether it is a question."""
 
@@ -167,29 +175,34 @@ class _Chain:
         spec = self.scheme.nodes.get(id)
         return spec is not None and answers_questions(spec)
 
+    def _answers(self, node):
+        """The verdicts of the role `node` runs that answer a question (`roles.<r>.answers`)."""
+        live = self.r.live
+        return getattr(live, "answers", lambda role: ("answer",))(role_of(self.scheme.nodes[node], live))
+
     def _asked(self, node):
         """The token arrives at the ask `node`: the answering role runs for it while the ask's edge to that role holds and the role has
         visits left, else the owner is asked; once the role has run for it and left it open, the owner is."""
         latest = self.r.path[-1].entry if self.r.path else {}
         if latest.get("answers") == node:
             return self._owners_question(node, latest)
+        standing = standing_question(self.scheme, self.r.entries)
+        if standing and standing[0]["asked"] == node and standing[1]:
+            self.question = True
+            return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
         env = Env(self.facts, self.r, node)
         for edge in self.scheme.edges_from(node):
             if is_route(self.scheme, edge) and _true(edge.when, env):
                 limit = self.limit(edge.to)
-                if limit is None or self.r.visits(edge.to) < limit:
+                if limit is None or self._used(edge.to) < limit:
                     return Step(edge.to, answers=node, uncounted=not edge.counts)
         self.question = True
         return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
 
     def _owners_question(self, asker, entry):
         """The question of `asker` that the answering role (its `entry`) did not answer: the owner's, with the same options."""
-        data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
-        reason = f"{entry['step']}: {entry['result']}" if entry.get("step") and entry.get("result") else ""
-        if data:
-            reason += f" {json.dumps(data, ensure_ascii=False)}"
         self.question = True
-        return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=reason)
+        return Ask(asker, dict.fromkeys(self.scheme.nodes[asker].options, ""), reason=questions.owner_note(entry))
 
     def choose(self, node):
         """The first edge from `node` whose condition holds, else its default edge, else None. The edge of an ask to the answering role
@@ -210,12 +223,32 @@ class _Chain:
             return spec.max_visits
         return self.r.live.rounds(role_of(spec, self.r.live)) if spec.kind == "role" else None
 
+    def _used(self, node):
+        """The visits of `node` that count against its limit. For an answering role they are the runs of the question it answers now that gave
+        no answer (a result outside its `answers`: failed, changed, invalid, a retry): the runs since its last answer or escalation, not the answers of the round (ADR 0003)."""
+        if not self._answering(node) or self.scheme.nodes[node].kind != "role":
+            return self.r.visits(node)
+        spent = 0
+        runs = self.r.history(node)      # not the path: a walk back cuts from it the runs and the asker's result
+        asker = runs[-1].get("answers") if runs else None
+        if asker in self.scheme.nodes:
+            runs = self.r.history_since(node, asker)      # a new question of the asker starts the count again
+        answers = self._answers(node)
+        for entry in reversed(runs):
+            if entry.get("result") in answers:
+                break
+            spent += not entry.get("uncounted")
+        return spent
+
     def route(self, edge):
         """Where `edge` leads: the `on_limit` of the node it counts when it is a return edge and that node has used its visits (no `on_limit`: the owner)."""
         if self.is_return(edge) and edge.counts:
             counted = edge.limit_of or edge.from_
             limit = self.limit(counted)
-            if limit is not None and self.r.visits(counted) >= limit:
+            if limit is None and not edge.limit_of and self.scheme.nodes[edge.from_].kind in ("action", "command") and self.scheme.nodes[edge.to].kind == "role":
+                counted = edge.to       # an edge of an old pin leaves an action (checks) that has no limit: the role it returns to bounds it by its `rounds`
+                limit = self.limit(counted)
+            if limit is not None and self._used(counted) >= limit:
                 return self.scheme.nodes[counted].on_limit or OWNER
         return edge.to
 
@@ -232,7 +265,7 @@ class _Chain:
         asker = entry.get("answers")
         if asker in self.scheme.nodes and target == node:
             return Step(node, answers=asker, uncounted=not edge.counts)        # the answering role retries the same question; a spent limit routes elsewhere and the owner gets the question below
-        if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") == "answer")):
+        if asker in self.scheme.nodes and (target == OWNER or not (self.scheme.nodes[asker].kind == "role" and entry.get("result") in self._answers(node))):
             return self._owners_question(asker, entry)      # an ask's answer is recorded as the ask's own result: none was
         if target == OWNER:
             return self._owner(node)
@@ -266,6 +299,51 @@ def _interrupt(scheme, facts, r, phase, waiting=False):
                 return Step(one.to, via=one.via or one.id)
             return _Chain(scheme, facts, r).enter(one.to)
     return None
+
+
+def _read_by(text):
+    calls, names = _names(text)
+    return calls | names
+
+
+def waits_out_failures(scheme):
+    """Whether an interrupt of the scheme reads how often a step failed: the scheme says what a failure does, so the engine asks nobody."""
+    return any(_read_by(one.when) & FAILURE_COUNTS for one in scheme.interrupts)
+
+
+def held_by_journal(scheme, facts, journal, live):
+    """The wait a `first` interrupt holds the task at (`_interrupted_by_journal`), else None."""
+    node, env = _interrupted_by_journal(scheme, facts, journal, live)
+    return node if node and node.kind == "wait" and not _true(node.until or "false", env) else None
+
+
+def asked_by_journal(scheme, facts, journal, live):
+    """The ask a failure leads to when a `first` interrupt that holds now (`_interrupted_by_journal`) leads there, else None."""
+    node, _env = _interrupted_by_journal(scheme, facts, journal, live)
+    return node.id if node and node.id in failure_asks(scheme) else None
+
+
+def _interrupted_by_journal(scheme, facts, journal, live):
+    """`(the node the first `first` interrupt that holds leads to, the scope it was decided in)`, decided from the journal and the facts'
+    `engine_commit` and `now` alone; `(None, None)` when none holds, or when an interrupt before it needs the facts of the task. The owner's
+    Stop and an ended round's own end come first."""
+    journal = [x for x in journal if isinstance(x, dict)]
+    if stopping_of(journal):
+        return None, None
+    journal = journal[restart_cut(journal):]
+    entries = journal[last_ended(journal) + 1:] if scheme.again_when else journal
+    r = replay(scheme, entries, live)
+    if r.ended:
+        return None, None
+    env = Env(facts, r)
+    for one in sorted(scheme.interrupts, key=lambda i: (i.order, i.id)):
+        if one.phase != "first":
+            continue
+        if not _read_by(one.when) <= JOURNAL_ALONE:
+            return None, None
+        if _true(one.when, env):
+            return scheme.nodes[one.to], env
+    return None, None
 
 
 def _after(scheme, facts, r, chain, decision):
@@ -335,6 +413,11 @@ def decide(scheme, facts, journal, live):
     if asked := _held(journal):
         return [asked]
     chain = _Chain(scheme, facts, r)
+    if standing := standing_question(scheme, entries):      # it holds the task, however old the failure is
+        name, left = standing[0]["asked"], standing[1]
+        if not left and r.path and r.path[-1].entry.get("answers") == name:
+            return [chain.leave(r.path[-1].node)]
+        return [chain._asked(name)]
     if not r.path:
         ahead = chain.enter(scheme.start)
         ended = False

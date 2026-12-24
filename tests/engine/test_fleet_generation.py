@@ -14,10 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import held_leases
+from vataga.dispatch.adapters import hub as leasing
+from vataga.dispatch.domain.lease import Executor, Lease
 from tests.engine.test_daemon import Machine, REPOSITORY
-from vataga.engine.fleet import admission, runner as runner_mod, store, writers
+from vataga.engine.fleet import channel, store, writers
 from tests.engine.test_fleet_writers import APP, Away, online
-from vataga.engine.fleet.ports import Hold
 from vataga.engine.writes import context, gate, ledger, scopes
 
 REF = f"{REPOSITORY}#1"
@@ -35,16 +37,18 @@ def machine(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
-    """The grant hook and the generation source are process-wide; this test must neither leak into the next nor run
-    with what an earlier test left behind."""
-    saved = list(admission.on_grant)
-    from vataga.engine.fleet import channel
+    """The generation source and the polls seen are process-wide; a test neither leaks them into the next nor runs with what an earlier one left."""
     monkeypatch.setattr(channel, "SEEN", {})
-    admission.on_grant[:] = []
     context.set_generation_source(None)
     yield
-    admission.on_grant[:] = saved
     context.set_generation_source(None)
+
+
+def grant(state, loaded, reference, machine_name, seq):
+    """A grant of the core's take: the lease is written, then its fence is raised at the writer."""
+    generation = held_leases.hold(state, reference, machine_name, TERM, seq)
+    leasing.raise_fences(state, loaded, [Lease(reference, Executor(machine_name, 1), generation, 0.0, 120.0)])
+    return generation
 
 
 def op(id, method, tokens, generation):
@@ -70,11 +74,10 @@ def test_a_new_lease_generation_fences_the_previous_one_at_the_writer(machine):
     hub = found.fleet
     hub.start(found)
     # beta holds the lease; the grant fenced generation 1 at the writer.
-    assert not isinstance(admission.grant_if_clear(machine.state, REF, "beta", TERM), Hold)
+    grant(machine.state, found.loaded, REF, "beta", 1)
     assert isinstance(ledger.admit(machine.state, op("beta-open", "comment", ("issue:1",), GEN1), REF), ledger.Granted)
     # The lease moves to gamma: the new generation fences the old one at the writer.
-    store.drop_lease(machine.state, REF, "beta")
-    assert not isinstance(admission.grant_if_clear(machine.state, REF, "gamma", TERM), Hold)
+    grant(machine.state, found.loaded, REF, "gamma", 2)
     # Beta's op of the old generation is refused (C12).
     refused = ledger.admit(machine.state, op("beta-late", "comment", ("issue:1",), GEN1), REF)
     assert isinstance(refused, ledger.Refused) and "superseded" in refused.reason
@@ -116,15 +119,14 @@ def test_the_fence_survives_a_writer_restart_between_the_steps(machine):
         assert connection.poll(5)
         return connection.recv()
     try:
-        admission.grant_if_clear(machine.state, REF, "beta", TERM)
+        grant(machine.state, found.loaded, REF, "beta", 1)
         first = start_writer()
         assert isinstance(call(first, "admit", op("beta-open", "comment", ("issue:1",), GEN1), REF), ledger.Granted)
         first.send(("stop",))
         processes[0][0].join(5)
         assert processes[0][0].exitcode == 0
         writer = start_writer()
-        store.drop_lease(machine.state, REF, "beta")
-        admission.grant_if_clear(machine.state, REF, "gamma", TERM)
+        grant(machine.state, found.loaded, REF, "gamma", 2)
         refused = call(writer, "admit", op("beta-late", "comment", ("issue:1",), GEN1), REF)
         assert isinstance(refused, ledger.Refused) and "superseded" in refused.reason
         held = call(writer, "admit", op("gamma-overlap", "comment", ("issue:1",), GEN2), REF)
@@ -156,11 +158,10 @@ def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fe
     daemon = SimpleNamespace(loaded=away.hub.hub_loaded, log=lambda text: None, served=lambda: [])
     try:
         hub.start(daemon)
-        admission.grant_if_clear(away.hub.state, reference, "beta", TERM)
+        grant(away.hub.state, away.hub.hub_loaded, reference, "beta", 1)
         remote = gate.LocalWriter(away.state)
         beta = replace(op("beta-open", "comment", ("issue:1",), GEN1), repository=APP)
         assert isinstance(remote.admit(beta, reference), ledger.Granted)
-        store.drop_lease(away.hub.state, reference, "beta")
         real_enqueue = store.enqueue
         def unreachable(state, machine, kind, args):
             if kind == "fence":
@@ -168,8 +169,7 @@ def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fe
             return real_enqueue(state, machine, kind, args)
         with monkeypatch.context() as patch:
             patch.setattr(store, "enqueue", unreachable)
-            lease = admission.grant_if_clear(away.hub.state, reference, "gamma", TERM)
-        assert not isinstance(lease, Hold) and lease.machine == "gamma"
+            grant(away.hub.state, away.hub.hub_loaded, reference, "gamma", 2)
         store.save_machine(away.hub.state, store.Machine("gamma", hashlib.sha256(b"tok-gamma").hexdigest(),
                                                         store.now_text(), None))
         away.start()
@@ -189,19 +189,6 @@ def test_a_grant_while_the_writer_is_offline_still_grants_and_the_first_write_fe
     finally:
         hub.stop()
         away.stop()
-
-
-def test_a_hub_step_started_after_its_lease_moves_cannot_use_the_new_holders_generation(machine):
-    found = machine.daemon()
-    hub = found.fleet
-    hub.start(found)
-    admission.grant_if_clear(machine.state, REF, "alpha", TERM)
-    store.drop_lease(machine.state, REF, "alpha")
-    admission.grant_if_clear(machine.state, REF, "gamma", TERM)
-    stale = op("stale-hub", "comment", ("issue:1",), context.generation_of(REF))
-    answer = gate.LocalWriter(machine.state).admit(stale, REF)
-    assert isinstance(answer, ledger.Refused) and "superseded" in answer.reason
-    hub.stop()
 
 
 def test_offline_writer_receives_the_grant_fence_and_writes_through_the_hub(tmp_path):
@@ -224,15 +211,13 @@ def test_offline_writer_receives_the_grant_fence_and_writes_through_the_hub(tmp_
 
     try:
         hub.start(daemon)
-        admission.grant_if_clear(away.hub.state, reference, "beta", TERM)
+        grant(away.hub.state, away.hub.hub_loaded, reference, "beta", 1)
         remote = gate.LocalWriter(away.state)
         beta = replace(op("beta-open", "comment", ("issue:1",), GEN1), repository=APP)
         assert isinstance(remote.admit(beta, reference), ledger.Granted)
-        store.drop_lease(away.hub.state, reference, "beta")
         store.save_machine(away.hub.state, store.Machine("gamma", hashlib.sha256(b"tok-gamma").hexdigest(),
                                                         store.now_text(), None))
-        lease = admission.grant_if_clear(away.hub.state, reference, "gamma", TERM)
-        assert not isinstance(lease, Hold) and lease.machine == "gamma"
+        grant(away.hub.state, away.hub.hub_loaded, reference, "gamma", 2)
         assert [c.kind for c in store.pending(away.hub.state, "beta")] == ["fence", "fence"]
         late = replace(op("beta-late", "comment", ("issue:2",), GEN1), repository=APP)
         assert post(RUNNER_TOKEN, late) == {"result": "refused", "reason": "superseded"}
@@ -248,50 +233,7 @@ def test_offline_writer_receives_the_grant_fence_and_writes_through_the_hub(tmp_
         away.stop()
 
 
-def test_the_hub_takes_a_reference_generation_from_its_lease_row(machine):
-    found = machine.daemon()
-    hub = found.fleet
-    hub.start(found)
-    # The hub holds no lease yet: the generation source answers "no generation".
-    assert context.generation_of(REF) == context.NO_GENERATION
-    store.grant(machine.state, REF, "alpha", (3, "beta"))
-    assert hub.generation(REF) == (3, "beta", 1)
-    # The source reads the held lease row, so a write of this machine carries the generation.
-    assert context.generation_of(REF) == (3, "beta", 1)
-    assert hub.generation(f"{REPOSITORY}#9") == (0, "", 0)
-
-
-def test_the_runner_takes_a_reference_generation_from_its_lease_row(machine):
-    found = machine.daemon()
-    runner = runner_mod.Runner(found.loaded, machine.state / "runner", machine.state / "machine.toml")
-    runner.leases[REF] = {"id": "lease", "seq": 4, "term": [2, "beta"]}
-    assert runner.generation(REF) == (2, "beta", 4)
-    assert runner.generation(f"{REPOSITORY}#2") == context.NO_GENERATION
-
-
-def test_the_runner_sets_its_generation_source_at_start_and_clears_it_at_stop(machine, monkeypatch):
-    found = machine.daemon()
-    runner = runner_mod.Runner(found.loaded, machine.state / "runner", machine.state / "machine.toml")
-    runner.leases[REF] = {"id": "lease", "seq": 4, "term": [2, "beta"]}
-    daemon = SimpleNamespace(loaded=found.loaded, log=lambda text: None, add=lambda ref, why: None)
-    monkeypatch.setattr(runner_mod.Runner, "publish", lambda self, daemon: None)
-    monkeypatch.setattr(runner_mod.Runner, "poll_loop", lambda self, daemon: None)
-    monkeypatch.setattr(runner_mod, "parse", lambda daemon, reference: reference)
-    runner.start(daemon)
-    assert context.generation_of(REF) == (2, "beta", 4)
-    runner.stop()
-    assert context.generation_of(REF) == context.NO_GENERATION
-
-def test_stopped_hub_does_not_fence_later_grants(machine):
-    found = machine.daemon()
-    found.fleet.start(found)
-    found.fleet.stop()
-    admission.grant_if_clear(machine.state, REF, "beta", TERM)
-    assert fenced(machine) == []
-
-
 def test_remote_fence_is_queued_without_waiting_under_admission(tmp_path, monkeypatch):
-    from vataga.engine.fleet import channel
     away = Away(tmp_path)
     try:
         online(away.hub.state)
@@ -305,7 +247,7 @@ def test_remote_fence_is_queued_without_waiting_under_admission(tmp_path, monkey
         away.stop()
 
 
-def test_grant_resolves_writer_from_repository_layer(machine, monkeypatch):
+def test_a_grant_resolves_the_writer_of_the_repository(machine, monkeypatch):
     found = machine.daemon()
     hub = found.fleet
     hub.start(found)
@@ -314,37 +256,6 @@ def test_grant_resolves_writer_from_repository_layer(machine, monkeypatch):
         def __getattr__(self, name): return getattr(self.original, name)
         def value(self, key):
             return "beta" if key == f"repositories.{REPOSITORY}.writer" else self.original.value(key)
-    monkeypatch.setattr(hub, "_layer", lambda repository: Layer(found.loaded))
-    admission.grant_if_clear(machine.state, REF, "gamma", TERM)
+    monkeypatch.setattr(leasing, "_layer", lambda loaded, repository: Layer(loaded))
+    grant(machine.state, found.loaded, REF, "gamma", 2)
     assert writers.table(machine.state)[REPOSITORY] == "beta"
-
-
-def test_engine_creation_keeps_live_runner_generation_during_lease_save(tmp_path, monkeypatch):
-    from tests.engine.test_fleet_writers import load_runner, connected, Tracker
-    loaded = load_runner(tmp_path, "http://localhost:12345")
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    runner = runner_mod.Runner(loaded, tmp_path / "xdg" / "vataga", tmp_path / "machine.toml")
-    runner.lease(REF, {"id": "old", "seq": 1, "term": [1, "alpha"]})
-    daemon = SimpleNamespace(loaded=loaded, log=lambda text: None, add=lambda ref, why: None)
-    monkeypatch.setattr(runner_mod.Runner, "publish", lambda self, daemon: None)
-    monkeypatch.setattr(runner_mod.Runner, "poll_loop", lambda self, daemon: None)
-    monkeypatch.setattr(runner_mod, "parse", lambda daemon, reference: reference)
-    runner.start(daemon)
-    entered, release = threading.Event(), threading.Event()
-    save = runner.save
-    def paused_save():
-        entered.set()
-        assert release.wait(5)
-        save()
-    monkeypatch.setattr(runner, "save", paused_save)
-    thread = threading.Thread(target=runner.lease, args=(REF, {"id": "new", "seq": 2, "term": [1, "alpha"]}))
-    try:
-        connected(monkeypatch, loaded, Tracker())
-        thread.start()
-        assert entered.wait(5)
-        assert context.generation_of(REF) == GEN2
-    finally:
-        release.set()
-        if thread.ident is not None:
-            thread.join(5)
-        runner.stop()

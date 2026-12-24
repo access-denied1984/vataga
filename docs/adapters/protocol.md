@@ -30,7 +30,7 @@ A secret reaches the program only as a path (`*_file`) or through `env`; no sett
 
 The engine sends `{"jsonrpc": "2.0", "id": n, "method": "<port>.<method>", "params": {...}}`; the program answers with the line that has the
 same `id`: `{"jsonrpc": "2.0", "id": n, "result": ...}` or `{"jsonrpc": "2.0", "id": n, "error": {"code": 1, "message": "...", "data": {"kind": "..."}}}`.
-`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` or a `create_task` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `other`
+`kind` is one of `not_found`, `incomplete`, `missing_labels` (a `split` or a `create_task` wanted labels the repository lacks: the names in `error.data.labels`), `stale_head`, `remote_moved`, `refused`, `unsupported`, `transient`, `rate_limited` (the source refused for the rate: `error.data.until` is when it takes requests again, epoch seconds, else a minute from now; the engine never waits on it), `other`
 (missing: `other`); each port raises the exception its callers catch for it (`bridge.RAISES`). A line without an `id` and with the method
 `changed` or `tap` is an event the program sends on its own.
 
@@ -60,6 +60,12 @@ Tracker (`tracker.<method>`): `task`, `queue`, `set_status`, `blockers`, `add_bl
 `set_epic_status`, `close_epic`, `split` (each task `{"title", "body"}` and, only when there are any, `"labels"`: label names that must exist already; absent ones are not created, the error is `missing_labels` before anything is made), `create_task` (`{"title", "body"}` and, only when there are any, `"labels"`, a list of label names: always a new task, its number; labels that must exist already, the error is `missing_labels` before anything is made), `attach` (`{"parent", "child"}`: `child` becomes a sub-task of the epic `parent`, an integer or a string as the tracker names its ids; `false` when it is one), `mentions`, `mention`, `open_labelled` (`{"label"}`: the open tasks, no PRs, that carry the label; `Task` values), `comment` (`{"number", "text"}`: post it and read it back; the comment's id); the last two are not in the `hello` contract: the source `tracker label` is an error for an adapter without them. `set_status` and `set_epic_status` get the status the settings map the
 event to (`{"number", "event", "status"}`), so the program never needs the engine's event names. A task and an epic are two kinds of queue
 entry (`{"kind": "task", "task": {...}}`), a task's number and an epic's id never collide.
+
+Both a tracker and a host may also list `lists` and `answers` at `hello` (optional; the engine calls neither when they are not listed). `lists` (`{}`) returns the
+list methods of the program that a pass of the source reads whole besides the queue and the open pull requests, `[{"method", "args"}]` (a board, relations). `answers`
+(`{"method", "args", "result"}`, the answer the program gave to that list call) returns the single reads that answer holds, `[{"method", "args", "result"}]`, for example
+`{"method": "task", "args": [12], "result": {...}}` or `{"method": "blockers", "args": [12], "result": [9]}`; the engine keeps each as the answer of that call and does
+not make the call itself while it is fresh.
 
 Every write the engine makes through an adapter passes the forbidden-words check of a `public` repository first, as the built-in
 adapters' do.

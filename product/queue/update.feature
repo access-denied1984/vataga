@@ -24,7 +24,7 @@ Feature: An update of the daemon
 
   Rule: An update holds the repositories only while a step is in flight
 
-    @task-1121
+    @target @task-1496
     Scenario: The update waits for a step in flight and starts no new run meanwhile
       Given the repositories alpha and beta each have a task whose next step starts a worker
       And the worker of task 2 of beta has finished
@@ -58,9 +58,111 @@ Feature: An update of the daemon
       And task 1 waits because a newer release started its run
       And the inbox holds one notice that names the run
 
+  Rule: Each notice of the daemon is listed and closed on its own
+
+    @task-1240
+    Scenario Outline: A refused update and the runs of a newer release are two notices
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <first> and then the notice of <second>
+      Then the inbox shows the notice of a refused update and the notice of newer runs
+      And each notice of the daemon carries a token of its own
+
+      Examples:
+        | first            | second           |
+        | a refused update | newer runs       |
+        | newer runs       | a refused update |
+
+    @task-1240
+    Scenario Outline: An update that goes through closes only its notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <first> and then the notice of <second>
+      When the update of the daemon goes through
+      Then the inbox shows only the notice of newer runs
+      When no task waits on a run of a newer release any more
+      Then the inbox shows no notice of the daemon
+
+      Examples:
+        | first            | second           |
+        | a refused update | newer runs       |
+        | newer runs       | a refused update |
+
+    @task-1240
+    Scenario Outline: The end of the newer runs closes only their notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <first> and then the notice of <second>
+      When no task waits on a run of a newer release any more
+      Then the inbox shows only the notice of a refused update
+      When the update of the daemon goes through
+      Then the inbox shows no notice of the daemon
+
+      Examples:
+        | first            | second           |
+        | a refused update | newer runs       |
+        | newer runs       | a refused update |
+
+    @task-1240
+    Scenario: The owner's seen closes one notice of the daemon and leaves the other
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of a refused update and then the notice of newer runs
+      When the owner answers the notice of newer runs with "seen"
+      Then the inbox shows only the notice of a refused update
+
+    @target @task-1496
+    Scenario Outline: The end of each cause closes its notice, also under the notice of newer runs
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of <kind> and then the notice of newer runs
+      Then the inbox shows the notice of <kind> and the notice of newer runs
+      When the cause of the notice of <kind> is over
+      Then the inbox shows only the notice of newer runs
+
+      Examples:
+        | kind                      |
+        | a refused update          |
+        | a paused read             |
+        | a queue that stands still |
+
+    @task-1240
+    Scenario: The hub's refusal asked again under the notice of newer runs stays one notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And the daemon gave the notice of a refused machine and then the notice of newer runs
+      When the hub refuses the machine again
+      Then the inbox shows the notice of a refused machine and the notice of newer runs
+
+    @task-1240
+    Scenario: A notice an earlier release gave without a token is asked again as one notice
+      Given the worker of task 1 runs with a state whose format is newer than this release knows
+      And an earlier release gave the notice of newer runs without a token
+      When the daemon gives the notice of newer runs again for another run
+      Then the inbox shows only the notice of newer runs
+      When no task waits on a run of a newer release any more
+      Then the inbox shows no notice of the daemon
+
+    @target @task-1496
+    Scenario Outline: The notice of a pause an earlier daemon gave is closed once reads go on
+      Given <who> gave the notice of a paused read
+      When the daemon reads with no pause
+      Then the inbox shows no notice of the daemon
+
+      Examples:
+        | who                                   |
+        | an earlier daemon                     |
+        | an earlier release without a token    |
+
+    @target @task-1496
+    Scenario: The notice of a still queue an earlier daemon gave is closed once a step starts
+      Given an earlier daemon gave the notice of a queue that stands still
+      When a step of the repository starts
+      Then the inbox shows no notice of the daemon
+
+    @task-1240
+    Scenario: A notice an earlier release gave without a token is still closed by its cause
+      Given an earlier release gave the notice of a refused update without a token
+      When the update of the daemon goes through
+      Then the inbox shows no notice of the daemon
+
   Rule: After a start the results of finished runs are recorded first, before the queue is read
 
-    @target @task-1123
+    @target @task-1496
     Scenario: A finished worker is recorded before the queue is read
       Given the worker of task 1 finished while the daemon was gone
       And the tracker answers the queue slowly
@@ -68,7 +170,7 @@ Feature: An update of the daemon
       Then the result of the worker of task 1 is recorded before the queue of the tracker is read
       And no new run was started before the queue was read
 
-    @target @task-1123
+    @target @task-1496
     Scenario: More finished runs than free slots are all recorded before the queue is read
       Given only two steps may run at a time
       And the workers of tasks 1, 2, 3 and 4 finished while the daemon was gone
@@ -76,7 +178,7 @@ Feature: An update of the daemon
       When a new daemon starts
       Then the results of the workers of tasks 1, 2, 3 and 4 are recorded before the queue of the tracker is read
 
-    @target @task-1123
+    @task-1123
     Scenario: A task with work steps before the tasks that wait for the owner
       Given tasks 3 and 4 wait for the owner and the worker of task 1 has finished
       And only one step may run at a time
@@ -86,7 +188,7 @@ Feature: An update of the daemon
 
   Rule: A stop of the daemon ends within its time
 
-    @task-1127
+    @target @task-1496
     Scenario: A stopping daemon waits for a step in flight no longer than daemon.stop_wait
       Given task 1 is in work and its worker runs
       And a step of task 2 is in flight and does not end

@@ -3,6 +3,8 @@ import sys
 import types
 from dataclasses import replace
 
+import pytest
+
 from vataga.engine.scheme import Edge, parse
 from vataga.engine.scheme_check import check, facts_used, needs_host
 
@@ -41,6 +43,7 @@ def table():
         "edges": {
             "review: go": {"from": "review", "to": "done", "when": "result == 'go'"},
             "review: rest": {"from": "review", "to": "@owner"},
+            "work: rest": {"from": "work", "to": "@owner"},
         },
     }
 
@@ -50,8 +53,8 @@ def scheme(t):
 
 
 def quiet(problems):
-    """Without the warning of a role node that has no failed edge: the schemes of these tests are about something else."""
-    return [p for p in problems if not (p.level == "warning" and "result == 'failed'" in p.message)]
+    """Without the warning of a role node that has no failed edge and the missing failure interrupt: the schemes of these tests are about something else."""
+    return [p for p in problems if not (p.level == "warning" and "result == 'failed'" in p.message) and p.key != "interrupts"]
 
 
 def run(t, live=None, host=None):
@@ -253,6 +256,19 @@ def test_approved_by_must_dominate():
     t["nodes"]["owner yes on push"]["options"] = ["yes", "no"]
     assert not at(run(t), NODE + "push", "approved_by")
     t = approval_table(ask_on_path=False)
+    assert at(run(t), NODE + "push", "approved_by")
+
+
+def test_an_edge_guarded_by_stands_of_the_ask_passes_the_ask():
+    """a gate lets an answer that still holds go on to the write, so the write is reached through the ask's own answer."""
+    t = approval_table(ask_on_path=False)
+    t["nodes"]["owner yes on push"]["options"] = ["yes", "no"]
+    t["nodes"]["owner yes on push"]["passes"] = ["yes"]
+    t["nodes"]["gate"] = {"kind": "xor", "next": "owner yes on push"}
+    t["edges"]["review: go"]["to"] = "gate"
+    t["edges"]["gate: stands"] = {"from": "gate", "to": "push", "when": "stands('owner yes on push')"}
+    assert not at(run(t), NODE + "push", "approved_by")
+    t["edges"]["gate: stands"]["when"] = "result('gate') == 'x'"
     assert at(run(t), NODE + "push", "approved_by")
 
 
@@ -465,3 +481,89 @@ def test_scheme_condition_names_scenario_tags():
     t = table()
     t["edges"]["review: go"]["when"] = "'web' in scenario_tags"
     assert run(t) == []
+
+
+def publishing(t=None):
+    """worker -> gate -> review (tagged `pr_review`) -> push (tagged `publishes`) -> done; the gate passes a review that stands."""
+    t = t or table()
+    t["nodes"]["work"]["next"] = "gate"
+    t["nodes"]["gate"] = {"kind": "xor", "next": "review"}
+    t["nodes"]["review"]["tags"] = ["pr_review"]
+    t["nodes"]["push"] = {"kind": "action", "do": "push", "passes": ["ok"], "tags": ["publishes"], "next": "done"}
+    t["edges"]["review: go"]["to"] = "push"
+    t["edges"]["gate: stands"] = {"from": "gate", "to": "push", "when": "stands('review')"}
+    return t
+
+
+def published_unreviewed(t):
+    return [p for p in at(run(t, FakeLive(writers=("worker",))), NODE + "push", "tags") if "review" in p.message]
+
+
+def test_a_push_behind_the_review_or_its_standing_answer_passes():
+    assert not published_unreviewed(publishing())
+
+
+def test_a_path_from_a_writer_to_a_push_without_the_review_is_refused():
+    t = publishing()
+    t["nodes"]["gate"]["next"] = "push"
+    assert published_unreviewed(t)
+
+
+def test_an_edge_guarded_by_something_else_does_not_count_as_the_review():
+    t = publishing()
+    t["edges"]["gate: stands"]["when"] = "closed"
+    assert published_unreviewed(t)
+
+
+@pytest.mark.parametrize("when", ["!stands('review')", "stands('review') || closed", "!(closed && stands('review'))"])
+def test_a_guard_that_can_hold_without_the_answer_does_not_count_as_the_review(when):
+    t = publishing()
+    t["edges"]["gate: stands"]["when"] = when
+    assert published_unreviewed(t)
+
+
+@pytest.mark.parametrize("when", ["stands('review') && closed", "closed && stands('review')", "stands('review') || stands('review') && closed"])
+def test_a_guard_that_holds_only_with_the_answer_counts_as_the_review(when):
+    t = publishing()
+    t["edges"]["gate: stands"]["when"] = when
+    assert not published_unreviewed(t)
+
+
+def test_an_on_limit_is_a_path_to_the_push():
+    t = publishing()
+    t["nodes"]["work"].update(max_visits=2, on_limit="limit")
+    t["nodes"]["limit"] = {"kind": "ask", "options": ["push", "stop"]}
+    t["edges"]["limit: push"] = {"from": "limit", "to": "push", "when": "result == 'push'"}
+    t["edges"]["limit: stop"] = {"from": "limit", "to": "done"}
+    assert published_unreviewed(t)
+
+
+def answering(when):
+    """`publishing()` whose writer may ask the answering role, which has an edge `when` to a role that publishes after it."""
+    t = publishing()
+    t["nodes"]["orchestrator"] = {"kind": "role", "role": "{setting:questions.answered_by}"}
+    t["nodes"]["second"] = {"kind": "role", "role": "reviewer", "next": "push"}
+    t["edges"]["work: ask"] = {"from": "work", "to": "orchestrator", "when": "result == 'ask_owner'"}
+    t["edges"]["orchestrator: back"] = {"from": "orchestrator", "to": "second", "when": when}
+    return t
+
+
+def test_an_answer_goes_back_only_to_the_node_that_asked():
+    assert not published_unreviewed(answering("result == 'answer' && came_from('orchestrator', 'second')"))
+
+
+def test_an_edge_of_the_answering_role_to_a_node_that_did_not_ask_is_a_path():
+    assert published_unreviewed(answering("result == 'answer'"))
+
+
+def test_a_workflow_with_no_review_node_may_push_what_a_role_wrote():
+    t = publishing()
+    del t["nodes"]["review"]["tags"]
+    t["nodes"]["gate"]["next"] = "push"
+    assert not published_unreviewed(t)
+
+
+def test_a_push_of_what_no_role_wrote_needs_no_review():
+    t = publishing()
+    t["nodes"]["gate"]["next"] = "push"
+    assert not at(run(t), NODE + "push", "tags")

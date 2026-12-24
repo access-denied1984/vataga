@@ -161,7 +161,7 @@ def test_a_bare_text_that_is_also_another_step_does_not_stand_for_the_then():
 
 def test_a_listed_role_that_failed_keeps_failed_and_its_reason(tmp_path):
     entry = reviewer_result(tmp_path, True, {"reason": "agent exited with code 1"}, verdict="failed")
-    assert (entry["result"], entry["data"]) == ("failed", {"reason": "agent exited with code 1"})
+    assert (entry["result"], entry["data"]) == ("failed", {"reason": "agent exited with code 1", "failure": "client"})
 
 
 def hiding(tmp_path, value):
@@ -172,7 +172,7 @@ def hiding(tmp_path, value):
 
 def test_a_live_check_value_in_a_scenario_is_not_journalled(tmp_path):
     reviewer_result(tmp_path, True, WALK, extra=hiding(tmp_path, "calculator"))
-    walk = next(e["check"] for e in base.journal(tmp_path).read() if "check" in e)
+    walk = next(e["check"] for e in base.journal(tmp_path).read() if "scenarios" in e.get("check", {}))
     assert "calculator" not in str(walk) and "***" in str(walk)
 
 
@@ -181,5 +181,5 @@ def test_a_live_check_value_leaves_the_shape_of_the_walk(tmp_path, value):
     nothing = {"scenarios": [], "findings": []}
     entry = reviewer_result(tmp_path, True, nothing, extra=hiding(tmp_path, value))
     assert entry["result"] == "invalid verdict"
-    walk = next(e["check"] for e in base.journal(tmp_path).read() if "check" in e)
+    walk = next(e["check"] for e in base.journal(tmp_path).read() if "scenarios" in e.get("check", {}))
     assert [step["keyword"] for step in walk["scenarios"][0]["steps"]] == ["Given", "When", "Then"]

@@ -1,7 +1,8 @@
 """The agent port: a role runs as an agent in a folder, and its verdict and session are read when it has finished.
 
 The role ends with its result, `{"verdict": "...", "data": {...}}`, which the adapter writes to `outcome.json`. An agent that left no
-such outcome, an invalid one, or ended badly has the verdict `failed`, with the reason in `data["reason"]`.
+such outcome, an invalid one, or ended badly has the verdict `failed`, with the reason in `data["reason"]`. An agent whose process is gone
+with no exit code, or was killed by a signal and left no outcome, is `lost`: `data` is `{"reason": "process gone" | "daemon gone", "exit"}`.
 """
 from collections.abc import Iterable
 from typing import Literal, Protocol, TypedDict
@@ -9,6 +10,7 @@ from typing import Literal, Protocol, TypedDict
 from ..agents.protocol import RunSpec
 
 FAILED = "failed"
+LOST = "lost"
 RUNNING, FINISHED, UNKNOWN = "running", "finished", "unknown"
 
 
@@ -24,6 +26,7 @@ class AgentResult(TypedDict):
     data: dict
     session: str | None     # the agent's own session id, as its output reports it; none when the output had none
     usage: dict | None      # {"input", "output", "cache_read", "cache_write", "reasoning"} token counts; none when unknown
+    failure: dict | None    # {"kind", "scope", "retry_after", "stage", "detail"} when the verdict is failed or lost; none otherwise
 
 
 class Agent(Protocol):
@@ -43,6 +46,10 @@ class Agent(Protocol):
     def result(self, handle: str, hidden: Iterable[str] = ()) -> AgentResult:
         """The result of a finished agent; the same answer on every call. Every form of each `hidden` value (raw and JSON-escaped; in text
         and dict keys) is masked in `data` before the result is stored (an adapter that cannot raises `AgentError("hidden not supported")`)."""
+        ...
+
+    def lost(self, handle: str) -> str | None:
+        """Why the run of `handle` is lost (the `reason` of its `lost` result), None when it is not; nothing is written."""
         ...
 
     def stop(self, handle: str, force: bool = False) -> Stopped:

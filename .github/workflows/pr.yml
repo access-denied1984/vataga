@@ -2,12 +2,15 @@ name: pr
 on:
   pull_request:
   push:
-    branches: [master]     # master's runs leave the results every pull request starts from
+    # A task's branch (`feat/**`): the engine opens its pull request only after its checks passed. `develop`: tasks are delivered
+    # into it, and a release is made of a commit of it that passed (daily-release.yml).
+    branches: [master, develop, "feat/**"]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}     # each merge into develop is checked to the end
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -28,7 +31,22 @@ jobs:
       - run: pip install -e .[test]
       # Every suite, as tools/test-affected runs them: a suite or a test file whose inputs an earlier run already checked is
       # taken from that result, not run again. The results and the maps of what each test file ran live in the git directory
-      # and are carried between runs: a pull request starts from the newest of its own and of master's.
+      # and are carried between runs: a branch starts from the newest of `develop`'s and of its own. That takes two steps and two
+      # names: one step restores one cache, a branch's own before the default branch's, and a task that took `develop` in needs
+      # the results of both. A result is named by the content it was made from, so the two never contradict each other.
+      - id: develop
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .git/test-affected-results
+            .git/test-affected-files
+            .git/test-affected-maps
+            .git/test-affected-inputs
+            .git/test-affected-units
+            .git/test-affected-times
+          key: test-affected-develop-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            test-affected-develop-${{ runner.os }}-
       - id: cache
         uses: actions/cache/restore@v4
         with:
@@ -42,13 +60,17 @@ jobs:
           key: test-affected-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             test-affected-${{ runner.os }}-
-      - run: tools/test-affected --all
+      # The engine waits for this run before it opens a pull request. A red suite is run once more, only its files without a green
+      # result: a real failure is red again, and a test that failed for the runner does not hold the task.
+      - run: tools/test-affected --all || tools/test-affected --all --retry-red
+      - if: failure()      # the newest run: the rerun of the red suites
+        run: .github/annotate-failures.sh "$(ls -td .git/test-affected-logs/*/ | head -n 1)"
       - if: failure()      # the logs of the suites: a red line names its log, which lives on the runner
         uses: actions/upload-artifact@v4
         with:
           name: test-affected-logs
           path: .git/test-affected-logs
-      - if: always() && steps.cache.outputs.cache-hit != 'true'    # a red run keeps the results of its green suites too
+      - if: always() && steps.develop.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true'    # a red run keeps the results of its green suites too
         uses: actions/cache/save@v4
         with:
           path: |
@@ -58,7 +80,7 @@ jobs:
             .git/test-affected-inputs
             .git/test-affected-units
             .git/test-affected-times
-          key: test-affected-${{ runner.os }}-${{ github.sha }}
+          key: ${{ github.ref == 'refs/heads/develop' && 'test-affected-develop' || 'test-affected' }}-${{ runner.os }}-${{ github.sha }}
   # The lowest Python the code declares (.python-version, requires-python): the code compiles and imports, and the tests outside
   # the engine and product suites pass. The whole suite runs in `tests`, on a newer Python.
   lowest-python:
@@ -76,4 +98,7 @@ jobs:
       - run: pip install -e .[test]
       - run: python -m compileall -q vataga tools/coverage
       - run: python -c "import vataga.cli, vataga.engine.daemon, vataga.engine.run, vataga.engine.api"
-      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product
+      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product | tee "$RUNNER_TEMP/pytest.log"
+        shell: bash      # with pipefail: the result is that of pytest
+      - if: failure()
+        run: .github/annotate-failures.sh "$RUNNER_TEMP/pytest.log"

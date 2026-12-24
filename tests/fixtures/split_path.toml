@@ -1,4 +1,4 @@
-# The path of a worker's `split` through the workflow `task`, as the shipped scheme had it before ADR 0006: a repository's own settings layer.
+# The path of a worker's `split` through the workflow `task`, as the shipped scheme once had it: a repository's own settings layer.
 # Laid over the shipped settings it gives the migration tests a pinned round that passes the splitter and `split task`.
 
 [roles.worker]
@@ -135,11 +135,17 @@ to = "@owner"
 [workflows.task.edges."splitter: round limit: orchestrator"]
 from = "splitter: round limit"
 to = "orchestrator"
-when = "role_answers('splitter: round limit')"
+when = "role_answers('splitter: round limit') && visits('splitter: round limit') < 2"
 order = 0
 
 [workflows.task.edges."split task: round limit: orchestrator"]
 from = "split task: round limit"
 to = "orchestrator"
-when = "role_answers('split task: round limit')"
+when = "role_answers('split task: round limit') && visits('split task: round limit') < 2"
 order = 0
+
+# The other workflow whose worker gets the verdict `split` from the role above: it is the owner's there.
+[workflows."task local".edges."worker: split"]
+from = "worker"
+to = "@owner"
+when = "result == 'split'"

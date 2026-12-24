@@ -15,7 +15,7 @@ from ...adapters.github.issues_transport import MAX_PAGES, GitHubError
 from ...adapters.github.issues_transport import Transport as BaseTransport
 from ...ports.tracker import TrackerError, close_reason
 from ..ports import Comment, Epic, IncompleteRead, Mention, MissingLabels, Pr, QueueEntry, StaleHead, Task, Thread
-from .github import Listed, after, by_age, checked, names, statuses_of
+from .github import Listed, after, by_age, checked, names, open_prs_answers, statuses_of
 
 PAGE_SIZE = 50              # Forgejo's largest page
 MERGE_TRIES = 5             # a merge Forgejo answers 405 "try again later" (it is still checking the PR) is asked this many times
@@ -25,12 +25,13 @@ REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "REQUEST_CHANGES", "C
 # timeline rows left out of the events: a comment, and what goes away with the comment or commit that made it
 NO_EVENT = frozenset({"comment", "issue_ref", "comment_ref", "commit_ref", "pull_ref"})
 CHECK_STATES = {"success": "passed", "pending": "pending", "failure": "failed", "error": "failed", "warning": "failed"}     # a warning is no pass
-HOST_METHODS = frozenset({"pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch",
+HOST_METHODS = frozenset({"close_pr", "pr_for_branch", "open_pr", "pr", "open_prs", "edit_pr", "retarget", "merge", "checks", "branch_head", "default_branch",
                           "me", "first_parents", "threads", "reviews_by", "post_review", "reply"})      # `resolve` is not here: Forgejo has no way to resolve a comment
 
 
 class Transport(BaseTransport):
     page_key = "limit"
+    source = "forgejo"
 
     def __init__(self, token, fetch=None, api="", size=PAGE_SIZE, **options):
         super().__init__(token, fetch, api, size, **options)
@@ -138,6 +139,21 @@ class ForgejoTracker:
         if event not in self.statuses:
             raise GitHubError(f"engine: no status is set for the event {event!r}: set repositories.<name>.statuses.{event}", reason="invalid")
         return self.statuses[event]
+
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
+        self.http.meter = meter
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        """The single reads a list answers: the task of each row of the queue that is no epic, of each task `open_labelled` lists."""
+        if method == "queue":
+            return {("task", (entry.task.number,)): entry.task for entry in result if entry.kind == "task"}
+        if method == "open_labelled":
+            return {("task", (task.number,)): task for task in result}
+        return {}
 
     def queue(self):
         rows = self._list("/issues", {"state": "open", "labels": self.prefix + self._status("queue"), "type": "issues"})
@@ -433,6 +449,16 @@ class ForgejoCodeHost:
     def _pr(self, number):
         return pr_of(self.http.get(self._path(f"/pulls/{number}")))
 
+    def set_meter(self, meter):
+        """`Metered`: the transport calls `meter(method, reads)` before each request it sends."""
+        self.http.meter = meter
+
+    def lists(self):
+        return []
+
+    def answers(self, method, args, result):
+        return open_prs_answers(self.repo, method, result)
+
     def pr(self, number):
         return self._pr(number)
 
@@ -493,6 +519,17 @@ class ForgejoCodeHost:
         if (self.http.get(self._path(f"/pulls/{pr}")).get("body") or "") == body:
             return False
         self.http.send("PATCH", self._path(f"/pulls/{pr}"), {"body": body})
+        return True
+
+    def close_pr(self, pr, note):
+        if self._pr(pr).state != "open":
+            return False
+        me, comments = self.me(), self._path(f"/issues/{pr}/comments")
+        if not any(row.get("body") == note and (row.get("user") or {}).get("login") == me for row in self.http.pages(comments, incomplete=IncompleteRead)):
+            self.http.send("POST", comments, {"body": note})        # a retry after a failed close posts no second note
+        self.http.send("PATCH", self._path(f"/pulls/{pr}"), {"state": "closed"})
+        if self._pr(pr).state == "open":
+            raise GitHubError(f"Forgejo: PR #{pr} is still open after it was closed", reason="conflict")
         return True
 
     def retarget(self, pr, base):
@@ -571,7 +608,9 @@ class ForgejoCodeHost:
         except (GitHubError, KeyError, TypeError, ValueError) as error:
             if isinstance(error, IncompleteRead):
                 raise
-            raise IncompleteRead(f"threads of PR #{pr} are incomplete: {error}") from error
+            cut = IncompleteRead(f"threads of PR #{pr} are incomplete: {error}")
+            cut.rate_limited_until = getattr(error, "rate_limited_until", None)
+            raise cut from error
         if general:
             found.append(Thread("conversation", None, None, False, by_age(general)))
         return found

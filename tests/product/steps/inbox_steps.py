@@ -10,7 +10,8 @@ from tests.product.world import REPOSITORY, go
 def _asks(scene, text, first, second):
     options = [{"id": "by-hand", "label": first, "recommended": True}, {"id": "other-way", "label": second}]   # never an option of the engine
     ctx = ctx_of(scene)
-    ctx.engine.agent.verdicts[("worker", 1)] = ("ask_owner", {"question": text, "options": options})
+    asking = ("ask_owner", {"question": text, "options": options})
+    ctx.engine.agent.verdicts[("worker", 1)] = [asking, ("done", {})] if ctx.answered else asking     # once answered, the worker goes on
     if not ctx.answered:        # the answering role is run in the scenario's own steps, after it was told what it does
         go(ctx.engine, 1, None)
 
@@ -29,7 +30,7 @@ def _holds(scene, text):
     if not scene.items:
         scene.items = application.list_inbox(scene.ctx)
     # a role's question has its text in `question`; the engine's own (a round limit) has none and names its step
-    assert [(item["ref"], item["question"]["text"] if item["question"] else item["step"]) for item in scene.items] == [(f"{REPOSITORY}#1", text)]
+    assert [(item["ref"], item["question"]["text"] if item["question"] else item["step"]) for item in scene.items] == [(f"{getattr(scene.ctx, 'repository', REPOSITORY)}#1", text)]
 
 
 @then(parsers.parse('its options are "{first}" and "{second}"'))
@@ -59,7 +60,8 @@ def _choose(scene, label):
 
 @then(parsers.parse('the journal of task 1 ends with the answer option "{option}"'))
 def _journalled(scene, option):
-    assert journal(scene.ctx, 1).read()[-1]["data"]["option"] == option
+    owner = [e for e in journal(scene.ctx, 1).read() if e.get("source") == "owner"]       # a step after the answer may end the journal
+    assert owner[-1]["data"]["option"] == option
 
 
 @then("the inbox no longer holds the question")

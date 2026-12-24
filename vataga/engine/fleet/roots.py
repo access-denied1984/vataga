@@ -5,7 +5,6 @@ from pathlib import Path
 
 from ..journal import Journal, ReadOnly, state_root
 from . import replica
-from .store import Lease
 
 NEVER = datetime.min.replace(tzinfo=timezone.utc)
 
@@ -48,12 +47,12 @@ def last_at(found: Physical) -> datetime:
     return datetime.fromisoformat(at) if at else NEVER
 
 
-def selected(state, reference, found: list[Physical], lease: Lease | None, local_name: str) -> Physical | None:
-    """The journal `reference` is read from: the one of the lease's machine when it exists, else the local one, else the replica
+def selected(state, reference, found: list[Physical], holder: str | None, local_name: str) -> Physical | None:
+    """The journal `reference` is read from: the one of the machine that holds its lease when it exists, else the local one, else the replica
     written last (equal times: the first machine by name). None when no machine holds one."""
     held = {one.machine: one for one in found if one.reference == reference}
-    if lease is not None:
-        leased = "" if lease.machine == local_name else lease.machine
+    if holder is not None:
+        leased = "" if holder == local_name else holder
         if leased in held:
             return held[leased]
     if "" in held:

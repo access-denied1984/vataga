@@ -77,6 +77,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["none"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -87,7 +90,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if getattr(outcome.decision, 'name', None) == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if getattr(outcome.decision, 'name', None) == 'reviewer' and outcome.result == 'started':
             break
     else:
@@ -109,6 +112,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["none"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -119,7 +125,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if getattr(outcome.decision, 'name', None) == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if getattr(outcome.decision, 'name', None) == 'reviewer' and outcome.result == 'started':
             break
     else:
@@ -153,6 +159,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
     text += '\n[stands.app]\nup = ""\ndown = ""\n'
@@ -277,6 +286,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 """
     text = PROBE.replace('next = "reviewer"', 'next = "qa gate"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -287,7 +299,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if outcome.decision.name == 'bring up' and outcome.result == 'ok':
             break
     else:
@@ -481,6 +493,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -498,7 +513,7 @@ next = "reviewer"
             assert str(error) == 'crash after started'
             break
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
             monkeypatch.setattr(stands, 'update', crash)
     else:
         pytest.fail('stand action did not crash')
@@ -531,6 +546,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -543,7 +561,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if getattr(outcome.decision, 'name', None) == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if getattr(outcome.decision, 'name', None) == 'bring up' and outcome.result == 'ok':
             recorded = next(e['data']['check'] for e in journal(engine) if e.get('step') == 'bring up')
             feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'changed')
@@ -680,6 +698,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -690,7 +711,7 @@ next = "reviewer"
     for _ in range(20):
         outcome = run.step(engine, REF)
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if outcome.decision.name == 'bring up' and outcome.result == 'ok':
             break
     else:
@@ -811,17 +832,22 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
     text += '\n[stands.app]\nup = ""\ndown = ""\n[roles.qa]\ncheck = "cards"\n'
+    for flow, node in (("probe", "reviewer"), *((f, n) for f in ("task", "task local", "epic", "epic local", "epic close") for n in ("qa", "qa again"))):      # the check's own word, wherever `qa` runs
+        text += f'[workflows."{flow}".edges."{node}: no cards"]\nfrom = "{node}"\nto = "@owner"\nwhen = "result in [\'no cards\', \'invalid result\']"\n'
     repository = 'live_check = { roles = ["qa"], surfaces = { web = { stand = "app" } } }\n'
     world, agent, engine = probe(tmp_path, text, {'worker': [('done', {})], 'qa': [('pass', {})]}, repository)
     monkeypatch.setattr(tools, 'pick', lambda *args: 'ok')
     for _ in range(20):
         outcome = run.step(engine, REF)
         if outcome.decision.name == 'worker' and outcome.result == 'started':
-            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original')
+            feature(tmp_path / 'sp-7', 'product/a.feature', 'task-7', 'original', committed=True)
         if outcome.decision.name == 'reviewer' and outcome.result == 'started':
             break
     else:
@@ -851,7 +877,8 @@ def test_masked_stand_records_preserve_answered_role_history(context, tmp_path, 
         {'asked': 'reviewer', 'source': 'engine'},
         {'step': 'reviewer', 'source': 'owner', 'result': 'yes', 'data': {'text': 'Proceed'}},
     ]
-    history = run.history(entries, 'qa')
+    ctx.entries = entries
+    history = run.history(ctx, 'qa')
     assert 'Which option?' in history
     assert 'Proceed' in history
 
@@ -986,6 +1013,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
     text += '\n[stands.app]\nup = ""\ndown = ""\n'

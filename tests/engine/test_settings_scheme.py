@@ -8,6 +8,7 @@ import pytest
 
 from vataga.engine import scheme_check, settings, settings_view
 from vataga.engine.scheme import Scheme
+from tests.engine import schemes
 from tests.engine.test_daemon import Machine, machine  # noqa: F401  (fixture)
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
 
@@ -17,10 +18,12 @@ start = "worker"
 [workflows.flowx.nodes.worker]
 kind = "role"
 role = "worker"
+on_limit = "round limit"
 next = "reviewer"
 [workflows.flowx.nodes.reviewer]
 kind = "role"
 role = "reviewer"
+on_limit = "round limit"
 passes = ["go"]
 [workflows.flowx.nodes.done]
 kind = "end"
@@ -35,7 +38,17 @@ when = "result == 'no_go'"
 [workflows.flowx.edges."reviewer: rest"]
 from = "reviewer"
 to = "@owner"
-'''
+[workflows.flowx.nodes."round limit"]
+kind = "ask"
+options = ["stop"]
+[workflows.flowx.edges."round limit: stop"]
+from = "round limit"
+to = "done"
+when = "result == 'stop'"
+[workflows.flowx.edges."worker: rest"]
+from = "worker"
+to = "@owner"
+''' + schemes.fails("flowx")
 NO_GO = ("workflows", "flowx", "edges", "reviewer: no_go", "to")
 
 
@@ -95,17 +108,17 @@ def test_both_formats_in_one_workflow_are_refused(home):
     assert "steps" in str(error) and "nodes" in str(error)
 
 
-def test_a_reload_with_a_broken_scheme_keeps_the_old_settings(machine):
+def test_a_reload_with_a_broken_scheme_of_the_machine_keeps_the_old_settings(machine):
     machine.set(SCHEME)
     logs = []
     found = machine.daemon()
     found.log = logs.append
     before = found.loaded
-    machine.set(SCHEME + '[repositories.demo.workflows.flowx.edges."reviewer: go"]\nto = "nowhere"\n')
+    machine.set(SCHEME.replace('to = "done"\nwhen = "result == \'go\'"', 'to = "nowhere"\nwhen = "result == \'go\'"'))
     found.reload()
     assert found.loaded is before
     text = "\n".join(logs)
-    assert "not valid, the old ones stay" in text and "workflows.flowx.edges.reviewer: go" in text and "to" in text and "demo" in text
+    assert "not valid, the old ones stay" in text and "workflows.flowx.edges.reviewer: go" in text and "to" in text
 
 
 def test_the_schema_file_equals_schema():
@@ -195,7 +208,7 @@ def test_the_interrupt_table_keys_are_settings(home):
                     '[workflows.flowx.interrupts."on stop".reset_on]\nnode = "worker"\nresult = "done"\nclean = false\n'
     home.machine_layer(text)
     found = home.load().scheme(None, "flowx")
-    assert [(i.id, i.phase, i.order, i.reset_on.node, i.reset_on.clean) for i in found.interrupts] == [("on stop", "first", 2, "worker", False)]
+    assert [(i.id, i.phase, i.order, i.reset_on.node, i.reset_on.clean) for i in found.interrupts if i.id != "step fails"] == [("on stop", "first", 2, "worker", False)]
 
 
 @pytest.mark.parametrize("where", ["machine", "repository"])

@@ -16,7 +16,7 @@ TRACKERS = {"github": lambda settings, repository: github.connect(settings, repo
             "forgejo": forgejo.connect_tracker}      # the trackers the engine ships, by the name before the colon of `tracker`
 HOSTS = {"github": github.connect_host, "forgejo": forgejo.connect_host}      # the code hosts the engine ships, by the value of `code_host` (`process:<name>` is the bridge's)
 METHODS = ("task", "queue", "set_status", "blockers", "add_blocker", "blocking", "close", "closing_reference", "epic", "epic_tasks", "epic_of", "set_epic_status", "close_epic", "split")      # the `ports.Tracker` port
-OPTIONAL = ("find_comment", "events_after", "parent_of")      # reads a tracker may add: without the first two its open comment and issue writes are not rechecked; without `parent_of` it has no parts
+OPTIONAL = ("find_comment", "events_after", "parent_of", "lists", "answers")      # reads a tracker may add: without the first two its open comment and issue writes are not rechecked; without `parent_of` it has no parts
 
 
 class TrackerPluginError(TrackerError):
@@ -77,6 +77,17 @@ def parents(tracker, number):
 def host_name(settings, repository):
     """The `code_host` of `repository`; GitHub when it is unset."""
     return settings.repository_value(repository, "code_host") or BUILT_IN
+
+
+def source_name(settings, repository, port):
+    """The adapter that serves the `port` ("tracker" or "host") of `repository`, the source its reads are cached and budgeted under: a
+    `process:<plugin>` is named by its plugin."""
+    if port == "host":
+        return host_name(settings, repository).removeprefix(f"{PROCESS}:")
+    name = tracker_name(settings, repository)
+    if name == PROCESS:
+        return (settings.repository_value(repository, "tracker") or "").partition(":")[2] or PROCESS
+    return name
 
 
 def connect_host(settings, repository):

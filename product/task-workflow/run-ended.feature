@@ -4,7 +4,7 @@ Feature: Why a run ended
 
   Rule: An adapter says the failure kind of a run that ended without a result
 
-    @target @task-1191
+    @task-1191
     Scenario Outline: The Hermes adapter takes the failure kind from the classification Hermes gives
       Given a Hermes turn of the worker of task 1 ends with the error code "<code>"
       When the run of the worker is read
@@ -24,38 +24,38 @@ Feature: Why a run ended
         | context_overflow    | too large   | model    |
         | format_error        | client      | none     |
 
-    @target @task-1191
+    @task-1191
     Scenario: The Hermes adapter takes the reset time Hermes gives
       Given a Hermes turn of the worker of task 1 ends with the error code "rate_limit" and the reset time "07:40"
       When the run of the worker is read
       Then its failure reopens at "07:40"
 
-    @target @task-1191
+    @task-1191
     Scenario: The Hermes adapter falls back to the status of the provider's error
       Given a Hermes turn of the worker of task 1 ends with the error "HTTP 429: rate limited" and no classification
       When the run of the worker is read
       Then its result is failed with the failure kind "limit" and the scope "none"
 
-    @target @task-1191
+    @task-1191
     Scenario: The Claude adapter takes a rejected limit window as a limit of the provider
       Given a Claude run of the worker of task 1 gets a rejected rate limit event that resets at "07:40" and ends with an error
       When the run of the worker is read
       Then its result is failed with the failure kind "limit" and the scope "provider"
       And its failure reopens at "07:40"
 
-    @target @task-1191
+    @task-1191
     Scenario: The Codex adapter takes a spent usage limit as a limit of the provider
       Given a Codex turn of the worker of task 1 fails with the error "usageLimitExceeded"
       When the run of the worker is read
       Then its result is failed with the failure kind "limit" and the scope "provider"
 
-    @target @task-1191
+    @task-1191
     Scenario: A failed outcome that names no failure kind is of the kind client
       Given the adapter of the worker of task 1 writes a failed outcome with no failure
       When the run of the worker is read
       Then its result is failed with the failure kind "client" and the scope "none"
 
-    @target @task-1191
+    @task-1191
     Scenario: A run killed before its outcome still names its session
       Given the Hermes turn of the worker of task 1 named the session "s1"
       When the process of the worker is killed and leaves no exit code
@@ -64,7 +64,7 @@ Feature: Why a run ended
 
   Rule: A run refused by its provider holds the provider and the step runs again on the next open model
 
-    @target @task-1193
+    @task-1193
     Scenario: A worker refused for a rate limit runs again on the next model and nobody is asked
       Given the models of the worker are "nous:solar" and then "laptop:qwen"
       And the worker of task 1 on "nous:solar" ends with the failure kind "limit"
@@ -73,26 +73,27 @@ Feature: Why a run ended
       And the journal of task 1 records the worker as aborted for "limit"
       And the inbox holds no question of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A run refused for a rate limit spends no round of its role
       Given the worker of task 1 ended with the failure kind "limit" 2 times and then finishes
       When the engine steps task 1 until it waits
       Then the inbox holds no question "worker: round limit" of task 1
 
-    @target @task-1193
-    Scenario: A step refused again and again is given to the owner
+    @task-1471
+    Scenario: A step refused again and again is a problem of its provider
       Given the worker of task 1 ended with the failure kind "limit" 4 times in a row and ends so again
       When the daemon steps task 1
-      Then the inbox holds the question "worker: gave up" of task 1
+      Then the condition "aborts_in_row == 0" holds for task 1
+      And the inbox holds no question of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A step that waits for a held model makes no entry
       Given the provider "nous" is held for "limit" and every model of the worker is of "nous"
       When the daemon steps task 1 10 times
       Then the journal of task 1 holds no new aborted entry of the worker
       And the inbox holds no question of task 1
 
-    @target @task-1193
+    @task-1193
     Scenario: A run that left no result is still failed and follows the edge failed
       Given the settings hold an edge from the worker back to the worker when the result of the worker is failed
       And the worker of task 1 ends with the failure kind "no result" in its first run and finishes in its second
@@ -100,7 +101,7 @@ Feature: Why a run ended
       Then the worker of task 1 was run 2 times
       And the journal of task 1 holds a failed result of the worker with the failure kind "no result"
 
-    @target @task-1193
+    @task-1193
     Scenario: A request too large for the model runs again on the next model of the step
       Given the models of the worker are "nous:solar" and then "laptop:qwen"
       And the worker of task 1 on "nous:solar" ends with the failure kind "too large"
@@ -108,27 +109,27 @@ Feature: Why a run ended
       Then the worker of task 1 is started on "laptop:qwen"
       And "nous:solar" is open for the worker of task 2
 
-    @target @task-1193
+    @task-1193
     Scenario: A request too large for every model of the step is failed
       Given the models of the worker are "nous:solar" and then "laptop:qwen"
       And the worker of task 1 ends with the failure kind "too large" on each of them
       When the engine steps task 1 until it waits
       Then the journal of task 1 holds a failed result of the worker with the failure kind "too large"
 
-    @target @task-1193
+    @task-1193
     Scenario: A valid result of a role clears the row of holds of its model
       Given the provider "nous" was held for "limit" 3 times in a row and has reopened
       When the worker of task 1 on "nous:solar" finishes with a valid result
       Then the streak of the hold of "nous" is 0
 
-    @target @task-1193
+    @task-1193
     Scenario: A workflow routes a failure kind by its own edge
       Given the settings hold an edge from the worker to the end "stop" when the failure of the worker is "client"
       And the worker of task 1 ends with the failure kind "client"
       When the engine steps task 1 until it waits
       Then task 1 ended at "stop"
 
-    @target @task-1193
+    @task-1193
     Scenario: A result the engine finds invalid is of the kind client
       Given the worker of task 1 leaves a result whose verdict is not one of its verdicts
       When the engine steps task 1 until it waits
@@ -206,57 +207,39 @@ Feature: Why a run ended
 
   Rule: The owner is told of a hold only when it holds work back
 
-    @target @task-1194
+    @task-1194
     Scenario: A hold with an open model left tells the owner nothing
       Given the provider "nous" is held for "limit" and "laptop:qwen" is open
       When the daemon steps
       Then the inbox holds no notice "held: nous"
 
-    @target @task-1194
-    Scenario: A role with every model held gives one notice per hold that closes by itself
-      Given the models of the orchestrator are "nous:solar" and "nous:hermes"
-      And the model "nous:solar" is held for "limit" until "07:40"
-      And the model "nous:hermes" is held for "unavailable" until "07:20"
-      And 3 findings wait for the orchestrator
-      When the daemon steps
-      Then the inbox holds the notice "held: nous:solar: limit until 07:40"
-      And the inbox holds the notice "held: nous:hermes: unavailable until 07:20"
+    @task-1471
+    Scenario: A role with every model held gives one problem per provider that closes by itself
+      Given the models of the orchestrator are "nous:solar" and "laptop:qwen"
+      And both providers are held and 3 findings wait for the orchestrator
+      When 10 minutes pass
+      Then the inbox holds 1 problem of "nous" and 1 problem of "laptop"
       And the inbox holds no question of the findings
-      And the inbox holds no notice of the findings
-      When the hold of "nous:hermes" reopens
-      And the daemon steps
-      Then the inbox holds no notice "held: nous:hermes"
-      And the inbox holds no notice "held: nous:solar"
+      When the hold of "laptop" reopens
+      Then the inbox holds no problem of "laptop"
+      And the inbox holds no problem of "nous"
 
-    @target @task-1194
-    Scenario: A hold's notice leaves the GitHub rate-limit notice as it was
-      Given journal 0 of the repository holds the GitHub rate-limit notice
-      And the provider "nous" is held for "limit" and every model of the orchestrator is of "nous"
-      And a finding waits for the orchestrator
-      When the daemon steps
-      And the hold of "nous" reopens
-      And the daemon steps
-      Then the inbox holds the GitHub rate-limit notice
-      When GitHub's reset time has passed
-      And the daemon steps
-      Then the inbox holds no notice
+    @task-1471
+    Scenario: A refused login of a provider is told at once
+      When the provider "nous" is held for "auth" and a task waits for it
+      Then the inbox holds 1 problem of "nous"
+      And the owner's phone got 1 message
 
-    @target @task-1194
-    Scenario: A refused login is told at once
-      When the provider "nous" is held for "auth"
-      And the daemon steps
-      Then the inbox holds the notice "held: nous: auth"
-
-    @target @task-1194
-    Scenario: A notice the owner has seen is not opened again for the same hold
-      Given the provider "nous" is held for "auth" and the inbox holds the notice "held: nous: auth"
+    @task-1471
+    Scenario: A problem the owner has seen does not come back while it lasts
+      Given the inbox holds 1 problem of "nous"
       When the owner answers "seen" to it
       And the daemon steps 3 times
-      Then the inbox holds no notice "held: nous"
+      Then the inbox holds no problem of "nous"
 
   Rule: The work of an interrupted run goes on in its session
 
-    @target @task-1195
+    @task-1195
     Scenario: A worker held for a rate limit goes on in its session on the next model
       Given the models of the worker are "nous:solar" and then "nous:hermes"
       And the worker of task 1 on "nous:solar" ends with the failure kind "limit" for the model only in the session "s1"
@@ -264,35 +247,35 @@ Feature: Why a run ended
       Then the worker of task 1 is started on "nous:hermes" resuming the session "s1"
       And its prompt says that its last turn was cut off by "limit"
 
-    @target @task-1195
+    @task-1195
     Scenario: A lost worker goes on in its session
       Given the Hermes turn of the worker of task 1 named the session "s1"
       And the process of the worker is killed and leaves no exit code
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started resuming the session "s1"
 
-    @target @task-1195
+    @task-1195
     Scenario: A worker that moves to another adapter starts afresh
       Given the models of the worker are "nous:solar" and then "claude:sonnet"
       And the worker of task 1 on "nous:solar" ends with the failure kind "limit" in the session "s1"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started on "claude:sonnet" with no session to resume
 
-    @target @task-1195
+    @task-1195
     Scenario: A request too large starts afresh on the next model
       Given the models of the worker are "nous:solar" and then "nous:hermes"
       And the worker of task 1 on "nous:solar" ends with the failure kind "too large" in the session "s1"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started on "nous:hermes" with no session to resume
 
-    @target @task-1195
+    @task-1195
     Scenario: A resumed session that grew too large is not resumed again
       Given the worker of task 1 on "nous:solar" ended with the failure kind "limit" in the session "s1"
       And its resumed run on "nous:hermes" ended with the failure kind "too large"
       When the engine steps task 1 until the worker is started again
       Then the worker of task 1 is started with no session to resume
 
-    @target @task-1195
+    @task-1195
     Scenario: A session the client will not resume starts afresh once
       Given the worker of task 1 is to resume the session "s1"
       And the client refuses to resume "s1"

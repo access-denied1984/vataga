@@ -5,7 +5,6 @@ import os
 import pytest
 
 from vataga.engine.fleet import replica, roots
-from vataga.engine.fleet.store import Lease
 from vataga.engine.journal import Journal, ReadOnly, ReplicaWrite
 
 REFERENCE = 'owner/app#1'
@@ -20,7 +19,7 @@ def write(state, machine, *ats, name='1', tail=''):
 
 
 def lease(machine):
-    return Lease(REFERENCE, machine, (1, 'hub'), '', '')
+    return machine      # the holder of the lease
 
 
 def pick(state, held=None, local='hub'):

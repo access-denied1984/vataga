@@ -10,7 +10,9 @@ import logging
 import os
 import secrets
 import signal
+import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -21,12 +23,16 @@ LOG = logging.getLogger("vataga.processes")
 STATE = Path.home() / ".local" / "state" / "vataga" / "agents"
 WATCHER_ENV = "VATAGA_WATCHER"  # marks the orphan watcher: a process of the service cgroup that is neither the daemon nor a run
 TOKEN_ENV = "VATAGA_RUN"        # the environment key that marks every process of one launch (`run_token`)
-FORMAT = 1                          # of `agent.json` and a command run's `run.json`; a folder with none is format 0 (ADR 0004)
+FORMAT = 1                          # of `agent.json` and a command run's `run.json`; a folder with none is format 0
 LAUNCH_WAIT, LAUNCH_GRACE, STOP_GRACE = 30, 5, 10      # shipped `daemon.launch_wait`, `daemon.launch_grace` and `daemon.stop_grace`
 VALUES_MAX = 60000                  # bytes of the stdin payload an adapter's pipe takes before it is read (a pipe holds 64 KiB)
-LOST_CAPTURE = "the output capture ended before the agent"
-SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ before a process is called unreadable
+KILLED = ("137", "143")            # the exit codes of a wrapper whose command was killed by SIGKILL or SIGTERM
+STOPPED_BY, WATCHER = "stopped_by", "watcher"      # the file of a run's folder that names who stopped it
+SCAN_TRIES, SCAN_PAUSE = 6, 0.02     # reads of an unreadable environ, with no progress between them, before a process is called unreadable
+SCAN_MAX = 2                        # seconds a scan waits for one process that makes progress and stays unreadable
 NOT_STARTED = 125                   # the exit code of a wrapper that saw no `go` file: the command never ran
+LEADERS: dict[str, subprocess.Popen] = {}      # the leaders this process started (an adapter run, a command run), by handle: the only children it reaps
+LEADERS_LOCK = threading.Lock()
 
 
 def waiting(directory, launch_wait):
@@ -34,6 +40,25 @@ def waiting(directory, launch_wait):
     seconds, then exits 125 without running anything."""
     return (f't=$(($(date +%s)+{int(launch_wait)})); until [ -e "${directory}/go" ]; do '
             f'[ "$(date +%s)" -lt "$t" ] || exit {NOT_STARTED}; sleep 0.05; done; ')
+
+
+class LeftoverUnknown(Exception):
+    """A lost run left a process whose owner cannot be told."""
+
+
+def lost_reason(home):
+    """Why the run of the folder `home` was lost: the orphan watcher stopped it (`daemon gone`), else `process gone`."""
+    try:
+        by = (Path(home) / STOPPED_BY).read_text().strip()
+    except OSError:
+        by = ""
+    return "daemon gone" if by == WATCHER else "process gone"
+
+
+def exit_code(home):
+    """What the wrapper wrote in `<home>/exit`, None when it wrote none."""
+    path = Path(home) / "exit"
+    return path.read_text().strip() if path.exists() else None
 
 
 def wrapper(directory, command, launch_wait=LAUNCH_WAIT):
@@ -46,6 +71,30 @@ def capture_command_for(launch_wait):
     """The wrapper of an adapter run: after `go` the adapter takes the place of the shell (same pid and start time), so it is the
     leader, and it writes `exit` itself: a leader gone without `exit` died with the output not captured."""
     return waiting("AGENT_DIR", launch_wait) + 'exec "$@"'
+
+
+def lead(handle, process):
+    """`process` is the leader of the run `handle`: `reap_leaders` (the core) or `reap` (a poll of the run) collects it once it exits."""
+    with LEADERS_LOCK:
+        LEADERS[handle] = process
+
+
+def reap(handle):
+    """Collect the leader of the run `handle` when it exited (no zombie is left) and drop it; it is not waited for."""
+    with LEADERS_LOCK:
+        process = LEADERS.get(handle)
+        if process is not None and process.poll() is not None:
+            del LEADERS[handle]
+
+
+def reap_leaders() -> list[str]:
+    """Poll each leader of `LEADERS`, whichever engine object started it: the handles of those that exited, which are collected and dropped.
+    No other child is touched (a `git` or a command of a step keeps its own exit code): never `waitpid(-1)`."""
+    with LEADERS_LOCK:
+        found = [handle for handle, process in LEADERS.items() if process.poll() is not None]
+        for handle in found:
+            del LEADERS[handle]
+    return found
 
 
 def write_json(path, value):
@@ -128,12 +177,37 @@ def scrub_file(path, values):
 
 def process_start(pid):
     """The start time of a process in clock ticks, or None when it is gone or a zombie."""
+    fields = _stat_fields(pid)
+    return None if fields is None or fields[0] == "Z" else int(fields[19])
+
+
+def _stat_fields(pid):
+    """The fields of /proc/<pid>/stat from the state on (field 3), or None when it cannot be read."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except OSError:
         return None
-    fields = stat[stat.rindex(")") + 2:].split()    # after the command name, which may hold spaces
-    return None if fields[0] == "Z" else int(fields[19])
+    return stat[stat.rindex(")") + 2:].split()    # after the command name, which may hold spaces
+
+
+def no_memory(pid):
+    """Whether a process has released its address space (`vsize`, field 23, is 0): it is exiting, not yet a zombie, and its environ
+    is unreadable for as long as the teardown takes."""
+    fields = _stat_fields(pid)
+    return fields is not None and int(fields[20]) == 0
+
+
+def progress_of(pid):
+    """What changes while a process gets on: its state, its CPU ticks (`utime` + `stime`, fields 14 and 15) and its run time in ns
+    (`schedstat`, 0 on a kernel that has none). None when its `stat` cannot be read."""
+    fields = _stat_fields(pid)
+    if fields is None:
+        return None
+    try:
+        ran = int(Path(f"/proc/{pid}/schedstat").read_text().split()[0])
+    except OSError:
+        ran = 0
+    return fields[0], int(fields[11]) + int(fields[12]), ran
 
 
 def boot_ticks(epoch):
@@ -168,6 +242,26 @@ def read_launch(home) -> dict | None:
     info = _record(home)
     found = _format(info)
     return None if found > FORMAT else {**info, "format": found}
+
+
+def launch_info(home) -> dict:
+    """What the run in `home` records of its launch, read from any format: `run_token`, `pid` and, when the record has them, `token_env`, `started`
+    and `created` (what `stop_run` needs to tell its processes). Empty when the record cannot be read."""
+    try:
+        info = _record(home)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(info, dict):
+        return {}
+    return {key: info[key] for key, kind in (("run_token", str), ("token_env", str), ("pid", int), ("started", int), ("created", (int, float)))
+            if isinstance(info.get(key), kind) and not isinstance(info.get(key), bool)}
+
+
+def launch_identity(home) -> tuple[str | None, int | None]:
+    """`(run_token, pid)` of the run in `home`, read from any format: the two keys every format has. The watcher keeps the code of the
+    release that started it, so it reads nothing else of a run (and never `read_launch`)."""
+    info = launch_info(home)
+    return info.get("run_token"), info.get("pid")
 
 
 def format_of(home) -> int:
@@ -225,9 +319,11 @@ class Owned:
 
 def owned(token, since=None, name=TOKEN_ENV):
     """The processes of the user whose environ holds `token`, as pidfds (the pidfd refers to that very process, whatever happens to
-    its number). A pid that cannot be opened is gone; one whose environ cannot be read (after a few tries) makes the scan uncertain, unless it
-    started before `since` (the leader's start time): no descendant is older than its ancestor, so `ssh-agent` or `systemd --user`
-    (whose environ no process may read) are not in doubt."""
+    its number). A pid that cannot be opened is gone; one whose environ cannot be read is tried again while it makes progress (in
+    the middle of an exec or an exit, however slow the host), and makes the scan uncertain after `SCAN_TRIES` tries with none or
+    `SCAN_MAX` seconds, unless it has no address space (`vsize` 0: it is exiting and counts as gone) or it started before `since`
+    (the leader's start time): no descendant is older than its ancestor, so `ssh-agent` or `systemd --user` (whose environ no
+    process may read) are not in doubt."""
     found, uid = Owned(), os.getuid()
     for entry in os.listdir("/proc"):
         if not entry.isdigit() or int(entry) == os.getpid():
@@ -239,20 +335,22 @@ def owned(token, since=None, name=TOKEN_ENV):
             fd = os.pidfd_open(pid)
         except OSError:
             continue
-        keep = False
+        keep, seen, still, end = False, None, 0, time.monotonic() + SCAN_MAX
         try:
-            for attempt in range(SCAN_TRIES):
+            while True:
                 try:
                     keep = has_token(environ_of(pid), token, name)
                     break
                 except OSError:
                     started = process_start(pid)
-                    if started is None or (since is not None and started < since):      # gone, a zombie, or older than the launch
-                        break
-                    if attempt == SCAN_TRIES - 1:
+                    if started is None or (since is not None and started < since) or no_memory(pid):
+                        break       # gone, a zombie, older than the launch, or exiting with no address space
+                    before, seen = seen, progress_of(pid)
+                    still = still + 1 if seen == before else 1      # the tries in a row that saw the same
+                    if still >= SCAN_TRIES or time.monotonic() >= end:
                         found.certain = False
-                    else:
-                        time.sleep(SCAN_PAUSE)      # a process in the middle of exec has no readable environ for a moment
+                        break
+                    time.sleep(SCAN_PAUSE)
         finally:
             if keep:
                 found.fds.append(fd)

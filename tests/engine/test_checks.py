@@ -9,13 +9,16 @@ from tests.engine import test_live_check as live_check
 from tests.engine import test_qa_prompt as prompt
 from tests.engine import test_run as base
 
-ROLE = '[roles.reviewer]\ncheck = "even"\ntail_lines = 7\n'
+ROLE = '[roles.reviewer]\ncheck = "even"\ntail_lines = 7\n' + "".join(
+    f'[workflows."{flow}".edges."{node}: nothing to do"]\nfrom = "{node}"\nto = "@owner"\nwhen = "result == \'nothing to do\'"\n'      # the check's own word
+    for flow, node in (("task", "reviewer"), ("task local", "reviewer"), ("pr comments", "reviewer"),
+                       ("task", "conflict review"), ("task local", "conflict review")))
 
 
 def even_check():
     """A check of its own: the report's `data.n` must be even; it does not start when the task has no body."""
     return types.SimpleNamespace(
-        NAME="even", NONE="nothing to do", INVALID="odd answer", TEMPLATES={"url": {"n"}},
+        NAME="even", NONE="nothing to do", INVALID="invalid question", TEMPLATES={"url": {"n"}},
         select=lambda ctx, role, folder: [line for line in (ctx.subject.body or "").splitlines() if line],
         refusal=lambda ctx, selection: [] if selection else ["the body is empty"],
         prompt=lambda ctx, selection, last, tail: f"\nCHECK-PART {len(selection)} tail={tail}\n",
@@ -34,7 +37,7 @@ def started(tmp_path, body, answer):
 
     class Tracker(base.Tracker):
         def task(self, number):
-            return Task(number, "t", "open", self.w.status, "https://t/7", body)
+            return Task(number, "calc: add power", "open", self.w.status, "https://t/7", body)      # the title the world names its branch by: the head is read from it
 
     engine = run.Engine(prompt.load(tmp_path, ROLE), base.REPOSITORY, Tracker(world), base.Host(world),
                         base.Git(world), agent, state=tmp_path / "state", choose=base.PICK)
@@ -47,8 +50,11 @@ def started(tmp_path, body, answer):
 
 def test_the_shipped_registry_names_the_walk_check_for_qa_only(tmp_path):
     loaded = prompt.load(tmp_path)
-    assert set(checks.CHECKS) == {"walk", "cards"}
-    assert [r for r in loaded.names("roles") if loaded.value(f"roles.{r}.check")] == ["qa", "splitter"]
+    assert set(checks.CHECKS) == {"walk", "cards", "question", "answer"}
+    named = {r: loaded.value(f"roles.{r}.check") for r in loaded.names("roles") if loaded.value(f"roles.{r}.check")}
+    assert named["orchestrator"] == "answer"
+    assert named["qa"] == "walk" and named["splitter"] == "cards" and set(named.values()) == {"walk", "cards", "question", "answer"}
+    assert all(loaded.value(f"roles.{r}.asks") for r, check in named.items() if check == "question")
 
 
 def test_a_role_with_a_check_that_is_not_in_the_registry_is_refused(tmp_path):
@@ -64,7 +70,7 @@ def test_a_role_with_its_own_check_gets_its_prompt_part_and_a_valid_report(even,
 
 def test_a_report_the_check_refuses_ends_with_the_words_of_the_check(even, tmp_path):
     outcome, agent, entry = started(tmp_path, "a", {"n": 3})
-    assert outcome.result == "odd answer" and entry["data"] == {"problems": ["3 is odd"]}
+    assert outcome.result == "invalid question" and entry["data"] == {"problems": ["3 is odd"]}
 
 
 def test_a_check_that_refuses_the_start_gives_its_own_word(even, tmp_path):

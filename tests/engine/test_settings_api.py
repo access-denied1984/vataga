@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import schemes
 from vataga.engine import agents, api, events, machine_file, settings, settings_view
 
 
@@ -423,7 +424,6 @@ def test_check_edit_raises_the_refusals(folder):
     assert settings_view.check_edit(settings_view.Context("local", loaded), {"queue.parallel": 3}, []) is None
 
 
-@pytest.mark.timeout(120)      # each answer is the whole settings view (~4 MB), checked against the API schema: ~2 s a check
 def test_every_look_key_is_written_through_the_public_listener(server, folder):
     for key, value in (("theme", "linear"), ("appearance", "dark"), ("font", "Roboto"), ("language", ""), ("mode", "md")):
         status, answer = put(server, folder, {f"look.{key}": value}, listener="public")
@@ -457,7 +457,7 @@ def test_a_put_of_a_command_text_through_the_phone_is_applied(server, folder):
         '\n[workflows.cmd]\nworks_on = "task"\nprefix = "c-"\nid_pattern = "[0-9]+"\nstart = "run it"\n'
         '[workflows.cmd.nodes."run it"]\nkind = "command"\nrun = ["true"]\nrepeat = "safe"\n'
         '[workflows.cmd.nodes.done]\nkind = "end"\nreason = "done"\n'
-        '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n'))
+        '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n' + schemes.fails("cmd")))
     status, _ = put(server, folder, {'workflows.cmd.nodes."run it".run': ["false"]}, listener="public")
     assert status == 200 and '["false"]' in engine_text(folder)
 

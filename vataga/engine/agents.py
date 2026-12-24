@@ -10,7 +10,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import agent_hooks, machine_file, processes, test_runs
+from . import agent_hooks, answer_schema, machine_file, processes, test_runs
 from . import tools as tools_port
 from ..agents.protocol import McpServer, RunSpec
 from .agent import UNKNOWN, Agent, AgentError
@@ -62,7 +62,7 @@ def key_file_of(loaded, provider) -> str | None:
     return str(Path(path).expanduser()) if path else None
 
 
-def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None, endpoint=None) -> RunSpec:
+def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None, endpoint=None, question=None) -> RunSpec:
     """The `RunSpec` of one run of `role` on `model`: every field from the settings, `repository` (None: the probe's, no hooks) and
     what the caller prepared (`folder`, `prompt`, `effort`, `tools`, `endpoint`: where the model is, as `Endpoint`; a chat turn: `kind` "chat", the `resume`d session and its `permission`). A value a run resolves from `{env:}` or `{file:}` is not here:
     it travels only in the stdin payload."""
@@ -75,7 +75,7 @@ def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), k
     return RunSpec(
         kind=kind, role=role, model=model, effort=effort, endpoint=endpoint, folder=str(folder), tmpdir="", prompt=prompt, resume=resume,
         verdicts=() if chat else tuple(loaded.value(f"roles.{role}.verdicts", ["done"])),
-        result_schema=None if chat else loaded.value(f"roles.{role}.result_schema", None),
+        result_schema=None if chat else answer_schema.of(loaded, role, question),
         permission=permission or ("write" if loaded.value(f"roles.{role}.writes_code", False) else "read"),
         hooks=tuple(found.values()), gate_data={"test_runs": agent_hooks.forbidden(loaded, repository)} if found else {},
         tool_env={**test_runs.run_env(loaded, repository), **{key: value for key, value in plain.items() if value}},
@@ -132,6 +132,15 @@ class RoutedAgent:
         if "hidden" not in inspect.signature(agent.result).parameters:
             raise AgentError("hidden not supported")
         return agent.result(handle, hidden=hidden)
+
+    def lost(self, handle):
+        agent = self.of(handle)
+        lost = getattr(agent, "lost", None)
+        return None if lost is None else lost(handle)
+
+    def leftover(self, handle):
+        leftover = getattr(self.of(handle), "leftover", None)
+        return None if leftover is None else leftover(handle)
 
     def scrub(self, handle, hidden=None):
         """The adapter's scrub of the agent folder (see `AdapterAgent.scrub`); an adapter without one has nothing to scrub."""

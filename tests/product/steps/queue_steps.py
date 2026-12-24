@@ -61,6 +61,10 @@ def _in_work(scene):
 
 @given("the owner stops task 1")
 def _stop(scene):
+    if getattr(scene, "update", None) is not None:          # a scenario over the threaded world, whose daemon steps the task
+        from tests.product.steps.lost_steps import stop_in_world
+        stop_in_world(scene)
+        return
     application.stop_task(scene.ctx, f"{REPOSITORY}#1")
     for _ in range(5):                                      # the engine settles the stop
         if not application.step_task(scene.ctx, f"{REPOSITORY}#1")["entries"]:

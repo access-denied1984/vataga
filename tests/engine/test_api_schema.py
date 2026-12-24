@@ -138,7 +138,6 @@ def test_direct_calls_are_checked(server, api_contract, monkeypatch):
         api_contract.clear()
 
 
-@pytest.mark.timeout(120)      # each answer is the whole settings view (~4 MB), checked against the API schema: ~2 s a check
 def test_settings_shapes_are_closed(server, tmp_path, api_contract):
     """The list of sections, one section and the whole view are three answers; a mix of them is none."""
     server.daemon.machine_file = tmp_path / "machine.toml"
@@ -149,11 +148,13 @@ def test_settings_shapes_are_closed(server, tmp_path, api_contract):
         assert problems("GET /api/settings", 200, found) == []
     without = lambda found, key: {name: value for name, value in found.items() if name != key}
     for wrong in ({**index, "editable": True}, {**web, "providers": []}, without(providers, "providers"), {**providers, "roles": []},
-                  without(roles, "roles"), without(roles, "providers"), without(full, "providers"), without(full, "roles")):
+                  without(roles, "roles"), without(roles, "providers")):
         assert problems("GET /api/settings", 200, wrong), sorted(wrong)
-    for found in (index, web):
+    for found in (index, web, full):
         assert problems("PUT /api/settings", 200, found)
-    assert problems("PUT /api/settings", 200, full) == []
+    saved = api.settings_view.view(server.daemon.machine_file, None, "local", read=["queue", "roles"])
+    assert problems("PUT /api/settings", 200, saved) == [] and saved["read"] == ["queue", "roles"] and "roles" in saved
+    assert problems("PUT /api/settings", 200, without(saved, "read"))
 
 
 def test_one_answer_is_checked_once(server, api_contract, monkeypatch):
@@ -240,7 +241,7 @@ def test_events_validate(loaded, tmp_path):
 
 def test_inbox_item_with_reason_and_custom_choices_validates(tmp_path, api_contract):
     engine = at_worker_question(tmp_path, CUSTOM)[2]
-    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict), loaded=engine.loaded)
     status, found = api.get_inbox(host, {}, {}, b"")
     assert status == 200 and len(found) == 1 and found[0]["reason"]
     custom = found[0]["choices"][0]
@@ -256,7 +257,7 @@ def test_inbox_item_with_reason_and_custom_choices_validates(tmp_path, api_contr
 
 def test_inbox_item_needs_epic_and_position(tmp_path):
     engine = at_worker_question(tmp_path, CUSTOM)[2]
-    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict), loaded=engine.loaded)
     found = api.get_inbox(host, {}, {}, b"")[1][0]
     assert {"epic", "position"} <= set(found)
     for key in ("epic", "position"):
@@ -280,7 +281,7 @@ def test_queue_page_view_validates(server, api_contract):
 
 def test_inbox_item_needs_its_machine_and_a_remote_answer_is_refused(tmp_path, api_contract):
     engine = at_worker_question(tmp_path, CUSTOM)[2]
-    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict))
+    host = SimpleNamespace(daemon=SimpleNamespace(state=engine.state, engines=lambda: {engine.repository: engine}, facts=dict), loaded=engine.loaded)
     found = api.get_inbox(host, {}, {}, b"")[1][0]
     assert found["machine"] == "" and api_contract == []
     assert problems("GET /api/inbox", 200, [{key: value for key, value in found.items() if key != "machine"}])

@@ -2,6 +2,7 @@
 
 Outside is fakes: one world holds several tasks, their branches and PRs; the journals are real ones in a temporary folder.
 """
+import dataclasses
 from vataga import shipped
 import pytest
 
@@ -11,14 +12,14 @@ from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
-from vataga.engine.ports import Facts, Task
+from vataga.engine.ports import Facts, Pr, Task, read_facts, stacking
 from tests.product import world as product_world
 from tests.product.world import LOADED, REF1, REPOSITORY, go
 
 
 def say_yes(tmp_path, number, head):
     Journal(REPOSITORY, number, tmp_path / "state").append(
-        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": head})
+        {"step": "owner yes on merge", "result": "yes", "head": head, "source": "owner", "payload": f"fork..{head}", "per": {"change": f"fork..{head}"}})      # the yes counts for the change
 
 
 # ---- stacking
@@ -36,8 +37,8 @@ def test_the_second_task_of_an_epic_branches_from_the_first_ones_pr_and_is_retar
     world.ahead[("feat/sp-2/task-2", "main")] = 3                  # the merge put commits on main that the branch lacks
     assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step retarget: ok"
     assert world.retargets == [(world.prs["feat/sp-2/task-2"].number, "main")] and world.prs["feat/sp-2/task-2"].base == "main"
-    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "step merge base: ok"       # main is merged in: a new head, reviewed again
-    assert world.merged_bases[-1] == ("sp-2", "main")
+    assert run.render(run.step(engine, Ref(engine.repository, 'task', str(2), ''))) == "wait owner yes on merge"       # the base is taken in by the merge that finds it moved, not by an interrupt
+    assert world.merged_bases[-1] != ("sp-2", "main")
 
 
 def test_a_task_waits_while_its_blocker_has_no_open_pr(tmp_path):
@@ -117,8 +118,10 @@ def e(step, result, head=None, source="role", **extra):
     return {"step": step, "result": result, "head": head, "source": source, **extra}
 
 
-EARLY = [e("take task", "ok"), e("branch", "ok"), e("merge base", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1")]
-CHECKED = EARLY + [e("reviewer", "go", "h1"), e("checks", "passed", "h1"), e("open PR", "ok", "h1")]
+CHANGE = {"per": {"change": "..h1"}}        # the facts here read no fork: the change of the head h1 is `..h1`
+EARLY = [e("take task", "ok"), e("branch", "ok"), e("worker", "done", "h1"), e("push", "ok", "h1", **CHANGE)]
+CHECKED = EARLY + [e("reviewer", "go", "h1", **CHANGE), e("rules", "ok", "h1"), e("merge base", "ok", "h1"), e("push base", "ok", "h1"),
+                   e("checks", "passed", "h1"), e("open PR", "ok", "h1"), e("review status", "ok", "h1", "engine")]
 SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
 
 
@@ -127,7 +130,7 @@ SPLIT = e("worker", "split", "h1", data={"tasks": ["a", "b"]})
     (facts(blocked=(1,), wanted="main"), EARLY[:1], Step("branch")),                        # begun: not stopped any more
     (facts(pr=7, base="feat/x", wanted="main"), CHECKED, Step("retarget", via="retarget")),
     (facts(pr=7, base="feat/x", wanted="feat/x"), CHECKED, Wait("owner yes on merge")),
-    (facts(pr=7, base="feat/x", wanted="main"), CHECKED + [e("owner yes on merge", "yes", "h1", "owner"), e("merge", "ok", "h1")],
+    (facts(pr=7, base="feat/x", wanted="main"), CHECKED + [e("owner yes on merge", "yes", "h1", "owner", **CHANGE), e("merge", "ok", "h1")],
      Step("task status: done")),                                                          # merged: no retarget any more
     (facts(pr=7, base="main", wanted="main"), CHECKED, Wait("owner yes on merge")),
     (facts(), EARLY[:3] + [SPLIT], Ask("worker", {})),                                      # a `split` no edge routes goes to the owner
@@ -185,3 +188,137 @@ def test_the_daemon_knows_the_tasks_of_an_epic_and_the_owners_order_names_the_ep
     assert sorted(found.known) == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert found.owner_order() == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert [r.reference for r in daemon.task_rows(found.loaded, {REPOSITORY: engine}, found.state, found.facts())] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+
+
+def test_stacking_chooses_the_blocker_containing_all_current_heads():
+    class Tracker:
+        def blockers(self, number): return [1, 2]
+    class Host:
+        def pr_for_branch(self, branch):
+            return Pr(int(branch), 'open', 'head-' + branch, 'main', branch, '')
+    class Git:
+        def contains(self, ancestor, head, fetch): return (ancestor, head) == ('head-1', 'head-2')
+    assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str) == ('2', ())
+
+
+class TwoBlockers:
+    def task(self, number): return Task(number, "t", "open", None)
+    def blockers(self, number): return [1, 2]
+
+
+class PrsByNumber:
+    """The branch of blocker `n` is `str(n)`, its PR's head `head-n`."""
+
+    def pr_for_branch(self, branch):
+        return Pr(int(branch), "open", "head-" + branch, "main", branch, "") if branch else None
+
+    def checks(self, head): return "none"
+
+
+class Heads:
+    def __init__(self, *held, unfetched=()):
+        self.held, self.unfetched = set(held), set(unfetched)
+
+    def contains(self, ancestor, head, fetch):
+        if fetch:
+            self.unfetched.clear()
+        return not self.unfetched & {ancestor, head} and (ancestor, head) in self.held
+
+
+@pytest.mark.parametrize("held", [(), (("head-1", "head-2"),)])
+def test_a_task_begun_on_the_default_keeps_its_base_and_waits_for_blockers_added_since(held):
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(*held), 3, "main", branch_of=str, begun_on="main") == ("main", (1, 2))
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(*held), 3, "main", wait=False, branch_of=str, begun_on="main") == ("main", ())
+
+
+def test_a_task_begun_on_a_blocker_keeps_its_base_and_reports_an_independent_new_blocker():
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("2", (1,))
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", wait=False, branch_of=str, begun_on="2") == ("2", ())
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(("head-1", "head-2")), 3, "main", branch_of=str, begun_on="2") == ("2", ())
+
+
+def test_a_task_begun_on_a_blocker_reports_a_new_blocker_without_a_pr():
+    found = stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=lambda n: "2" if n == 2 else None, begun_on="2")
+    assert found == ("2", (1,))
+
+
+def test_the_facts_do_not_fetch_for_ancestry_so_a_head_not_yet_local_waits():
+    git = Heads(("head-1", "head-2"), unfetched=("head-1",))
+    found = read_facts(TwoBlockers(), PrsByNumber(), 3, None, git=git, stack=True, target="main", branch_of=str, fetch=True)
+    assert (found.wanted, found.blocked) == ("main", (1, 2))
+
+
+def test_unreadable_begun_base_holds_task():
+    class Host:
+        def pr_for_branch(self, branch): raise RuntimeError('host unavailable')
+    assert stacking(None, Host(), None, 3, 'main', begun_on='blocker') == ('blocker', ('blockers unreadable: host unavailable',))
+
+
+class UnreadableHost:
+    def __init__(self, own_base=None): self.own_base = own_base
+    def pr_for_branch(self, branch):
+        if branch == "task":
+            return Pr(number=9, head="h", base=self.own_base, branch="task", state="open") if self.own_base else None
+        raise RuntimeError("host unavailable")
+    def branch_head(self, branch): return "h"
+    def checks(self, head): return "none"
+    def default_branch(self): return "main"
+
+
+class AnyGit:
+    def base_ahead(self, *a): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
+    def conflict(self, branch): return False
+    def commit(self, branch): return "c"
+    def local_head(self, branch): return self.branch_head(branch, "local")
+    def branch_head(self, branch, where): return None
+
+
+@pytest.mark.parametrize("own_base,wait,expected_blocked", [
+    (None, True, ("blockers unreadable: host unavailable",)),
+    ("blocker", True, ("blockers unreadable: host unavailable",)),
+    ("main", True, ("blockers unreadable: host unavailable",)),
+    ("main", False, ()),
+])
+def test_a_failed_read_never_moves_a_task_off_its_base(own_base, wait, expected_blocked):
+    found = read_facts(TwoBlockers(), UnreadableHost(own_base), 3, "task", git=AnyGit(), stack=True, wait=wait, target="main", begun_on="blocker")
+    assert found.wanted == (own_base or "blocker")
+    assert found.blocked == expected_blocked
+
+
+def test_default_base_still_waits_for_new_blocker_without_pr():
+    class Tracker:
+        def blockers(self, number): return [1]
+    class Host:
+        def pr_for_branch(self, branch): return None
+    assert stacking(Tracker(), Host(), None, 3, 'main', branch_of=str, begun_on='main') == ('main', (1,))
+
+
+def test_default_base_reports_unreadable_blockers():
+    class Tracker:
+        def blockers(self, number): raise RuntimeError('tracker unavailable')
+    assert stacking(Tracker(), None, None, 3, 'main', begun_on='main') == ('main', ('blockers unreadable: tracker unavailable',))
+
+
+def test_a_task_begun_on_a_blocker_whose_pr_is_gone_is_restacked_on_the_open_blocker_left():
+    class OnlyFirst(PrsByNumber):
+        def pr_for_branch(self, branch):
+            return None if branch == "2" else super().pr_for_branch(branch)
+
+    assert stacking(TwoBlockers(), OnlyFirst(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("1", (2,))
+
+
+def test_a_task_begun_on_a_blocker_whose_pr_is_closed_never_chooses_another_blockers_branch():
+    class ClosedSecond(PrsByNumber):
+        def pr_for_branch(self, branch):
+            pr = super().pr_for_branch(branch)
+            return dataclasses.replace(pr, state="closed") if pr is not None and branch == "2" else pr
+
+    assert stacking(TwoBlockers(), ClosedSecond(), Heads(), 3, "main", branch_of=str, begun_on="2") == ("main", (1, 2))
+    assert stacking(TwoBlockers(), ClosedSecond(), Heads(), 3, "main", wait=False, branch_of=str, begun_on="2") == ("main", ())
+
+
+def test_a_task_not_begun_is_stacked_on_the_open_blocker_that_holds_the_other_one():
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(("head-1", "head-2")), 3, "main", branch_of=str) == ("2", ())
+    assert stacking(TwoBlockers(), PrsByNumber(), Heads(), 3, "main", branch_of=str) == ("main", (1, 2))

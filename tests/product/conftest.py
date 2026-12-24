@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pytest_bdd.scenario import scenario_wrapper_template_registry
 
 SKIPPED_TAGS = ("target", "live", "doc")
 PRODUCT = Path(__file__).resolve().parents[2] / "product"
@@ -43,9 +44,13 @@ def pytest_make_collect_report(collector):
 
 
 @pytest.fixture
-def scene(tmp_path):
-    """What the steps of every area share: the folder, the context and what a step noted for a later one."""
-    ns = SimpleNamespace(tmp=tmp_path / "scene", ctx=None, items=None, before=None, added=None, starts=None, boundary=None)
+def scene(request, tmp_path, nothing_left_running):
+    """What the steps of every area share: the folder, the context and what a step noted for a later one. `feature`: the file name of the
+    feature the scenario is of (a step that two features share may read it)."""
+    template = scenario_wrapper_template_registry.get(getattr(request.node, "obj", None))
+    ns = SimpleNamespace(tmp=tmp_path / "scene", ctx=None, items=None, before=None, added=None, starts=None, boundary=None,
+                         feature=Path(template.feature.filename).name if template is not None else "")
+    nothing_left_running.append(ns)
     yield ns
     world = getattr(ns, "update", None)      # a threaded world must not outlive its scenario
     if world is not None:

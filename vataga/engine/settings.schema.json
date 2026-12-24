@@ -29,6 +29,46 @@
         "name": {
           "type": "string",
           "pattern": "^(?:[a-z0-9][a-z0-9-]{0,31})?$(?![\\s\\S])"
+        },
+        "needs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "check": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A command (exit 0: the need is met), or the name of a check of the engine: `skills`, `isolation`, `disk`, `check program`, `deny list`."
+              },
+              "fix": {
+                "type": "string",
+                "description": "The command that mends the need; \"\": the owner is only told."
+              },
+              "for": {
+                "type": "string",
+                "description": "A condition over `repository`, `workflow`, `role` and `agent` (`agent == 'claude'`); left out: every task."
+              },
+              "inside": {
+                "type": "boolean",
+                "description": "true: the check runs in the isolation of the runs it is for."
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds between two checks."
+              },
+              "timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds either command may run."
+              },
+              "show": {
+                "type": "object",
+                "description": "`{place: seconds}`, as `sources.<service>.show`: how long after its start the problem of this need is shown in each place."
+              }
+            }
+          }
         }
       }
     },
@@ -129,24 +169,8 @@
         },
         "lease_ttl": {
           "type": "integer",
-          "minimum": 10
-        },
-        "on_lost": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "ask",
-            "wait"
-          ]
-        },
-        "fallback": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "own",
-            "none",
-            "all"
-          ]
+          "minimum": 10,
+          "description": "The old name of `lease.ttl`, read as it while it is set."
         },
         "follow": {
           "type": "boolean"
@@ -189,6 +213,48 @@
             ]
           },
           "description": "How machines that fit a task are ranked, first key first: `models` (the earlier in a role's model list the machine's first model, the better), `prefer` (the repository's `prefer` order), `slots` (more free slots)."
+        }
+      }
+    },
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl": {
+          "type": "integer",
+          "minimum": 10,
+          "description": "Seconds a lease of a task lasts without a renewal; the executor renews it every third of it."
+        }
+      }
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "step_timeout": {
+          "type": "integer",
+          "minimum": 60,
+          "description": "Seconds after which a step in flight on the core is hung: its slot is freed, its lease kept, the owner told."
+        },
+        "spare_threads": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Threads of the core's pool beyond `queue.parallel`, for passes, timed jobs and hung steps."
+        },
+        "watch_interval": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds between the core's looks at the settings files and at the checkout's `HEAD`."
+        },
+        "run_check_interval": {
+          "type": "integer",
+          "minimum": 5,
+          "description": "Seconds between the core's looks at the leaders of the runs of the tasks it holds: a run whose leader is gone with no `exit` has ended."
+        },
+        "events_keep": {
+          "type": "integer",
+          "minimum": 100,
+          "description": "The events the core's store keeps; the oldest go first."
         }
       }
     },
@@ -950,6 +1016,20 @@
             "minLength": 1
           }
         },
+        "digest": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "digest_at": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "max_age": {
           "type": "integer",
           "minimum": 1
@@ -1433,6 +1513,11 @@
                   "type": "integer",
                   "minimum": 1
                 },
+                "recheck": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "A `wait` node: seconds after which it is decided again."
+                },
                 "repeat": {
                   "type": "string",
                   "minLength": 1,
@@ -1617,6 +1702,30 @@
               "minLength": 1
             }
           },
+          "asks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that are a question: the check `question` holds their data to the rule of a question, and only they are sent to the answering role."
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that answer the open question it was given: the check `answer` holds their data to the options offered."
+          },
+          "escalates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The verdicts of the role that pass the open question it was given to the owner: the check `answer` needs a reason in their data."
+          },
           "passes": {
             "type": "array",
             "minItems": 1,
@@ -1667,13 +1776,103 @@
           },
           "result_schema": {
             "type": "object",
-            "description": "The JSON Schema of the `data` of the role's result; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
+            "description": "The JSON Schema of the `data` of the role's result, one for each verdict (`result_schema.<verdict>`) or one table for all; an adapter run validates the result against it (`vataga/agents/protocol.py`); unset: any object."
           },
           "tail_lines": {
             "type": "integer",
             "minimum": 1,
             "description": "A role with a check that shows a command's output: how many of its last lines the prompt holds."
           }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requests": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Requests one account of this adapter may make in one `window`; unset: no limit but the refusals of the source."
+              },
+              "window": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds of the window `requests` counts in."
+              },
+              "writes_reserve": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Requests of a window only writes may use: a read is sent only while more than this many are free. Must be below `requests`."
+              }
+            }
+          },
+          "poll_interval": {
+            "type": "integer",
+            "minimum": 10,
+            "description": "Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."
+          },
+          "webhook_poll_interval": {
+            "type": "integer",
+            "minimum": 60,
+            "description": "Seconds between two passes of a source of a repository whose webhook is on."
+          },
+          "max_age": {
+            "type": "integer",
+            "minimum": 10,
+            "description": "Seconds after which a cached fact that no list read since answered is stale."
+          },
+          "show": {
+            "type": "object",
+            "description": "`{place: seconds}`: how long after its start a problem of this service is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
+          },
+          "show_login": {
+            "type": "object",
+            "description": "The same while the reason is a refused login: waiting does not cure it."
+          },
+          "settle": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds a service has to answer before its next failure is a new problem."
+          }
+        }
+      }
+    },
+    "repairs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "The repository a failure of the engine is entered in as a finding, one for each cause; `\"\"`: none. One that is not served gets none."
+        },
+        "helpers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Globs of files passed over when the line of the engine that raised is looked for."
+        },
+        "queue": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "first",
+            "last",
+            "none"
+          ],
+          "description": "Where the tasks of a repair stand when `queue.take = \"order\"`: `first` or `last` in the order the queue is read in (`queue.order` is not rewritten); `none`: only where the owner puts them."
+        },
+        "show": {
+          "type": "object",
+          "description": "`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
         }
       }
     },
@@ -1730,6 +1929,10 @@
         "endpoint": {
           "type": "boolean",
           "description": "Local, runtime `external`: the agent reaches the model at `url` (and `key_file`) through its adapter's own API (a managed provider always does)."
+        },
+        "deny_terms": {
+          "type": "boolean",
+          "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
         }
       }
     },
@@ -1863,6 +2066,23 @@
             "type": "boolean",
             "description": "Local, runtime `external`: the agent reaches the model at `url` (and `key_file`) through its adapter's own API (a managed provider always does)."
           },
+          "deny_terms": {
+            "type": "boolean",
+            "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
+          },
+          "show": {
+            "type": "object",
+            "description": "The same as `sources.<adapter>.show` for a problem of this provider; unset: `sources.default.show`."
+          },
+          "show_login": {
+            "type": "object",
+            "description": "The same while the reason is a refused login; unset: `sources.default.show_login`."
+          },
+          "settle": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds the provider has to answer before its next failure is a new problem; unset: `sources.default.settle`."
+          },
           "paused_until": {
             "type": "string",
             "minLength": 1,
@@ -1977,7 +2197,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2035,7 +2255,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2093,7 +2313,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2151,7 +2371,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2209,7 +2429,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2267,7 +2487,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2325,7 +2545,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2543,6 +2763,16 @@
           "type": "integer",
           "minimum": 0
         },
+        "disk_min_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "MiB free the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."
+        },
+        "inodes_min": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Free inodes the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."
+        },
         "rate_reserve": {
           "type": "integer",
           "minimum": 0
@@ -2584,7 +2814,7 @@
         "orphan_grace": {
           "type": "integer",
           "minimum": 0,
-          "description": "Seconds a run of the engine (agent or check) may go on after its daemon is gone; after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and its journal gets a stop entry with the reason `daemon gone`. 0: at once."
+          "description": "Seconds a run of the engine (agent or check) may go on after nobody holds the daemon's lock (counted from `daemon/gone_since`, which the watcher writes); after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records it as lost, `daemon gone`. 0: at once."
         },
         "launch_wait": {
           "type": "integer",
@@ -2613,6 +2843,16 @@
           "type": "integer",
           "minimum": 0,
           "description": "Seconds a stopping daemon waits for steps in flight."
+        },
+        "start_record_wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."
+        },
+        "lost_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."
         },
         "update_wait": {
           "type": "integer",
@@ -2682,10 +2922,71 @@
       "additionalProperties": false,
       "properties": {}
     },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
     "repository_defaults": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "approvals": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "push": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `push` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "push target": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `push target` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "post review": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `post review` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "reply in threads": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `reply in threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            },
+            "resolve threads": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "owner",
+                "none"
+              ],
+              "description": "`owner`: `resolve threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+            }
+          }
+        },
         "forgejo": {
           "type": "object",
           "additionalProperties": false,
@@ -2703,11 +3004,11 @@
           "properties": {
             "github": {
               "type": "boolean",
-              "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+              "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
             },
             "forgejo": {
               "type": "boolean",
-              "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+              "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
             }
           }
         },
@@ -2742,6 +3043,16 @@
           "type": "string",
           "minLength": 1,
           "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+        },
+        "restart_note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
+        },
+        "kept_message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."
         },
         "folder": {
           "type": "string",
@@ -3050,6 +3361,35 @@
               },
               "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
             },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+            },
+            "continue_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."
+            },
+            "history_answer_max": {
+              "type": "integer",
+              "minimum": 100,
+              "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
+            },
+            "no_progress_roles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
+            },
             "authorities": {
               "type": "object",
               "additionalProperties": {
@@ -3090,6 +3430,50 @@
               "type": "string",
               "minLength": 1,
               "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+            },
+            "wait_notice_after": {
+              "type": "integer",
+              "minimum": 60,
+              "description": "Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."
+            }
+          }
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "failures_from": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A regular expression with one group, matched per line of the whole output of the check command: the id of a failed test."
+            },
+            "failed_count_from": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Regular expressions with one group each (a number): every match in the output is summed to the count of failed tests."
+            },
+            "outcome_from": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A regular expression with the groups outcome and id, matched per line of the output of a rerun: the outcome one test reports (`PASSED`, `FAILED`, `ERROR`)."
+            },
+            "rerun_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Most failed tests that are run again; more (or 0) and a failed check is `failed` as before."
+            },
+            "rerun_timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."
+            },
+            "test_place_from": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A regex with the groups `file` and `name` over a test id: the place of the test; `::` in `name` is read as `.`."
             }
           }
         },
@@ -3106,6 +3490,10 @@
               },
               "description": "The sources the findings are found in: keys of the registry `SOURCES` that yield `finding` (shipped `command`)."
             },
+            "places": {
+              "type": "object",
+              "description": "`{glob: regex}`: in a file whose path (from the repository's root; `*` matches `/` too, as `fnmatch`) matches the glob, the place of a finding is the nearest line at or above it that the regex matches, named by the regex's first group that matched. Python and Markdown files have places of their own and ignore it. A layer that sets it replaces the shipped table."
+            },
             "label": {
               "type": "string",
               "minLength": 1,
@@ -3119,6 +3507,20 @@
               "type": "string",
               "minLength": 1,
               "description": "The role that checks a finding and proposes its outcome."
+            },
+            "not_looked_into": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "notice",
+                "journal"
+              ],
+              "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+            },
+            "notice_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
             },
             "outcomes": {
               "type": "object",
@@ -3163,6 +3565,17 @@
             }
           }
         },
+        "steps": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tries": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
+            }
+          }
+        },
         "qa": {
           "type": "object",
           "additionalProperties": false,
@@ -3176,7 +3589,7 @@
         },
         "stack_in_epic": {
           "type": "boolean",
-          "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
+          "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
         },
         "stack_on_blockers": {
           "type": "boolean"
@@ -3323,6 +3736,14 @@
               }
             }
           },
+          "core": {
+            "type": "string",
+            "minLength": 1,
+            "enum": [
+              "pull"
+            ],
+            "description": "`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."
+          },
           "engine": {
             "type": "string",
             "minLength": 1,
@@ -3337,11 +3758,11 @@
             "properties": {
               "github": {
                 "type": "boolean",
-                "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+                "description": "true: the repository's GitHub webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
               },
               "forgejo": {
                 "type": "boolean",
-                "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the daemon then polls it only every `daemon.webhook_poll_interval`."
+                "description": "true: the repository's Forgejo webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`."
               }
             }
           },
@@ -3361,6 +3782,11 @@
           "check": {
             "type": "string",
             "minLength": 1
+          },
+          "rerun": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The command that runs the failed tests of `check` again: `{tests}` is their ids, each quoted for the shell; its output reports one outcome per test (`checks.outcome_from`). Set only for a check that is one test command; unset: a failed check is not looked at test by test."
           },
           "base": {
             "type": "string",
@@ -3390,6 +3816,57 @@
           },
           "merge_without_owner": {
             "type": "boolean"
+          },
+          "approvals": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "push": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `push` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "push target": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `push target` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "post review": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `post review` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "reply in threads": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `reply in threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              },
+              "resolve threads": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "owner",
+                  "none"
+                ],
+                "description": "`owner`: `resolve threads` waits for the owner's yes. `none`: it does not, and its ask in a workflow passes by itself."
+              }
+            }
           },
           "token_file": {
             "type": "string",
@@ -3447,7 +3924,7 @@
           },
           "stack_in_epic": {
             "type": "boolean",
-            "description": "true: a member of an epic whose one undelivered member blocker has an open PR starts on that PR's branch and is retargeted onto the epic branch when the blocker merges; needs merge_method = \"merge\"."
+            "description": "true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."
           },
           "stack_on_blockers": {
             "type": "boolean"
@@ -3683,6 +4160,35 @@
                 },
                 "description": "The kinds a role marks on its question (`kind` in its data) that go to the owner whatever `answered_by` says."
               },
+              "claims": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The kinds a role marks on its question that are a claim of fact: the answering role checks the claim by running the failing command again, and escalates it only with `evidence` (the command, its exit code and the tail of its output). No kind is never a claim."
+              },
+              "continue_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The option ids that mean going on with the task: a question of a role in `no_progress_roles` that made no commit and offers fewer than two options, or one of these (or one followed by `-` and more), is no progress, not a question."
+              },
+              "history_answer_max": {
+                "type": "integer",
+                "minimum": 100,
+                "description": "Characters of one answer of the owner a role's history shows before it is cut; the cut text names the entry of the journal that holds the whole answer."
+              },
+              "no_progress_roles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The roles whose question with no commit, no kind and no decision is no progress: run again, nobody asked until the round limit."
+              },
               "authorities": {
                 "type": "object",
                 "additionalProperties": {
@@ -3723,6 +4229,50 @@
                 "type": "string",
                 "minLength": 1,
                 "description": "The kind a role marks a question about a wrong rule with; one of questions.always_owner."
+              },
+              "wait_notice_after": {
+                "type": "integer",
+                "minimum": 60,
+                "description": "Seconds a role or the rules check waits for the tracker before one inbox notice tells the owner."
+              }
+            }
+          },
+          "checks": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "failures_from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A regular expression with one group, matched per line of the whole output of the check command: the id of a failed test."
+              },
+              "failed_count_from": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Regular expressions with one group each (a number): every match in the output is summed to the count of failed tests."
+              },
+              "outcome_from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A regular expression with the groups outcome and id, matched per line of the output of a rerun: the outcome one test reports (`PASSED`, `FAILED`, `ERROR`)."
+              },
+              "rerun_max": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Most failed tests that are run again; more (or 0) and a failed check is `failed` as before."
+              },
+              "rerun_timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds a rerun, or the setup of the base before it, may take; after that its tests stay the task's."
+              },
+              "test_place_from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A regex with the groups `file` and `name` over a test id: the place of the test; `::` in `name` is read as `.`."
               }
             }
           },
@@ -3784,6 +4334,16 @@
               }
             }
           },
+          "question": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          },
+          "answer": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          },
           "findings": {
             "type": "object",
             "additionalProperties": false,
@@ -3796,6 +4356,10 @@
                   "minLength": 1
                 },
                 "description": "The sources the findings are found in: keys of the registry `SOURCES` that yield `finding` (shipped `command`)."
+              },
+              "places": {
+                "type": "object",
+                "description": "`{glob: regex}`: in a file whose path (from the repository's root; `*` matches `/` too, as `fnmatch`) matches the glob, the place of a finding is the nearest line at or above it that the regex matches, named by the regex's first group that matched. Python and Markdown files have places of their own and ignore it. A layer that sets it replaces the shipped table."
               },
               "label": {
                 "type": "string",
@@ -3810,6 +4374,20 @@
                 "type": "string",
                 "minLength": 1,
                 "description": "The role that checks a finding and proposes its outcome."
+              },
+              "not_looked_into": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "notice",
+                  "journal"
+                ],
+                "description": "What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."
+              },
+              "notice_lines": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
               },
               "outcomes": {
                 "type": "object",
@@ -3832,6 +4410,17 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "steps": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tries": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Runs of the worker a step of a task's plan is given before a failed check of its tests spends a round; such a run within its tries spends none."
               }
             }
           },
@@ -3912,6 +4501,16 @@
             "type": "string",
             "minLength": 1,
             "description": "The name of the branch of a task started again on a fresh one: {name} (the task's first branch) and {n} (2 for the first fresh round)."
+          },
+          "restart_note": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The comment on the closed pull request of the old branch of a task started again on a fresh one: {number} of the task and {branch} (the fresh branch)."
+          },
+          "kept_message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The message of the commit that keeps what a run of a role that writes code left in no commit: {step} and {handle} of the run."
           },
           "folder": {
             "type": "string",
@@ -4245,6 +4844,11 @@
                       "max_visits": {
                         "type": "integer",
                         "minimum": 1
+                      },
+                      "recheck": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "A `wait` node: seconds after which it is decided again."
                       },
                       "repeat": {
                         "type": "string",

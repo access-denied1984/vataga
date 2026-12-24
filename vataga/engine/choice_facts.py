@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import timezone
 from typing import Callable
 
+from ..plan.domain import SIZES
 from . import cel, model_use, outcomes, providers
 from .fact_registry import Cost
 
@@ -17,10 +18,12 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 @dataclass(frozen=True)
 class TaskFacts:
-    """What a choice made for a task knows of it: its repository, its tracker labels and the entries of its journal."""
+    """What a choice made for a task knows of it: its repository, its tracker labels, the entries of its journal and the
+    size of the step a worker run is given (`plan_steps.size_of_run`; "" for a role given none and for a task that says none)."""
     repository: str
     labels: tuple[str, ...]
     entries: tuple[dict, ...]
+    size: str = ""
 
 
 class Recorded:
@@ -127,6 +130,7 @@ CHOICE_FACTS = dict([
     _fact("has_task", "bool", (), lambda recorded, task=None: task is not None, tasked=True),
     _fact("repository", "string", (), lambda recorded, task=None: task.repository if task is not None else None, tasked=True),
     _fact("labels", "list<string>", (), lambda recorded, task=None: list(task.labels) if task is not None else [], tasked=True),
+    _fact("size", "string", (), lambda recorded, task=None: task.size if task is not None else "", tasked=True),
     _fact("tries", "int", ("provider",), _tries, Cost(rate="per_decision"), tasked=True),
     _fact("failures", "int", ("provider",), _failures, Cost(rate="per_decision"), tasked=True),
 ])
@@ -144,7 +148,8 @@ class ChoiceScope:
         found = CHOICE_FACTS.get(parts[0])
         if found is None or found.args:
             return None
-        enum = WEEKDAYS if found.name in ("weekday", "local_weekday") else self.loaded.names("repositories") if found.name == "repository" else ()
+        enum = WEEKDAYS if found.name in ("weekday", "local_weekday") else self.loaded.names("repositories") if found.name == "repository" \
+            else (*SIZES, "") if found.name == "size" else ()
         return cel.Sig(found.type, enum=tuple(enum))
 
     def call(self, name, args):

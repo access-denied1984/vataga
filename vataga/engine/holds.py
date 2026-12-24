@@ -1,4 +1,4 @@
-"""Holds (ADR 0009, decisions 2, 3 and 7): what a run refused by its provider closes, until when, and how the owner lets it go.
+"""Holds: what a run refused by its provider closes, until when, and how the owner lets it go.
 
 `<state>/holds.json` keeps one entry per key, `<provider>` or `<provider>:<model>`. An entry whose time has passed no longer closes
 anything but keeps its `streak`, the row of holds in a row that `hold` grows and `cleared` (a valid result) resets. Only the kinds
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .journal import state_root
 from .settings import FAILURE_KINDS
 
 HOLDS = "holds.json"
@@ -29,7 +30,7 @@ class Hold:
 
 
 def _path(state):
-    return Path(state) / HOLDS
+    return (Path(state) if state is not None else state_root()) / HOLDS
 
 
 def _read(path):
@@ -77,7 +78,8 @@ class _Locked:
         self.lock.close()
 
 
-def _key_of(loaded, kind, scope, model):
+def key_of(loaded, kind, scope, model):
+    """The key a run of `model` that ended as `kind` (with the adapter's `scope`) holds, None when it holds nothing."""
     closes = loaded.value(f"run_failures.{kind}.closes")
     if closes == "nothing":
         return None
@@ -92,7 +94,7 @@ def hold(state, loaded, model, failure, handle, now_, started=None):
     kind = failure.get("kind") if failure.get("kind") in FAILURE_KINDS else "client"
     setting = lambda name: loaded.value(f"run_failures.{kind}.{name}")
     lasts = setting("lasts")
-    key = _key_of(loaded, kind, failure.get("scope"), model)
+    key = key_of(loaded, kind, failure.get("scope"), model)
     if key is None or lasts == "step":
         return None
     reset = failure.get("retry_after")
@@ -151,6 +153,11 @@ def release(state, key):
         del held_.rows[key]
         held_.save()
     return True
+
+
+def providers_held(state):
+    """`{key: provider}` of every key kept, in force or not."""
+    return {key: key.partition(":")[0] for key in _read(_path(state))}
 
 
 def all_holds(state, now_):

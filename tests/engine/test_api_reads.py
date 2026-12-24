@@ -1,4 +1,5 @@
 """The read endpoints and serializers of the HTTP API: /api/tasks, /api/task, /api/inbox, /api/queue."""
+from tests.engine import held_leases
 from vataga import shipped
 import json
 import shlex
@@ -36,11 +37,17 @@ def test_ref_with_slash_round_trips():
         api_json.parse_ref(LOADED, "nonsense")
 
 
+def pulling(folder):
+    """The settings of a repository whose tasks are leased: `a/b` says `core = "pull"`."""
+    (folder / "engine.toml").write_text('[repositories."a/b"]\nengine = "new"\ncore = "pull"\ntracker = "github:a/b"\n')
+    return settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
+
+
 def engine_of(tmp_path, monkeypatch, state="closed"):
     task = SimpleNamespace(state=state, title="done thing")
     facts = SimpleNamespace(task=task, title=task.title, closed=state == "closed", branch="br")
     monkeypatch.setattr(run, "read", lambda engine, ref, entries=None: facts)       # what the registry entry reads is not under test here
-    return SimpleNamespace(repository="a/b", state=tmp_path, loaded=LOADED, workflow=None, tracker=SimpleNamespace(task=lambda n: task),
+    return SimpleNamespace(repository="a/b", state=tmp_path, loaded=pulling(tmp_path), workflow=None, tracker=SimpleNamespace(task=lambda n: task),
                            host=SimpleNamespace(pr_for_branch=lambda b: None), git=SimpleNamespace())
 
 
@@ -76,7 +83,7 @@ def test_unknown_repository_404(tmp_path):
 
 
 def test_routes_are_registered_and_json_serializable(tmp_path, monkeypatch):
-    monkeypatch.setattr(daemon, "task_rows", lambda loaded, engines, state, facts: [row(pr="none")])
+    monkeypatch.setattr(daemon, "task_rows", lambda loaded, engines, state, facts, titles=None: [row(pr="none")])
     loaded = SimpleNamespace(value={"queue.mode": "always", "queue.parallel": 2}.get)
     server = SimpleNamespace(daemon=SimpleNamespace(engines=lambda: {}, state=tmp_path, facts=dict), loaded=loaded)
     status, found = api.ROUTES[("GET", "/api/tasks")](server, {}, {}, b"")
@@ -180,7 +187,7 @@ def test_item_json_carries_question_and_recommended():
 def structured_item(**changes):
     options = (Option("worker-runs", "The worker runs it", "on this box", True), Option("stop", "Nobody does it"))
     return Item("a/b#5", "5", "t", "worker", ["done", "retry", "stop"], None, "", "abc",
-                question=Question("Who runs it?", (), (), options), recommended="worker-runs", **changes)
+                question=Question("worker", "Who runs it?", options), recommended="worker-runs", **changes)
 
 
 def test_choices_order():
@@ -279,7 +286,7 @@ def offline_engine(tmp_path, monkeypatch):
         raise AssertionError("an outside read for a replica")
     monkeypatch.setattr(run, "read", fail)
     monkeypatch.setattr(run, "pr_of", fail)
-    return SimpleNamespace(repository="a/b", state=tmp_path, loaded=LOADED, workflow=None, tracker=Offline(), host=Offline(), git=Offline())
+    return SimpleNamespace(repository="a/b", state=tmp_path, loaded=pulling(tmp_path), workflow=None, tracker=Offline(), host=Offline(), git=Offline())
 
 
 def test_every_machine_s_journal_is_a_run_and_one_is_selected(tmp_path, monkeypatch):
@@ -324,7 +331,7 @@ def test_the_lease_picks_the_run_and_names_the_machine(tmp_path, monkeypatch):
     engine = offline_engine(tmp_path, monkeypatch)
     put(tmp_path, "", {"step": "worker", "result": "done"})
     put(tmp_path, "alpha", {"step": "worker", "result": "done"}, {"step": "reviewer", "result": "go"})
-    fleet_store.grant(tmp_path, "a/b#12", "alpha", (1, "hub"))
+    held_leases.hold(tmp_path, "a/b#12", "alpha", (1, "hub"))
     body = get_detail(detail_server(engine, tmp_path))
     assert body["machine"] == "alpha" and len(body["history"]) == 2
     assert [(r["machine"], r["selected"]) for r in body["runs"]] == [("", False), ("alpha", True)]

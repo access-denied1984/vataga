@@ -73,3 +73,63 @@ def test_hidden_values_masked_in_events_and_outcome(tmp_path):
     finally:
         protocol.hide([])
     assert "synthetic-secret-1" not in (tmp_path / "events.jsonl").read_text() + (tmp_path / "outcome.json").read_text()
+
+
+def test_failure_of_normalizes_a_failure(tmp_path):
+    assert protocol.failure_of({"kind": "limit", "scope": "model", "retry_after": 5, "stage": None, "detail": "x"}) == {
+        "kind": "limit", "scope": "model", "retry_after": 5, "stage": None, "detail": "x"}
+    assert protocol.failure_of({"kind": "nope"})["kind"] == "client"          # an unknown kind reads as client
+    assert protocol.failure_of({"kind": "lost", "detail": "process gone"})["kind"] == "client"   # adapter kinds exclude lost
+    assert protocol.failure_of(protocol.Failure("auth", "provider", 7))["retry_after"] == 7
+    assert protocol.failure_of({"kind": "client", "detail": "x" * 900})["detail"] == "x" * 500
+    assert protocol.failure_of(None) is None and protocol.failure_of("limit") is None
+
+
+def test_the_session_file_names_the_session_as_soon_as_it_is_known(tmp_path):
+    assert protocol.read_session(tmp_path) is None
+    protocol.write_session(tmp_path, "s1")
+    assert protocol.read_session(tmp_path) == "s1"
+    assert (tmp_path / "session").read_text() == "s1"
+    protocol.write_session(tmp_path, "s2")
+    assert protocol.read_session(tmp_path) == "s2"
+
+
+BY_VERDICT = {"answer": {"required": ["reason"], "additionalProperties": False,
+                         "properties": {"reason": {"type": "string"}, "option": {"enum": ["accept", "stop"]}, "noticed": {"type": "array"}}},
+              "escalate": {"required": ["reason"], "additionalProperties": False,
+                           "properties": {"reason": {"type": "string", "maxLength": 5}, "evidence": {"type": "object"}}}}
+
+
+def by_verdict(**more):
+    return spec(verdicts=("answer", "escalate"), result_schema=BY_VERDICT, **more)
+
+
+def test_the_client_schema_is_the_union_of_the_fields_of_the_verdicts():
+    schema = protocol.result_schema(by_verdict())
+    assert not {"oneOf", "anyOf", "allOf"} & set(schema)       # a client's tool schema takes no combinator at its top
+    data = schema["properties"]["data"]
+    assert set(data["properties"]) == {"reason", "option", "noticed", "evidence"}
+    assert data["properties"]["reason"] == {"anyOf": [{"type": "string"}, {"type": "string", "maxLength": 5}]}
+    assert data["required"] == ["reason"] and data["additionalProperties"] is False
+
+
+def test_the_union_is_open_when_a_verdict_has_no_schema():
+    data = protocol.result_schema(spec(verdicts=("answer", "drop"), result_schema=BY_VERDICT))["properties"]["data"]
+    assert "required" not in data and "additionalProperties" not in data
+    assert "reason" in data["properties"]
+
+
+@pytest.mark.parametrize("verdict,data,said", [
+    ("answer", {"data": {"option": "stop", "reason": "r"}}, "'data' was unexpected"),
+    ("answer", {"option": "wait", "reason": "r"}, "'accept', 'stop'"),
+    ("answer", {"reason": "r", "evidence": {}}, "'evidence' was unexpected"),
+    ("escalate", {"reason": "too long"}, "too long"),
+    ("nope", {}, "nope")])
+def test_an_answer_is_held_to_the_schema_of_its_verdict(verdict, data, said):
+    errors = protocol.validate(by_verdict(), {"verdict": verdict, "data": data})
+    assert any(said in error for error in errors), errors
+
+
+def test_a_valid_answer_and_a_verdict_without_a_schema():
+    assert protocol.validate(by_verdict(), {"verdict": "answer", "data": {"reason": "a long reason", "option": "stop"}}) == []
+    assert protocol.validate(spec(verdicts=("answer", "drop"), result_schema=BY_VERDICT), {"verdict": "drop", "data": {"any": 1}}) == []

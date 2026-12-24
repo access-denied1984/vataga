@@ -9,6 +9,7 @@ import pytest
 
 from vataga import cli
 from vataga.engine import api, api_json, daemon, inbox, notify, report, run
+from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, Step, Wait
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_flow import SchemeFlow
@@ -96,12 +97,12 @@ def test_an_answer_names_its_question_by_qid(tmp_path):
     engine = asking(tmp_path)
     first, second = qids(tmp_path)
     with pytest.raises(inbox.AnswerError) as several:
-        inbox.answer(engine, TASK, "yes")
+        answer_of(engine, TASK, "yes")
     assert str(several.value) == f"several questions are open: {first}, {second}"
     inbox.answer_qid(engine, first, "yes")
     with pytest.raises(inbox.AnswerError, match="already answered"):
         inbox.answer_qid(engine, first, "yes")
-    inbox.answer(engine, TASK, "yes")           # one left: the reference names it
+    answer_of(engine, TASK, "yes")           # one left: the reference names it
     assert qids(tmp_path) == []
 
 
@@ -243,6 +244,8 @@ def one_asks_one_runs(tmp_path, **top):
         "interrupts": {}, **top,
     })
     world, agent, engine = build(tmp_path, {"reviewer": [("go", {})]}, running=99, workflow=SchemeFlow(running_b, None, False))
+    world.branched = True       # the scheme has no step `branch`: the local branch is there from the start, and the journal names it
+    journal(tmp_path).append({"step": "branch", "result": "ok", "branch": world.branch, "source": "engine"})
     run.step(engine, TASK)
     assert [token for _node, token in run.unfinished(entries_of(tmp_path))] == [B]
     assert [e["token"] for e in inbox.open_asks(entries_of(tmp_path))] == [A]

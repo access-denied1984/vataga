@@ -18,6 +18,7 @@ from vataga.engine import api, application, epics, run, settings
 from vataga.engine.fleet import replica, routes, store
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
+from tests.product.steps.start_steps import dispatch_in_world
 from tests.product.steps.workflow_steps import REFERENCE, journal, serve, step_until_it_waits
 from tests.product.world import REPOSITORY
 
@@ -61,12 +62,11 @@ def start_with_pull_request(scene, number=1, titles=None):
     work_until_pull_request(scene.ctx, number)
 
 
-def replicate(source, hub, machine, reference):
-    """Carry the journals of `source` to the hub as the fleet does: `machine` holds the lease of `reference`, and its pending batches go through the hub's poll
+def replicate(source, hub, machine):
+    """Carry the journals of `source` to the hub as the fleet does: the pending batches of `machine` go through the hub's poll
     until the hub has acknowledged them all (the runner keeps the offsets the acknowledgements give)."""
     state, held = source.folder / "state", hub.folder / "state"
     store.save_machine(held, store.Machine(machine, "synthetic", store.now_text(), None))
-    store.grant(held, reference, machine, (1, hub.loaded.value("machine.name")))
     server = SimpleNamespace(state=held, loaded=hub.loaded, clock=time.time, daemon=SimpleNamespace(log=lambda line: None), hub_port=5)
     headers = {":machine": machine, ":machine_sha256": "synthetic"}
     for _ in range(20):
@@ -184,7 +184,7 @@ def _beta_reads(scene):
 def _hub_reads(scene):
     """The hub holds alpha's journal of task 1 as the poll carried it, and reads task 1's branch from that replica (task 1 is leased to alpha)."""
     scene.ctx = serve(scene.tmp / "hub", world=scene.ctx.world, name="hub", hub=True)
-    replicate(scene.alpha, scene.ctx, "alpha", REFERENCE_OF_1)
+    replicate(scene.alpha, scene.ctx, "alpha")
     assert branch_step(scene, 1, scene.alpha) == [e for e in Journal(REPOSITORY, "1", replica.root_of(scene.ctx.folder / "state", "alpha")).read()
                                                   if e.get("step") == "branch" and e.get("result") == "ok"][-1]["data"]
     scene.ctx.world.queued = [2]
@@ -205,6 +205,9 @@ def _old_journal(scene, name):
 
 @when("the engine steps task 1")
 def _step_once(scene):
+    if scene.feature == "lost-run.feature":      # the worktree is there already: the lost run is settled and the next one started
+        from tests.product.steps.kept_lost_steps import steps
+        return steps(scene)
     ref = Ref(REPOSITORY, "task", "1", "")
     for _ in range(10):
         run.step(scene.ctx.engine, ref)
@@ -229,6 +232,8 @@ def _blocked_no_pr(scene):
 
 @when("the daemon dispatches")
 def _dispatches(scene):
+    if getattr(scene, "update", None) is not None:      # the scenarios over the update world
+        return dispatch_in_world(scene)
     scene.ctx.daemon.tick()
 
 

@@ -11,6 +11,7 @@ from tests.engine.numbered import Numbered
 from tests.engine.pr_comments_trim import trimmed
 from tests.engine import schemes
 from vataga.engine import refs, run, settings, works_on
+from tests.engine.answering import answer as answer_of
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Comment, Facts, IncompleteRead, Pr, Task, Thread
 from vataga.engine.works_on import SOURCES, WORKS_ON
@@ -62,7 +63,10 @@ class Git:
     def exists(self, branch): return branch == getattr(self, "on_remote", None)
     def commit(self, branch): return "c0"
     def status_outside(self, folder, keep): return []
+    def clean(self, folder, keep): return []
     def base_ahead(self, branch, base=None, *_): return 0
+    def fork_point(self, base, head): return "fork"
+    def clean_merge(self, commit, first, second): return False
     def conflict(self, branch): return False
 
 
@@ -111,7 +115,7 @@ class World:
 # ---- the source
 
 def test_a_task_workflow_whose_pr_node_is_replaced_still_has_its_pr_found(world):
-    world.engine_for('[repositories.demo.workflows.task.nodes."open PR"]\nkind = "action"\ndo = "open PR"\npasses = ["ok"]\nnext = "owner yes on merge"\ntags = ["mine"]\n')
+    world.engine_for('[repositories.demo.workflows.task.nodes."open PR"]\nkind = "action"\ndo = "open PR"\npasses = ["ok"]\nnext = "review status"\ntags = ["mine"]\n')
     world.start_task(7)
     world.host.add(12, BRANCH, author="someone else")
     assert [ref.text() for ref, _ in world.found()] == [f"{REPOSITORY}#pr-12"]
@@ -365,7 +369,7 @@ class Flow:
         raise AssertionError(f"{role} never started")
 
     def answer(self, option="yes"):
-        return inbox.answer(self.engine, self.ref, option)
+        return answer_of(self.engine, self.ref, option)
 
     def answer_only(self, option="yes"):
         """The owner's answer is recorded; no step runs after it."""
@@ -472,7 +476,12 @@ class FlowAgent:
 REPO = 'repositories.demo.'
 WORKER_ONLY = trimmed(["pr branch", "worker", "reply in threads"], prefix=REPO, extra=(     # a worker in place of the fixer: the snapshot is taken by the first node under per.threads
     f'[{REPO}workflows."pr comments".nodes."pr branch"]\nnext = "worker"\n'
-    f'[{REPO}workflows."pr comments".nodes.worker]\nkind = "role"\nrole = "worker"\nper = ["threads"]\nnext = "reply in threads"\n'
+    f'[{REPO}workflows."pr comments".nodes.worker]\nkind = "role"\nrole = "worker"\nper = ["threads"]\nnext = "reply in threads"\non_limit = "worker: round limit"\n'
+    f'[{REPO}workflows."pr comments".edges."pr branch: owner"]\nfrom = "pr branch"\nto = "@owner"\n'
+    f'[{REPO}workflows."pr comments".edges."reply in threads: owner"]\nfrom = "reply in threads"\nto = "@owner"\n'
+    f'[{REPO}workflows."pr comments".edges."worker: owner"]\nfrom = "worker"\nto = "@owner"\n'
+    f'[{REPO}workflows."pr comments".nodes."worker: round limit"]\nkind = "ask"\noptions = ["stop"]\n'
+    f'[{REPO}workflows."pr comments".edges."worker: round limit: stop"]\nfrom = "worker: round limit"\nto = "done"\nwhen = "result == \'stop\'"\n'
     f'[{REPO}workflows."pr comments".nodes."reply in threads"]\nnext = "done"\n'))
 ASK_ON_REPLY_REMOVED = trimmed(drop=["owner yes on reply"], prefix=REPO,
                                extra=f'[{REPO}workflows."pr comments".nodes.push]\nnext = "reply in threads"\n')
@@ -651,7 +660,7 @@ def test_an_edit_while_the_push_question_waits_makes_an_answer_to_it_stale(flow)
     flow.say("t1", id="c1", body="edited")
     from vataga.engine.inbox import AnswerError
     with pytest.raises(AnswerError, match="stale: threads changed"):
-        inbox.answer(flow.engine, flow.ref, "yes")
+        answer_of(flow.engine, flow.ref, "yes")
     assert flow.remote == "r0"
 
 

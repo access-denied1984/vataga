@@ -166,7 +166,7 @@ def _launch(ctx, step, record, claim, owner):
     from . import run
     from .command_node import Unresolved
     folder = claim.context["folder"]
-    if stop := run.boundary_wait(ctx, folder):
+    if stop := run.command_wait(ctx, step, folder):
         return stop, None
     try:
         _, argv, given = _command(ctx.loaded, claim, "up")
@@ -233,6 +233,8 @@ def _advance(ctx, step, record, started, data):
                     runner.kill(handle)
                 return run.Pending(f"command {handle} is running")
             found = runner.result(handle)
+            if why := found.get("lost"):       # it died after `up_recover` looked
+                return _lost_up(ctx, step, claim, why, runner)
             if (found["exit"] is None or found.get("timeout")) and runner.stop(handle, force=True) != "gone":
                 return run.Pending(f"command {handle} is being killed")
             outputs, tail = _output(ctx, claim)
@@ -250,6 +252,15 @@ def _advance(ctx, step, record, started, data):
         if claim.stand in failed and claim.state != "dirty":
             return run.Pending(mask(ctx, ctx.args["role"])(f"waiting for stand {claim.stand} to be taken down"))
     return done("failed", {"failed": [failed[name] for name in sorted(failed)]})
+
+
+def _lost_up(ctx, step, claim, why, runner):
+    """A lost `up`: what is left of it is stopped, then the loss is recorded (`run.lost_run`); the claim stays `starting`."""
+    from . import run
+    loss = run.lost_run(ctx, step, claim.up, why, runner.stop)
+    if isinstance(loss, run.Aborted):
+        _output(ctx, claim)         # scrubs what it printed
+    return loss
 
 
 def _retire(ctx, owner):
@@ -310,7 +321,7 @@ def up_run(ctx, step):
     now = ctx.engine.now()
     stamp = now.timestamp() if hasattr(now, "timestamp") else now
     task = run.task_facts(ctx, role)
-    choice = tools.pick(ctx.engine, role, needed, stamp, task)
+    choice = tools.pick(ctx.engine, role, needed, stamp, task, run.demoted(ctx, role))
     if choice == 'no tool':
         how = sorted({tools.install(ctx.loaded, adapter, tool) for adapter, tool in tools.configured(ctx.loaded) if tool in needed} - {''})
         return done('no tool', {'tools': needed, 'install': [hide(h) for h in how]})
@@ -318,7 +329,7 @@ def up_run(ctx, step):
         if hasattr(ctx.engine, 'choose'):
             state = Path(ctx.engine.state) if ctx.engine.state is not None else journal.state_root()
             picked = ctx.engine.choose(role, ctx.loaded, ctx.engine.now(), lacks=tools.lacking(ctx.loaded, needed, stamp, state),
-                                       **({'task': task} if task is not None else {}))
+                                       **({'task': task} if task is not None else {}), demote=run.demoted(ctx, role))
             if isinstance(picked, providers.Wait):
                 return run.model_wait(ctx, role, step, picked, hide)
         return run.Pending('no model is open')
@@ -385,6 +396,13 @@ def up_recover(ctx, step, started):
     failed = {item["stand"] for entry in started for item in entry.get("failed", [])}
     if expected is None or any((item["stand"], item["slot"]) not in actual and item["stand"] not in failed for item in expected):
         return run.Done("failed", hide({**data, "failed": [], "reason": TAKEN_BACK}))
+    mine = {entry.get("handle") for entry in started} - {None}
+    for claim in claims:
+        if claim.state != "starting" or claim.up not in mine or claim.stand in failed:
+            continue
+        runner = run.command_check(ctx)
+        if runner.poll(claim.up) == FINISHED and (why := runner.result(claim.up).get("lost")):
+            return _lost_up(ctx, step, claim, why, runner)
     base = {key: value for key, value in record.items() if key not in ("handle", "failed", "isolation")}
     return _advance(ctx, step, base, started, data)
 
@@ -424,7 +442,24 @@ def down_recover(ctx, step, started):
     for handle in handles_of_claims(ctx.engine, ctx.ref, ctx.entries, [record]):
         if run.newer_format(ctx.engine, handle):
             return run.newer_wait(ctx, handle)
-    return _down(ctx, record)
+    where = stands.folder(ctx.loaded)
+    owner = (ctx.engine.repository, ctx.ref.text(), rounds.last_ended(ctx.entries) + 1)
+    wanted = {(item["stand"], item["slot"]) for item in record["stands"]}
+    aborted = waiting = None
+    # every lost `down` before the return: an `Aborted` closes the start, and the reconcile would mark one left over `dirty`
+    for claim in stands.claims_of(where, owner):
+        if (claim.stand, claim.slot) not in wanted or not claim.down or claim.state != "stopping":
+            continue
+        runner = run.command_check(ctx)
+        if runner.poll(claim.down) == FINISHED and (why := runner.result(claim.down).get("lost")):
+            loss = run.lost_run(ctx, step, claim.down, why, runner.stop)
+            if isinstance(loss, run.Aborted):
+                tail_of(ctx.loaded, claim, "down", run_state(ctx))         # scrubs what it printed
+                stands.update(where, claim.stand, claim.slot, owner=owner, states=("stopping",), down=None)
+                aborted = loss
+            else:
+                waiting = loss
+    return waiting or aborted or _down(ctx, record)
 
 
 def _down(ctx, record):

@@ -144,6 +144,13 @@ def test_host_push_merge_takes_the_same_lock(tmp_path, monkeypatch):
     assert seen == [("in", "master"), ("read", None), ("out", "master")]
 
 
+def test_a_push_merge_that_would_conflict_is_behind_and_writes_nothing(tmp_path):
+    ctx = push_world(tmp_path)
+    ctx.git.build_merge = lambda base, head, text: None
+    assert run.host_push_merge(ctx, "merge", None, "master", "h", False).result == "behind"
+    assert ctx.entries == []                                        # no start, no aborted: the conflict is met at `merge base`
+
+
 class RemoteGit:
     """The target of a push merge, at `t1` until moved; `push_merge` raises the `errors` in order, then pushes."""
 

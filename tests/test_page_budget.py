@@ -24,8 +24,8 @@ EPIC = f"{REPOSITORY}#900"
 COUNT = "/api/inbox"        # the inbox badge: one of every screen's reads
 PAGES = {
     "inbox": ["/api/inbox"],
-    "tasks": ["/api/tasks?view=page", COUNT],
-    "queue": ["/api/tasks?view=page", "/api/queue?view=page", "/api/settings?section=queue", COUNT],
+    "tasks": ["/api/problems", "/api/tasks?view=page", COUNT],
+    "queue": ["/api/problems", "/api/tasks?view=page", "/api/queue?view=page", "/api/settings?section=queue", COUNT],
     "report": ["/api/report", COUNT],
     "settings": ["/api/settings?section=look", "/api/look?lang=en", COUNT],
     "providers": ["/api/providers", COUNT],

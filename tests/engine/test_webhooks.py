@@ -15,9 +15,14 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import cli
-from vataga.engine import api, daemon, events, settings, webhooks
+from vataga.adapters.github.issues_transport import GitHubError, Stats
+from vataga.engine import api, daemon, events, inbox, settings, webhooks
+from vataga.engine.decisions import Wait
+from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts, Pr
 from vataga.engine.refs import Ref
+from vataga.engine.run import Outcome
+from tests.engine.older_scheme import pin_older
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github" / "hooks"
@@ -151,8 +156,39 @@ def test_a_delivery_wakes_exactly_the_references_it_concerns(hooked, event, expe
     assert hooked.polled_repositories == []
 
 
+def pushed(found, reference, head):
+    """The journal of `reference` as a push leaves it: its head is newer than the facts of the last poll, and it has no PR yet."""
+    journal = found.journal(found.engine(REPOSITORY), found.known[reference].ref)
+    journal.append({"step": "branch", "result": "ok", "source": "engine"})
+    journal.append({"step": "push", "result": "ok", "head": head, "source": "engine"})
+    return journal
+
+
+@pytest.mark.parametrize("event", ["check_run", "check_suite"])
+def test_a_check_of_a_head_pushed_since_the_last_poll_wakes_its_task(hooked, event):
+    pushed(hooked, TASK2, HEAD)
+    hooked.settle(TASK2, Outcome(Wait("checks gate")))
+    hooked.woken.clear()
+    assert woken_by(hooked, event) == {TASK1, OUR_PR, TASK2}
+
+
+def test_a_check_of_a_head_pushed_before_a_restart_wakes_its_task(hooked):
+    pushed(hooked, TASK2, HEAD)
+    hooked.add_begun(hooked.engine(REPOSITORY), hooked.known[TASK2].ref)       # what a start does with each journal
+    hooked.woken.clear()
+    assert TASK2 in woken_by(hooked, "check_suite")
+
+
 def test_an_unknown_event_is_one_poll_of_that_repository_and_wakes_no_reference(hooked):
     assert woken_by(hooked, "release") == set()
+    assert hooked.polled_repositories == [REPOSITORY]
+
+
+def test_a_burst_of_unknown_events_is_one_poll(hooked):
+    _, payload = delivery("release")
+    for n in range(3):
+        assert hooked.receive("release", f"burst-{n}", payload)
+    hooked.read_hooks()
     assert hooked.polled_repositories == [REPOSITORY]
 
 
@@ -411,6 +447,86 @@ def test_without_a_webhook_it_is_polled_at_the_poll_interval(machine):  # noqa: 
         found.tick()
         machine.time += 60
     assert len(found.polls) == 10
+
+
+WEBHOOK_ON = ('[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\nfailures = 3\n'
+              f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n')
+
+
+def merge_raises(machine, error):
+    def behaviour(engine, number):
+        Journal(engine.repository, number, engine.state).append({"started": "merge", "source": "engine"})
+        raise error
+    machine.behaviour = behaviour
+
+
+def test_with_a_webhook_on_a_failed_step_is_tried_again_after_the_poll_interval_until_it_gave_up(machine):  # noqa: F811
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    pin_older(machine.journal(1), machine.daemon().loaded, REPOSITORY)
+    merge_raises(machine, OSError("down"))
+    found = machine.daemon()
+    found.tick()
+    assert machine.calls == [1]
+    machine.time += 59
+    found.tick()
+    assert machine.calls == [1]                         # not at once
+    machine.time += 2
+    found.tick()
+    assert machine.calls == [1, 1]                      # not only at the repository's next poll, half an hour later
+    for _ in range(5):
+        machine.time += 61
+        found.tick()
+    assert machine.calls == [1, 1, 1]                   # `daemon.failures`: the owner is asked, nothing more is tried
+    assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
+
+
+def test_with_a_webhook_on_a_transient_error_is_tried_again_after_its_backoff(machine):  # noqa: F811
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    merge_raises(machine, GitHubError("GitHub: 503", 503, "transient"))
+    found = machine.daemon()
+    found.tick()
+    machine.time += 61
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 61                                  # the second wait is two intervals long
+    found.tick()
+    assert machine.calls == [1, 1]
+    machine.time += 60
+    found.tick()
+    assert machine.calls == [1, 1, 1]
+
+
+def test_with_a_webhook_on_a_failed_step_waits_while_the_reads_are_paused(machine):  # noqa: F811
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    merge_raises(machine, OSError("down"))
+    found = machine.daemon(stats=Stats(clock=lambda: machine.time))
+    found.tick()
+    found.stats.remaining, found.stats.reset = 0, int(machine.time) + 600
+    machine.time += 61
+    found.tick()
+    assert machine.calls == [1]                         # the requests left are kept for what must be written
+    machine.time += 600
+    found.tick()
+    assert machine.calls == [1, 1]
+
+
+def test_with_a_webhook_on_a_wait_is_looked_at_again_only_at_the_poll(machine):  # noqa: F811
+    """A check that runs is such a wait: its end wakes the task, a step each minute would only spend requests."""
+    machine.set(WEBHOOK_ON)
+    machine.tracker.add(1)
+    machine.behaviour = lambda engine, number: Outcome(Wait("checks"), None, "command c1 is running")
+    found = machine.daemon()
+    found.tick()
+    for _ in range(5):
+        machine.time += 61
+        found.tick()
+    assert machine.calls == [1]
+    machine.time += 1800
+    found.tick()
+    assert machine.calls == [1, 1]
 
 
 def test_the_first_tick_is_a_full_poll_and_so_is_the_first_after_the_machine_slept(machine):  # noqa: F811

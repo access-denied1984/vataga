@@ -141,6 +141,23 @@ def test_checks_a_failed_commit_status_fails():
     assert checks_of(("completed", "success"), state="failure", statuses=1) == "failed"
 
 
+def test_failed_checks_say_which_failed_and_what_they_annotated():
+    rows = [{"id": 1, "name": "tests", "status": "completed", "conclusion": "failure", "html_url": "https://ci/1"},
+            {"id": 2, "name": "lint", "status": "completed", "conclusion": "success", "html_url": "https://ci/2"}]
+    notes = [{"annotation_level": "warning", "message": "Node.js 20 is deprecated"},
+             {"annotation_level": "failure", "message": "FAILED tests/test_a.py::test_x - assert 1 == 2"},
+             {"annotation_level": "failure", "message": "Process completed with exit code 1."}]
+    statuses = [{"context": "old ci", "state": "error", "description": "the build broke", "target_url": "https://ci/3"},
+                {"context": "docs", "state": "success", "description": "", "target_url": None}]
+    _, host, replay = make({("GET", url(f"/commits/{HEAD}/check-runs?per_page=100")): (200, {"total_count": 2, "check_runs": rows}),
+                            ("GET", url(f"/commits/{HEAD}/status")): (200, {"state": "failure", "total_count": 2, "statuses": statuses}),
+                            ("GET", url("/check-runs/1/annotations?per_page=100")): (200, notes)})
+    assert host.failed_checks(HEAD) == [
+        {"name": "tests", "url": "https://ci/1", "says": ["FAILED tests/test_a.py::test_x - assert 1 == 2", "Process completed with exit code 1."]},
+        {"name": "old ci", "url": "https://ci/3", "says": ["the build broke"]}]
+    assert not replay.writes
+
+
 def test_checks_none_when_nothing_reports():
     assert checks_of() == "none"
 
@@ -1296,3 +1313,42 @@ def test_the_closed_issue_is_read_back_as_closed_and_no_longer_listed():
     tracker, replay = labelled_tracker("read after close")
     assert tracker.task(FOUND).state == "closed"
     assert tracker.close(FOUND, "completed") is False and replay.writes == []
+
+
+@pytest.mark.parametrize("state, merged", [("closed", False), ("closed", True)])
+def test_close_pr_of_a_pr_that_is_not_open_writes_nothing(state, merged):
+    row = {"number": 5, "state": state, "head": {"sha": "a" * 40, "ref": BRANCH}, "base": {"ref": "master"}, "merged": merged}
+    _, host, replay = make({("GET", url("/pulls/5")): (200, row)})
+    assert host.close_pr(5, "note") is False and replay.writes == []
+
+
+def closing(comments, after="closed"):
+    row = {"number": 5, "state": "open", "head": {"sha": "a" * 40, "ref": BRANCH}, "base": {"ref": "master"}, "merged": False}
+    now = dict(row)
+
+    def patch(body):
+        now["state"] = after
+        return 200, now
+    extra = {("GET", url("/pulls/5")): (200, now), ("PATCH", url("/pulls/5")): (200, patch),
+             ("GET", url("/issues/5/comments?per_page=100")): (200, comments), ("GET", API + "/user"): (200, {"login": "me"}),
+             ("POST", url("/issues/5/comments")): (201, {"id": 1})}
+    _, host, replay = make(extra)
+    return host, replay
+
+
+def test_close_pr_comments_closes_and_reads_back():
+    host, replay = closing([{"id": 3, "user": {"login": "other"}, "body": "note"}])
+    assert host.close_pr(5, "note") is True
+    assert replay.writes == [("POST", url("/issues/5/comments"), {"body": "note"}), ("PATCH", url("/pulls/5"), {"state": "closed"})]
+
+
+def test_close_pr_does_not_post_its_note_twice():
+    host, replay = closing([{"id": 3, "user": {"login": "me"}, "body": "note"}])
+    assert host.close_pr(5, "note") is True
+    assert replay.writes == [("PATCH", url("/pulls/5"), {"state": "closed"})]
+
+
+def test_close_pr_that_stays_open_is_an_error():
+    host, _ = closing([], after="open")
+    with pytest.raises(github.GitHubError):
+        host.close_pr(5, "note")

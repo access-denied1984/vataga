@@ -1,8 +1,11 @@
 """The journal facts a condition may read (spec §6): derived from the replay of the round alone, registered with `kind = "journal"`."""
+from datetime import datetime
+
+from ..dispatch.application import failures
 from . import rounds, vocabulary
-from .per import entry_value, new_work
+from .per import PER, entry_value, new_work
 from .agent import FAILED
-from .fact_registry import Fact, fact, register
+from .fact_registry import Fact, PerKind, fact, register
 from .replay import role_of
 
 CLEANED = ("ok", "kept")
@@ -62,6 +65,16 @@ def _stale(r, node, facts):
     return False
 
 
+def _stands(r, node, facts):
+    """Whether the latest entry of `node` (also one the path was cut back past) is a pass that no `per` value has changed under: an answer that holds for the work as it is now."""
+    entry = (r.history(node) or [None])[-1]
+    if entry is None:
+        return False
+    spec = r.scheme.nodes[node]
+    passes = spec.passes if spec.passes is not None else r.live.passes(role_of(spec, r.live))
+    return entry.get("result") in passes and not _stale(r, node, facts)
+
+
 def _unseen(r, facts):
     """Whether a comment needs work that the snapshot of the round's last run of a role does not hold (an excursion's run included)."""
     return bool(new_work(facts.needs_work, [e for e in r.entries if isinstance(e, dict)]))
@@ -95,15 +108,45 @@ def _role_answers(r, node):
     return not (isinstance(kind, str) and kind in (r.live.setting("questions.always_owner") or ()))
 
 
+def _retries(r):
+    return lambda node: node in r.scheme.nodes and "retries" in r.scheme.nodes[node].tags
+
+
+def _in_row(r, causes):
+    """The failures with one of `causes` of the step that failed last; 0 once something else came after its failure."""
+    found = failures.last(r.entries, _retries(r))
+    return failures.in_row(r.entries, found[1], causes, _retries(r)) if found else 0
+
+
+def _failure_cause(r):
+    found = failures.last(r.entries, _retries(r))
+    return found[2] if found else ""
+
+
+def _failure_age(r, facts):
+    found = failures.last(r.entries, _retries(r))
+    at = found[0].get("at") if found else None
+    return max(0, int((datetime.fromisoformat(facts.now) - datetime.fromisoformat(at)).total_seconds())) if at and facts.now else 0
+
+
+def _failed_on(r):
+    found = failures.last(r.entries, _retries(r))
+    return found[0].get("engine", "") if found else ""
+
+
 def _journal(name, type, read, args=(), **fields):
     register(Fact(name=name, type=type, args=args, kind="journal", read=read, **fields))
 
 
 _journal("result", "string", _result, ("node",))
 _journal("stale", "bool", _stale, ("node",), with_facts=True)      # the node's latest visit counted for a `per` value that changed since
+_journal("stands", "bool", _stands, ("node",), with_facts=True)      # the node's latest visit passed and counts for the `per` values now, though the path was cut back past it
+_journal("resolution", "string", lambda r, facts: PER["resolution"](facts, [e for e in r.entries if isinstance(e, dict)]), with_facts=True,
+         per=PerKind(now=PER["resolution"], recorded=PER["resolution"].recorded_value))      # the resolutions of a conflict the head is made of
 _journal("unseen", "bool", _unseen, with_facts=True)      # a comment needing work that no run of a role in this round was shown
 _journal("passed", "bool", lambda r, node: r.passed(node), ("node",))      # `passed()` without an argument: the interpreter binds the edge's `from` node
 _journal("after_abort", "bool", _after_abort, ("node",))      # the node's visit on the path followed an `aborted` of it
+_journal("aborted", "bool", lambda r, node: r.aborted_open(node), ("node",))      # the node was `aborted` and no result has followed
 _journal("tier_min", "string", _tier_min, ("node",))      # the floor of the node's role, "" without one
 _journal("model_tier", "string", _model_tier, ("node",))
 _journal("visits", "int", lambda r, node: r.visits(node), ("node",))
@@ -119,4 +162,10 @@ _journal("came_from", "bool", _came_from, ("node", "node"))      # the visit bef
 _journal("limit_reached", "bool", _limit_reached, ("node",))      # the node has used its visits: the return edge to it would take its `on_limit`
 _journal("role_answers", "bool", _role_answers, ("node",))      # the question of the node's latest result is the answering role's (`questions.answered_by`, `questions.always_owner`)
 _journal("setting", "string", lambda r, key: r.live.setting(key), ("setting",), nullable=True)
+_journal("failures_in_row", "int", lambda r: _in_row(r, failures.ALL_BUT_LOST))      # raised, refused or `failed` of a `retries` node
+_journal("aborts_in_row", "int", lambda r: _in_row(r, (failures.LOST,)))      # the same for runs that ended `lost`
+_journal("failure_cause", "string", _failure_cause)      # `error`, `refused` or the failure kind; "" with no failure
+_journal("failure_age", "int", _failure_age, with_facts=True)      # seconds since that failure
+_journal("failed_on", "string", _failed_on)      # the engine's commit it happened on; "" when not recorded
+_journal("words_in_row", "int", lambda r, node: failures.words_in_row(r.entries, node), ("node",))
 _journal("waiting", "bool", None)      # bound by the interpreter (task 13)

@@ -1,6 +1,7 @@
 """`stands down` and the reconcile: a slot is freed only after its `down` succeeded and no `up` can still run (real processes)."""
 import json
 import shlex
+import signal
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import pytest
 
 from vataga.engine import command_node, daemon, isolation, run, stands, tools, walk  # noqa: F401 - command_node binds `run.workspace` before it is patched
 from vataga.engine.adapters import command_check
+from vataga.engine import processes
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.journal import Journal
 from vataga.engine.walk.scenarios import Scenario, Selection, Step
@@ -432,14 +434,13 @@ def test_release_wakes_waiters(context, tmp_path):
 
 def test_tick_reconciles_after_the_agents_are_watched():
     order = []
-    names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "notice_writes", "watch_agents", "reconcile_stands", "harvest", "flush_waiting_chats",
-             "watch_idle", "update_code", "notify_owner")
+    names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "try_again", "notice_writes", "watch_agents", "reconcile_stands", "harvest", "flush_waiting_chats",
+             "watch_repairs", "watch_idle", "watch_holds", "watch_rules_waits", "update_code", "show_problems", "notify_owner", "keep_needs")
     found = SimpleNamespace(**{name: (lambda *args, name=name: order.append(name)) for name in names},
                             clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,
-                            next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(daemon.orphans, "beat", lambda *args: None)
-        daemon.Daemon.tick(found)
+                            next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None,
+                            chats_queued=False, mended=[])
+    daemon.Daemon.tick(found)
     assert order.index("reconcile_stands") == order.index("watch_agents") + 1
 
 
@@ -460,6 +461,12 @@ do = "stands down"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."take down: owner"]
+from = "take down"
+to = "@owner"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
     text += f'\n[stands.app]\nup = ""\ndown = {json.dumps(python("pass"))}\n'
@@ -472,7 +479,7 @@ next = "reviewer"
         outcome = run.step(engine, TASK)
         name = getattr(outcome.decision, "name", None)
         if name == "worker" and outcome.result == "started":
-            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original")
+            feature(tmp_path / "sp-7", "product/a.feature", "task-7", "original", committed=True)
         if (stands.folder(engine.loaded) / stands.FILE).exists():
             stands.reconcile(engine.loaded, lambda repository, ref: journal(engine), engine.command, time.time())
         if name == "reviewer" and outcome.result == "started":
@@ -483,3 +490,126 @@ next = "reviewer"
     [result] = [e for e in journal(engine) if e.get("step") == "take down" and "result" in e]
     assert result["result"] == "ok" and result["data"] == {"stopped": [{"stand": "app", "slot": 1}], "failed": []}
     assert stands.read(stands.folder(engine.loaded)) == []
+
+
+def kill_run(ctx, handle):
+    """Every process of the command run `handle` is killed: it writes no exit code."""
+    runner = ctx.engine.command
+    info = json.loads((runner.state / handle / "run.json").read_text())
+    until(lambda: processes.owned(info["run_token"], None, "RUN_DIR").fds)
+    for fd in processes.owned(info["run_token"], None, "RUN_DIR").fds:
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+    until(lambda: runner.poll(handle) == "finished" and not processes.owned(info["run_token"], None, "RUN_DIR").fds)
+
+
+def test_a_lost_up_is_recorded_as_lost_and_started_again(context):
+    ctx = context(up="sleep 300")
+    start(ctx)
+    handle = claim(ctx).up
+    kill_run(ctx, handle)
+    found = recover(ctx)
+    assert (found.lost, found.handle) == ("process gone", handle) and claims(ctx) == {"app": "starting"}
+    ctx.journal.append({"aborted": "bring up", "lost": found.lost, "handle": handle, "source": "engine"})
+    ctx.entries = ctx.journal.read()
+    assert isinstance(start(ctx), run.Pending) and claim(ctx).up != handle
+    ctx.engine.command.kill(claim(ctx).up)
+
+
+def test_an_up_that_dies_after_the_recover_looked_is_lost_not_failed(context, monkeypatch):
+    ctx = context(up="sleep 300")
+    start(ctx)
+    handle = claim(ctx).up
+    kill_run(ctx, handle)
+    seen, real = [], ctx.engine.command.poll
+
+    def poll(asked):
+        seen.append(asked)
+        return "running" if len(seen) == 1 else real(asked)       # alive at the first look, gone at the next
+
+    monkeypatch.setattr(ctx.engine.command, "poll", poll)
+    found = recover(ctx)
+    assert (found.lost, found.handle) == ("process gone", handle) and claims(ctx) == {"app": "starting"}
+
+
+def test_a_lost_down_is_recorded_as_lost_and_asked_for_again(context, tmp_path):
+    ctx = context(down="sleep 300")
+    bring_up(ctx)
+    assert isinstance(start(ctx, "take down", "stands down"), run.Pending)
+    reconcile(ctx)
+    handle = claim(ctx).down
+    kill_run(ctx, handle)
+    assert reconcile(ctx) == [REF] and claims(ctx) == {"app": "stopping"}       # left for the step, not `dirty`
+    found = recover(ctx, "take down", "stands down")
+    assert (found.lost, found.handle) == ("process gone", handle)
+    assert claims(ctx) == {"app": "stopping"} and claim(ctx).down is None
+    reconcile(ctx)
+    assert claim(ctx).down not in (None, handle)
+    ctx.engine.command.kill(claim(ctx).down)
+
+
+def test_a_lost_down_of_an_ended_round_leaves_the_claim_dirty(context):
+    ctx = context(down="sleep 300")
+    bring_up(ctx)
+    end_round(ctx)
+    reconcile(ctx)
+    kill_run(ctx, claim(ctx).down)
+    reconcile(ctx)
+    assert claims(ctx) == {"app": "dirty"}
+
+
+def test_the_recover_of_down_leaves_a_dirty_claim_to_the_owner(context):
+    ctx = context(down="sleep 300")
+    bring_up(ctx)
+    assert isinstance(start(ctx, "take down", "stands down"), run.Pending)
+    reconcile(ctx)
+    handle = claim(ctx).down
+    kill_run(ctx, handle)
+    held = claim(ctx)
+    stands.update(where(ctx), held.stand, held.slot, owner=(held.repository, held.ref, held.round), states=("stopping",),
+                  state="dirty")
+    recover(ctx, "take down", "stands down")
+    assert claims(ctx) == {"app": "dirty"} and claim(ctx).down == handle
+
+
+def lose_two_downs(context):
+    """Two stands whose `down`s, launched under one `stands down`, are both lost: the context and `{stand: handle}`."""
+    ctx = context(down="sleep 300", extra='[stands.db]\nup = "true"\ndown = "sleep 300"\n'
+                                          '[repositories."owner/app".live_check.surfaces.data]\nstand = "db"\n')
+    bring_up(ctx)
+    assert isinstance(start(ctx, "take down", "stands down"), run.Pending)
+    reconcile(ctx)
+    handles = {c.stand: c.down for c in stands.read(where(ctx))}
+    assert sorted(handles) == ["app", "db"] and all(handles.values())
+    for handle in handles.values():
+        kill_run(ctx, handle)
+    return ctx, handles
+
+
+def lost_and_run_again(ctx, handles, found):
+    """`found` closes the start, then the reconcile runs before the step starts again: both `down`s run again."""
+    assert isinstance(found, run.Aborted) and found.lost == "process gone"
+    ctx.journal.append({"aborted": "take down", "lost": found.lost, "handle": found.handle, "source": "engine"})
+    reconcile(ctx)
+    again = {c.stand: (c.state, c.down) for c in stands.read(where(ctx))}
+    for stand, (state, handle) in again.items():
+        assert state == "stopping" and handle not in (None, handles[stand]), again
+        ctx.engine.command.kill(handle)
+
+
+def test_every_lost_down_of_one_step_is_run_again_not_dirty(context):
+    ctx, handles = lose_two_downs(context)
+    lost_and_run_again(ctx, handles, recover(ctx, "take down", "stands down"))
+
+
+@pytest.mark.parametrize("left", ["app", "db"])
+def test_the_start_stays_open_while_a_lost_down_is_still_being_stopped(context, monkeypatch, left):
+    ctx, handles = lose_two_downs(context)
+    real, leftover = ctx.engine.command.stop, {handles[left]}
+    monkeypatch.setattr(ctx.engine.command, "stop",
+                        lambda handle, force=False: "signalled" if handle in leftover else real(handle, force=force))
+    found = recover(ctx, "take down", "stands down")
+    assert isinstance(found, run.Pending) and found.wait == {"leftover": handles[left]}
+    assert {c.stand: c.down for c in stands.read(where(ctx))} == {
+        stand: handle if stand == left else None for stand, handle in handles.items()}
+    leftover.clear()
+    lost_and_run_again(ctx, handles, recover(ctx, "take down", "stands down"))

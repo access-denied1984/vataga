@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import held_leases
 from tests.engine.test_fleet_writers import APP, LEASE_TERM, clean, hub_text, load, online      # noqa: F401 (`clean` is autouse)
 from vataga.engine import settings
-from vataga.engine.fleet import admission, channel, claims, loss, routes, store, writers
+from vataga.engine.fleet import channel, claims, loss, routes, store, writers
 from vataga.engine.fleet.ports import Hold
 from vataga.engine.writes import ledger
 
@@ -78,15 +79,8 @@ def test_a_machine_that_may_not_run_the_repository_is_not_affected(local):
     assert local.secure("delta").done and loss.incidents(local.state) == {}
 
 
-def test_the_fallback_all_reaches_every_required_repository(tmp_path):
-    found = Loss(tmp_path, extra='[isolation]\nrequire = "all"\n')
-    assert loss.affected(found.state, found.loaded, "delta", "alpha") == []
-    found.server.loaded = load(tmp_path / "fb", hub_text(tmp_path, 'machines = ["beta", "gamma"]\n').replace("poll_wait = 1", 'poll_wait = 1\nfallback = "all"'))
-    assert loss.affected(found.state, found.server.loaded, "delta", "alpha") == [APP]
-
-
 def test_leases_and_claims_reach_a_repository_whatever_the_settings_say(local):
-    store.grant(local.state, "owner/gone#1", "delta", LEASE_TERM)
+    held_leases.hold(local.state, "owner/gone#1", "delta", LEASE_TERM)
     report(local.state, "delta", begun=[("owner/also-gone#2", 0)])
     assert loss.affected(local.state, local.loaded, "delta", "alpha") == ["owner/also-gone", "owner/gone"]
 
@@ -232,27 +226,19 @@ def test_the_incident_and_the_command_carry_no_token(tmp_path, monkeypatch):
 
 # ---- the admission barrier and what changes meanwhile
 
-def test_no_lease_is_granted_to_the_machine_while_the_incident_is_open(remote):
+def test_the_machine_is_barred_while_the_incident_is_open(remote):
     remote.secure()
     assert loss.blocked(remote.state, "beta") == remote.incident()[0]
-    assert isinstance(admission.grant_if_clear(remote.state, "owner/app#1", "beta", LEASE_TERM), Hold)
-    assert isinstance(admission.grant_if_clear(remote.state, "owner/app#1", "delta", LEASE_TERM), store.Lease)
+    assert loss.blocked(remote.state, "delta") is None
     remote.answer()
     assert remote.secure().done and loss.blocked(remote.state, "beta") is None
 
 
-def test_adoption_of_a_machine_being_lost_is_no_conflict(remote):
-    from vataga.engine.fleet import lease_lifecycle
-    remote.secure()
-    assert lease_lifecycle.adopt(remote.state, "owner/app#2", "beta", LEASE_TERM) is False
-    assert store.leases(remote.state) == {} and not (remote.state / "fleet" / "conflicts.json").exists()
-
-
-def test_an_unreadable_incident_file_grants_nothing(local):
+def test_an_unreadable_incident_file_bars_every_machine(local):
     (local.state / "fleet").mkdir(exist_ok=True)
     (local.state / "fleet" / "incidents.json").write_text("{")
     with pytest.raises(claims.ClaimStoreError):
-        admission.grant_if_clear(local.state, "owner/app#1", "beta", LEASE_TERM)
+        loss.blocked(local.state, "beta")
     assert not local.secure().done
 
 
@@ -261,7 +247,7 @@ def test_a_repository_the_loss_reaches_after_the_holds_is_held_before_the_transi
 
     def lagging(server, id, hub_name):
         reason = real(server, id, hub_name)
-        store.grant(server.state, "owner/gone#1", "beta", LEASE_TERM)       # a lease (a late report) reveals another repository
+        held_leases.hold(server.state, "owner/gone#1", "beta", LEASE_TERM)       # a lease (a late report) reveals another repository
         return reason
     monkeypatch.setattr(loss, "_install", lagging)
     outcome = local.secure()

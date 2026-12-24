@@ -279,6 +279,57 @@
     "$ref": "values.json#/Mention",
     "nullable": true
    }
+  },
+  "lists": {
+   "params": {},
+   "result": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "required": [
+      "method",
+      "args"
+     ],
+     "properties": {
+      "method": {
+       "type": "string"
+      },
+      "args": {
+       "type": "array"
+      }
+     }
+    }
+   }
+  },
+  "answers": {
+   "params": {
+    "method": {
+     "type": "string"
+    },
+    "args": {
+     "type": "array"
+    },
+    "result": {}
+   },
+   "result": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "required": [
+      "method",
+      "args",
+      "result"
+     ],
+     "properties": {
+      "method": {
+       "type": "string"
+      },
+      "args": {
+       "type": "array"
+      }
+     }
+    }
+   }
   }
  },
  "host": {
@@ -331,6 +382,19 @@
      "type": "integer"
     },
     "head": {
+     "type": "string"
+    }
+   },
+   "result": {
+    "type": "boolean"
+   }
+  },
+  "close_pr": {
+   "params": {
+    "pr": {
+     "type": "integer"
+    },
+    "note": {
      "type": "string"
     }
    },
@@ -502,6 +566,57 @@
     "type": "array",
     "items": {
      "type": "string"
+    }
+   }
+  },
+  "lists": {
+   "params": {},
+   "result": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "required": [
+      "method",
+      "args"
+     ],
+     "properties": {
+      "method": {
+       "type": "string"
+      },
+      "args": {
+       "type": "array"
+      }
+     }
+    }
+   }
+  },
+  "answers": {
+   "params": {
+    "method": {
+     "type": "string"
+    },
+    "args": {
+     "type": "array"
+    },
+    "result": {}
+   },
+   "result": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "required": [
+      "method",
+      "args",
+      "result"
+     ],
+     "properties": {
+      "method": {
+       "type": "string"
+      },
+      "args": {
+       "type": "array"
+      }
+     }
     }
    }
   }

@@ -37,6 +37,7 @@ It is a deterministic program: it does not run a model itself. The writing and t
 ```bash
 vataga --help                      # every command
 vataga engine daemon               # keep the queue and move the tasks on
+vataga engine core                 # step the repositories whose settings say core = "pull"
 vataga engine queue                # the queue: mode, parallel and the tasks in the owner's order
 vataga engine tasks                # each task: its step, since when, its PR
 vataga engine inbox                # what the engine asks of the owner
@@ -46,7 +47,7 @@ The engine's settings are described in [`docs/engine-settings.md`](docs/engine-s
 
 ## Documentation
 
-[`docs/engine-settings.md`](docs/engine-settings.md), [`docs/engine-trackers.md`](docs/engine-trackers.md),
+[`docs/engine-operations.md`](docs/engine-operations.md), [`docs/engine-settings.md`](docs/engine-settings.md), [`docs/engine-trackers.md`](docs/engine-trackers.md),
 [`docs/adapters/`](docs/adapters), [`product/glossary.md`](product/glossary.md).
 
 ## License

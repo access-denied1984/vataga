@@ -74,8 +74,8 @@ GATED = {**ANSWER, "capabilities": {**ANSWER["capabilities"], "isolates": False,
          "plugin": 1, "hook_timeout": 30}
 
 
-def hermes_ctx(tmp_path, writes="true", repository=REPO):
-    return ctx_of(tmp_path, HERMES.format(writes=writes), repository=repository)
+def hermes_ctx(tmp_path, writes="true", repository=REPO, role="worker"):
+    return ctx_of(tmp_path, HERMES.format(writes=writes).replace("roles.worker", f"roles.{role}"), repository=repository)
 
 
 def test_isolated_run_closed_on_hermes(tmp_path, monkeypatch):
@@ -105,13 +105,13 @@ def test_plugin_missing_closes_write_role(tmp_path, monkeypatch, plugin):
 
 def test_read_role_without_hooks_runs_without_plugin(tmp_path, monkeypatch):
     answering(monkeypatch, {**GATED, "plugin": None})
-    lacks = run.capability_lacks(hermes_ctx(tmp_path, "false", repository=None), "worker")
+    lacks = run.capability_lacks(hermes_ctx(tmp_path, "false", repository=None, role="qa"), "qa")
     assert lacks("hermes:sonnet") is None
 
 
 def test_read_role_with_the_repository_hooks_needs_the_plugin(tmp_path, monkeypatch):
     answering(monkeypatch, {**GATED, "plugin": None})
-    assert "plugin is not enabled" in run.capability_lacks(hermes_ctx(tmp_path, "false"), "worker")("hermes:sonnet")
+    assert "plugin is not enabled" in run.capability_lacks(hermes_ctx(tmp_path, "false", role="qa"), "qa")("hermes:sonnet")
 
 
 def test_hook_wait_not_under_the_profile_timeout_closes_the_model(tmp_path, monkeypatch):

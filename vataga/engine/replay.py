@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .vocabulary import APPROVAL, RETRY, STOP
+from .vocabulary import APPROVAL, PIN_REFUSED, RETRY, STOP
 
 STOPPED = "stopped by the owner"
 NOT_A_STEP = ("started", "asked", "ended", "aborted")      # entries that carry a `step` key but are not a result of a node
@@ -22,6 +22,9 @@ class Live(Protocol):
     def setting(self, key: str) -> object: ...              # repository value; never a secret
     def setting_known(self, key: str) -> bool: ...
     def verdicts(self, role: str) -> tuple: ...             # the results a role may return (the scheme check)
+    def asks(self, role: str) -> tuple: ...                 # the verdicts of a role that are a question (the scheme check)
+    def answers(self, role: str) -> tuple: ...              # the verdicts of a role that answer the question it was given
+    def check_words(self, role: str) -> tuple: ...          # the results the role's check gives beside its verdicts (the scheme check)
     def writes_code(self, role: str) -> bool: ...           # whether the role writes the worktree (the scheme check)
     def tier_min(self, role: str) -> str: ...               # live roles.<r>.tier_min, "" without one
 
@@ -53,10 +56,13 @@ class Replay:
         self.path: list[Visit] = []
         self.ended: str | None = None
         self._history: dict[str, list[dict]] = {}
+        self._at: dict[str, list[int]] = {}      # the journal index of each entry of `_history`
         self._visits: dict[str, int] = {}
         self._fired: dict[str, int] = {}
         self._aborted: set[str] = set()      # nodes aborted since their previous entry
         self._abort_open = ""                # the node of the last `aborted` while no result has followed it
+        from .scheme_check import failure_asks      # scheme_check imports this module
+        self._failure_asks = failure_asks(scheme)
         self._owners = self._tokens()
         self._walk()
 
@@ -108,6 +114,9 @@ class Replay:
                 continue
             if node is None:
                 continue
+            if node in self._failure_asks and self._normal(entry).get("result") == RETRY:
+                self._put_back(node, entry)
+                continue
             if entry.get("action") == RETRY:
                 node = retry_target(self.scheme, node)
                 self._cut(node)
@@ -122,15 +131,28 @@ class Replay:
                 self._fired[via] = self._fired.get(via, 0) + 1
                 continue
             seen = self._normal(entry)
-            if "answers" in seen:      # the answering role ran for one question: what was walked since its last one stays
+            if seen.get("answers") in self._failure_asks:      # it leaves with its question's `retry`: nothing it covers is dropped
+                pass
+            elif "answers" in seen:      # the answering role ran for one question: what was walked since its last one stays
                 self.path = [visit for visit in self.path if visit.node != node]
             else:
                 self._cut(node)
             self.path.append(Visit(node, seen, index, after_abort))
             self._history.setdefault(node, []).append(seen)
+            self._at.setdefault(node, []).append(index)
             if not seen.get("uncounted"):      # a visit by an edge that does not count is on the path, not among the visits
                 self._visits[node] = self._visits.get(node, 0) + 1
             self._answered(node)
+
+    def _put_back(self, ask, entry):
+        """`retry` of an ask a failure leads to: the path is as it was before the question. The answering role's retry counts as a visit
+        of the ask, the owner's does not."""
+        self.path = [visit for visit in self.path if visit.entry.get("answers") != ask]
+        self._aborted.clear()
+        self._abort_open = ""
+        if entry.get("source") != "owner":
+            self._visits[ask] = self._visits.get(ask, 0) + 1
+        self._answered(ask)
 
     @staticmethod
     def _stops_a_write(entry) -> bool:
@@ -197,11 +219,20 @@ class Replay:
     def history(self, node: str) -> list[dict]:
         return list(self._history.get(node, ()))
 
+    def history_since(self, node: str, other: str) -> list[dict]:
+        """The entries of `node` after the latest result of `other` in the round, on the path or cut from it (all of them when it has none)."""
+        start = self._at.get(other, [-1])[-1]
+        return [e for e, at in zip(self._history.get(node, ()), self._at.get(node, ())) if at > start]
+
     def visits(self, node: str) -> int:
         return self._visits.get(node, 0)
 
     def fired(self, id: str) -> int:
         return self._fired.get(id, 0)
+
+    def aborted_open(self, node: str) -> bool:
+        """Whether `node` was `aborted` and no result has followed."""
+        return self._abort_open == node
 
     def on_path(self, node: str) -> bool:
         return any(v.node == node for v in self.path)
@@ -233,6 +264,8 @@ def valid_under(scheme, entries) -> str | None:
             started[entry["started"]] = index
         if isinstance(entry.get("asked"), str):
             name = entry["asked"]
+            if name == PIN_REFUSED:         # the engine's own question about the pin, not a node
+                continue
             if name not in scheme.nodes and name.rpartition(": ")[0] not in scheme.nodes:
                 return f"the question {name!r} names a node the scheme no longer has"
         elif isinstance(entry.get("step"), str) and not any(k in entry for k in NOT_A_STEP):
