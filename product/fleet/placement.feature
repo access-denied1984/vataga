@@ -7,7 +7,6 @@ Feature: A machine takes its tasks
     @task-1297
     Scenario: Placement
       Given the hub and the runner beta are on for a repository
-      And the settings of the repository say core = "pull"
       When a task of the repository is queued and only beta has a free slot
       Then beta takes the task under a lease
       And the hub sends beta no start
@@ -15,12 +14,14 @@ Feature: A machine takes its tasks
       And a repository only the hub is on for keeps its task on the hub
       And a runner with no model for a role is named as the reason the task waits
 
-    @task-1297
-    Scenario: A repository that is not pulled has no runner
-      Given the hub's settings have the runner beta on for the repository app
-      And they do not say core = "pull" for app
+    @target @task-1298
+    Scenario: A runner takes the tasks of a repository whose settings do not say core
+      Given the hub and the runner beta are on for the repository app, whose settings do not say core
       When the hub loads its settings
-      Then they are refused with "repositories.app.on: a runner takes tasks only of a repository that says core = \"pull\""
+      Then the settings load
+      When task 1 of app is ready and only beta has a free slot
+      Then beta holds the lease of task 1 and steps it
+      And a write of beta for task 1 is admitted
 
     @task-1297
     Scenario: A task cannot be moved to another machine by hand
@@ -34,7 +35,7 @@ Feature: A machine takes its tasks
 
     @task-1297
     Scenario: The hub refuses another machine while the preferred one is free
-      Given the hub and the runner beta are on for a pulled repository that prefers beta
+      Given the hub and the runner beta are on for a repository that prefers beta
       And beta has a free slot
       When a task of the repository is queued and the hub's executor asks for work first
       Then the hub's executor is given nothing
@@ -42,7 +43,7 @@ Feature: A machine takes its tasks
 
     @task-1297
     Scenario Outline: A preferred machine that cannot take the task does not hold it
-      Given the hub and the runner beta are on for a pulled repository that prefers beta
+      Given the hub and the runner beta are on for a repository that prefers beta
       And beta <cannot>
       When a task of the repository is queued and the hub's executor asks for work
       Then the hub's executor takes the task under a lease

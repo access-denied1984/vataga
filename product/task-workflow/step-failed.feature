@@ -150,7 +150,7 @@ Feature: A step that keeps failing
       Then the condition "failures_in_row == 0" holds for task 1
 
     @task-1422
-    Scenario Outline: The core counts as the daemon does
+    Scenario Outline: The core counts the failures of a step
       Given the core serves the repository
       And the step "<step>" of task 1 <fails> 3 times in a row
       Then the condition "<condition>" holds for task 1
