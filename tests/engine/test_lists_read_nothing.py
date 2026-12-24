@@ -275,7 +275,7 @@ def test_queue_api_unchanged_with_done_tasks(machine):
 def test_a_queued_reference_has_kind_queued(machine):
     machine.tracker.add(1)
     machine.tracker.add(8)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     kinds = {t["ref"]: t["kind"] for t in api.ROUTES[("GET", "/api/tasks")](server_of(found), {}, {}, b"")[1]}
     assert sorted(kinds.values()) == ["now", "queued"]          # parallel 1: one begun, one waiting

@@ -228,6 +228,11 @@ class Machine:
                               clock=lambda: self.time, now=lambda: self.clock_now, log=lambda text: None, **options)
         return found
 
+    def core(self, cached=False):
+        """The core over this machine; one `tick` is one turn of it, as one `tick` of `daemon()` was one of the loop."""
+        from tests.product.core_driver import over_machine
+        return over_machine(self, turns=1, cached=cached)
+
     def journal(self, number):
         return Journal(REPOSITORY, number, self.state)
 
@@ -263,7 +268,7 @@ def test_parallel_two_starts_both_at_once(machine):
     machine.tracker.add(1)
     machine.tracker.add(2)
     machine.tracker.add(3)
-    machine.daemon().tick()
+    machine.core().tick()
     assert machine.calls == [1, 2]
 
 
@@ -294,7 +299,7 @@ def test_a_task_woken_by_its_own_event_goes_before_those_a_sweep_woke(machine):
     machine.set("[queue]\nparallel = 2\n")
     for number in (1, 2):
         machine.tracker.add(number)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()                                    # both workers run
     machine.finish(1)
     found.tick()                                    # task 1 is recorded and waits for the owner
@@ -309,7 +314,7 @@ def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(ma
     machine.set("[queue]\nparallel = 2\n")
     for number in (1, 2):
         machine.tracker.add(number)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()                                    # both workers run
     machine.finish(1)
     found.tick()                                    # task 1 is recorded and asks the owner, as the engine journals it
@@ -317,7 +322,7 @@ def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(ma
     machine.finish(2)                               # the agent of task 2 exits while the daemon restarts
     machine.set('[queue]\nparallel = 1\norder = ["demo#1", "demo#2"]\n')
     del machine.calls[:]
-    machine.daemon().tick()                         # a restart wakes every task with the same reason
+    machine.core().tick()                         # a restart wakes every task with the same reason
     assert machine.calls[0] == 2
 
 
@@ -580,7 +585,7 @@ def test_a_base_that_moved_wakes_the_task(machine):
 def test_the_poll_waits_for_its_interval(machine):
     machine.set("[queue]\nparallel = 2\n[daemon]\npoll_interval = 60\n")
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.tracker.add(2)
     machine.time += 59
@@ -593,7 +598,7 @@ def test_the_poll_waits_for_its_interval(machine):
 
 def test_an_agent_that_exits_wakes_its_task(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1]
     machine.finish(1)
@@ -708,7 +713,7 @@ def test_the_same_step_failing_n_times_is_an_inbox_entry_not_a_retry_loop(machin
     machine.tracker.add(1)
     older_round(machine)
     failing(machine, kind)
-    found = machine.daemon()
+    found = machine.core()
     for _ in range(10):
         found.tick()
         machine.time += 61                          # a failed step is tried again at the next poll
@@ -734,7 +739,7 @@ def test_a_transient_github_error_is_not_a_failure_that_asks_the_owner(machine, 
     machine.set("[daemon]\nfailures = 3\n")
     machine.tracker.add(1)
     github_failing(machine, lambda: GitHubError("GitHub: down", 503, reason))
-    found = machine.daemon()
+    found = machine.core()
     for _ in range(10):
         found.tick()
         machine.time += 10 ** 5
@@ -749,7 +754,7 @@ def test_a_permanent_github_error_still_counts(machine):
     machine.tracker.add(1)
     older_round(machine)
     github_failing(machine, lambda: GitHubError("GitHub: no", 403, "scope"))
-    found = machine.daemon()
+    found = machine.core()
     for _ in range(10):
         found.tick()
         machine.time += 61
@@ -761,7 +766,7 @@ def test_a_rate_limited_step_waits_for_the_reset(machine):
     from vataga.adapters.github.issues_transport import GitHubError
     machine.tracker.add(1)
     github_failing(machine, lambda: GitHubError("GitHub: limit", 429, "rate_limited"))
-    found = machine.daemon()
+    found = machine.core()
     found.stats.reset = int(machine.time) + 1000
     found.tick()
     assert machine.calls == [1]
@@ -845,7 +850,7 @@ def test_one_task_failing_does_not_stop_the_others(machine):
             raise OSError("down")
         return broken(engine, number)
     machine.behaviour = behaviour
-    found = machine.daemon()
+    found = machine.core()
     for _ in range(4):
         found.tick()
         machine.time += 61
@@ -975,26 +980,52 @@ def test_a_task_held_by_a_blocker_without_a_pr_takes_no_slot(machine):
     assert machine.journal(1).read() == []
 
 
+def waits_for_blockers(machine):
+    """A step of a task not begun waits while its facts say a blocker holds it, as the shipped workflow's interrupt `blocked` does; a task
+    that goes on is recorded in the returned list."""
+    from vataga.intake.domain.cache import NeedsFacts
+    started = []
+
+    def behaviour(engine, number):
+        ref = Ref(REPOSITORY, "task", str(number))
+        read = engine.intake.wrap(engine, ref) if engine.intake else engine      # as `run.step` reads: the task is the reader of what it reads
+        try:
+            if run.read(read, ref).blocked:
+                return Outcome(Wait("blocked"), None, "")
+        except NeedsFacts as needs:
+            return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+        started.append(number)
+        return machine.script(engine, number)
+
+    machine.behaviour = behaviour
+    return started
+
+
 def test_a_held_task_starts_once_its_blocker_closes(machine):
+    started = waits_for_blockers(machine)
     machine.tracker.add(1)
     machine.tracker.add(9, status="other")
     machine.tracker.blocks[1] = [9]
-    found = machine.daemon()
+    found = machine.core(cached=True)       # what tells the core a fact a task waits for changed
     found.tick()
-    assert machine.calls == []
+    found.tick()                                    # the pass read what the step waited for: the task is stepped with it
+    assert started == []
     machine.tracker.add(9, status="other", state="closed")
-    machine.time += 1000
-    found.tick()
-    assert machine.calls == [1]
+    machine.time += 1000                            # what was read is stale
+    for _ in range(8):                              # the pass, the facts the step waits for, the step with them
+        machine.time += 6
+        found.tick()
+    assert started == [1]
 
 
 def test_wait_for_blockers_off_starts_a_held_task(machine):
+    started = waits_for_blockers(machine)
     machine.set("[repository_defaults]\nwait_for_blockers = false\n[queue]\nparallel = 1\n")
     machine.tracker.add(1)
     machine.tracker.add(9, status="other")
     machine.tracker.blocks[1] = [9]
-    machine.daemon().tick()
-    assert machine.calls == [1]
+    machine.core().tick()
+    assert started == [1]
 
 
 # ---- the restart on new code
@@ -1173,7 +1204,7 @@ def test_a_task_whose_facts_did_not_change_is_read_again_only_every_quiet_poll_i
 def test_a_change_after_a_quiet_stretch_is_noticed_at_the_next_quiet_poll_and_then_polled_fast(machine):
     machine.set("[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nquiet_poll_interval = 300\nsafety_interval = 100000000\n")
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.finish(1)
     found.tick()
@@ -1261,7 +1292,7 @@ def test_a_workflow_the_repository_does_not_list_never_calls_its_source(machine,
     machine.set("[queue]\nparallel = 1\n" + PR_WORKFLOW.replace('["task", "pr comments"]', '["task"]'))
     prs.found = [(3, "v1")]
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     poll_again(machine, found)
     assert prs.since == [] and machine.refs == [f"{REPOSITORY}#1"]
@@ -1269,7 +1300,7 @@ def test_a_workflow_the_repository_does_not_list_never_calls_its_source(machine,
 
 def test_the_first_poll_of_a_workflow_that_starts_from_now_writes_one_starting_point_and_hands_it_to_the_source(machine, prs):
     machine.set(PR_WORKFLOW + "starts_from_now = true\n")
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     poll_again(machine, found)
     points = [e for e in Journal(REPOSITORY, 0, machine.state).read() if "started_from" in e]
@@ -1279,12 +1310,12 @@ def test_the_first_poll_of_a_workflow_that_starts_from_now_writes_one_starting_p
 
 def test_a_restarted_daemon_reads_the_starting_point_and_does_not_reset_it(machine, prs):
     machine.set(PR_WORKFLOW + "starts_from_now = true\n")
-    first = machine.daemon()
+    first = machine.core()
     first.tick()
     point = prs.since[0]
     prs.since.clear()
     machine.time += 61
-    again = machine.daemon()
+    again = machine.core()
     again.tick()
     assert prs.since == [point]
     assert len([e for e in Journal(REPOSITORY, 0, machine.state).read() if "started_from" in e]) == 1
@@ -1292,7 +1323,7 @@ def test_a_restarted_daemon_reads_the_starting_point_and_does_not_reset_it(machi
 
 def test_a_workflow_that_does_not_start_from_now_gets_no_since_and_no_starting_point(machine, prs):
     machine.set(PR_WORKFLOW)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert prs.since == [None] and Journal(REPOSITORY, 0, machine.state).read() == []
 
@@ -1312,7 +1343,7 @@ def test_workflow_order_steps_a_woken_pr_before_a_task_with_one_slot(machine, pr
     machine.tracker.add(12)
     prs.found = [(3, "v1")]
     machine.by_ref = holding(machine)
-    machine.daemon().tick()
+    machine.core().tick()
     assert machine.refs == [f"{REPOSITORY}#pr-3"]
 
 
@@ -1337,7 +1368,7 @@ def test_an_ended_reference_found_again_with_a_new_version_is_woken_and_with_the
     machine.set(PR_WORKFLOW)
     ending(machine)
     prs.found = [(3, "v1")]
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.refs == [f"{REPOSITORY}#pr-3"]
     poll_again(machine, found)
@@ -1752,10 +1783,10 @@ def test_scrub_on_stop(machine):
 
 def test_scrub_after_crash(machine):
     machine.tracker.add(1)
-    machine.daemon().tick()                                       # the worker is started under agent-1 and journalled; this daemon "dies"
+    machine.core().tick()                                       # the worker is started under agent-1 and journalled; this daemon "dies"
     machine.agent.state["agent-1"] = RUNNING
     machine.agent.pending = ["left-over", "agent-1"]
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert [h for h, _ in machine.agent.scrubs] == ["left-over"]       # agent-1's step is unfinished: its read scrubs it
     found.tick()
@@ -1795,7 +1826,7 @@ def test_crash_before_signal(machine):
     found, engine = stopping_machine(machine)
     inbox.stop_task(engine, REF1)
     del found                                                    # the daemon dies after the intent, before any signal
-    fresh = machine.daemon()
+    fresh = machine.core()
     fresh.tick()
     fresh.watch_agents()
     assert machine.agent.stops and len([e for e in machine.journal(1).read() if e.get("action") == "stop"]) == 1
@@ -1828,7 +1859,7 @@ def test_unknown_ownership_keeps_the_stop_open(machine):
 
 def test_stop_without_running_agent(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.finish(1)
     found.tick()                                            # the worker is recorded: nothing is unfinished
@@ -1849,7 +1880,7 @@ def test_setup_failing_n_times_is_tried_again_then_gave_up(machine):
         journal.append({"step": "setup", "result": "failed", "head": None, "source": "engine", "data": {"tail": "x"}})
         return Outcome(Step("setup"), "failed")
     machine.behaviour = behaviour
-    found = machine.daemon()
+    found = machine.core()
     for _ in range(10):
         found.tick()
         machine.time += 61
@@ -2496,7 +2527,7 @@ def test_with_one_slot_the_second_branch_waits_for_the_first(machine):
 def test_the_drop_rule_still_holds_with_one_token(machine):
     machine.set("[queue]\nparallel = 3\n")
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     found.wake(f"{REPOSITORY}#1", "again")
     found.tick()
@@ -3593,7 +3624,7 @@ def test_a_lost_run_is_woken_at_once_not_at_the_next_poll(machine):
         return Outcome(Step("merge"), None, "lost")
 
     machine.behaviour = losing
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     found.tick()                                    # the clock has not moved: no poll
     assert len(machine.calls) > 1
@@ -3733,7 +3764,7 @@ def test_tasks_that_wait_for_repair_for_one_cause_are_one_problem(machine):
 def test_the_notice_of_a_cause_an_earlier_engine_left_is_closed(machine):
     machine.journal(0).append({"asked": "waits for repair: k: x#1", "token": "repair:k", "tasks": ["x#1"], "options": {}, "head": None,
                                "reason": "r", "source": "daemon"})
-    machine.daemon().tick()
+    machine.core().tick()
     assert inbox.open_asks(machine.journal(0).read()) == []
 
 

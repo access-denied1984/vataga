@@ -76,7 +76,7 @@ def test_status_mode_takes_every_ready_card(machine):
     for number in (1, 2):
         machine.tracker.add(number)
     machine.tracker.add(3, status="backlog")
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [2, 1]
     body = queue_of(found)
@@ -87,7 +87,7 @@ def test_order_mode_takes_only_named(machine):
     machine.set(queue_toml("order", ["demo#3", "demo#1"]))
     for number in (1, 2, 3):
         machine.tracker.add(number)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [3, 1]
     assert "demo#2" not in found.known
@@ -111,7 +111,7 @@ def test_order_mode_named_task_without_ready_label_taken(machine):
     machine.set(queue_toml("order", ["demo#1", "demo#2"]))
     machine.tracker.add(1, status="backlog")
     machine.tracker.add(2, status=None)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1, 2]
 
@@ -138,7 +138,7 @@ def test_repository_value_wins(machine):
     machine.engine_file.write_text(machine.engine_file.read_text().replace('engine = "new"\n', 'engine = "new"\nqueue_take = "order"\n'))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1]
     assert queue_of(found)["take"] == {"demo": "order"}
@@ -177,7 +177,7 @@ def test_back_to_status_a_named_card_without_the_label_is_not_started(machine):
     machine.set(queue_toml("order", ["demo#1", "demo#2"], parallel=1))
     machine.tracker.add(1, status="backlog")
     machine.tracker.add(2, status="backlog")
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.set(queue_toml("status", parallel=9))
     tick(machine, found)
@@ -188,7 +188,7 @@ def test_nothing_unnamed_starts_while_the_queue_cannot_be_read_after_a_change(ma
     machine.set(queue_toml(parallel=1))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.tracker.down = True
     machine.set(queue_toml("order", ["demo#9"]))
@@ -249,7 +249,7 @@ def test_an_epic_named_by_its_workflows_reference_takes_its_tasks(machine):
     for number in (10, 1, 2):
         machine.tracker.add(number, status="backlog")
     machine.tracker.members[10] = [1, 2]
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1, 2]
     assert queue_of(found)["unresolved"] == []

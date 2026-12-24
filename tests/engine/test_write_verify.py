@@ -462,7 +462,7 @@ def test_the_daemon_rechecks_old_open_operations_once_per_interval(tmp_path, mon
     seen = []
     monkeypatch.setattr(verify, "recheck", lambda engine, state, repository, ids=None, evidence=None, log=None:
                         seen.append((repository, ids)) or {})
-    found = machine.daemon()
+    found = machine.core()
     for after, calls in ((0, 0), (99, 0), (150, 1), (249, 1), (250, 2)):
         machine.time = at + after
         found.tick()

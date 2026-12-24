@@ -518,7 +518,7 @@ def test_with_a_webhook_on_a_wait_is_looked_at_again_only_at_the_poll(machine): 
     machine.set(WEBHOOK_ON)
     machine.tracker.add(1)
     machine.behaviour = lambda engine, number: Outcome(Wait("checks"), None, "command c1 is running")
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     for _ in range(5):
         machine.time += 61

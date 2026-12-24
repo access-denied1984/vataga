@@ -252,7 +252,7 @@ def test_task_rows_show_the_machine_of_the_current_lease(machine):
 def test_replacing_or_dropping_the_lease_changes_the_next_read(machine):
     from vataga.engine import fleet
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
     assert row_map(machine, found)[f'{REPOSITORY}#1'].machine == 'alpha'
@@ -392,7 +392,7 @@ def test_rows_write_no_replica_file(machine, monkeypatch):
     from dataclasses import replace
     from vataga.engine import daemon, pin
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     facts = found.facts()
     local = Journal(REPOSITORY, '1', machine.state).path
