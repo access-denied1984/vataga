@@ -24,7 +24,8 @@ def load(name, file):
 
 
 chats = load("engine_test_chat_fakes", "test_chat.py")
-hermes, TASK, drive = chats.hermes, chats.TASK, chats.drive
+hermes, TASK = chats.hermes, chats.TASK
+NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 URL = "http://127.0.0.1:9"
 DEAD = 2 ** 22 + 12345          # above the largest pid Linux gives
 CAPABLE = {**chats.ANSWER, "capabilities": {**chats.ANSWER["capabilities"], "endpoint": True}}
@@ -94,12 +95,18 @@ def configure(engine, **values):
 def managed(tmp_path, hermes, fake, monkeypatch):
     """A task whose worker's session is recorded, on a provider that is managed from now on: `(engine, agent)`."""
     world, agent, engine = chats.start(tmp_path)
-    drive(engine, 5)
     agent = engine.agent = Led(world, {}, 0, agent.root, agent.log)
+    engine.now = lambda: NOW
     agent.chat_polls = 1                    # one look finds the turn running
     configure(engine, **{"providers.claude.kind": "local", "providers.claude.runtime": "system"})
     monkeypatch.setattr(describe, "of", lambda *args: CAPABLE)
     return engine, agent
+
+
+def send_turn(engine, stopped=lambda: False):
+    reply, error = chat.turn(engine, "claude:sonnet", "session", None, "hi",
+                             isolate=isolation.required(engine.loaded, engine.repository), stopped=stopped)
+    return {"state": "failed" if error else "replied", "reply": reply, "error": error}
 
 
 def state_of(tmp_path):
@@ -119,12 +126,11 @@ def isolate(monkeypatch):
 def test_chat_ensures_model(tmp_path, managed, fake):
     engine, agent = managed
     configure(engine, **{"providers.claude.key_file": "~/key"})
-    before = datetime.now(timezone.utc)
-    found = chat.send(engine, TASK, "hi")
+    found = send_turn(engine)
     assert found["state"] == "replied" and found["reply"] == "echo: hi"
     [(provider, deadline)] = fake.ensured
     limit = timedelta(seconds=engine.loaded.provider_value("claude", "start_timeout"))
-    assert provider == "claude" and before + limit <= deadline <= datetime.now(timezone.utc) + limit
+    assert provider == "claude" and deadline == NOW + limit
     assert agent.turns[-1]["spec"].endpoint == Endpoint(URL, str(Path("~/key").expanduser()))
 
 
@@ -134,7 +140,7 @@ def test_chat_holds_starting_then_using(tmp_path, managed, fake):
     fake.during = lambda state, provider: seen.update(ensure=held(tmp_path))
     agent.at_start = lambda handle: seen.update(start=held(tmp_path))
     agent.during = lambda handle: seen.update(running=held(tmp_path), handle=handle)
-    chat.send(engine, TASK, "hi")
+    send_turn(engine)
     handle = seen["handle"]
     assert seen["ensure"] == ([handle], {}) and seen["start"] == ([handle], {})
     starting, using = seen["running"]
@@ -145,7 +151,7 @@ def test_chat_holds_starting_then_using(tmp_path, managed, fake):
 def test_long_chat_not_unloaded_after_start_timeout(tmp_path, managed, fake):
     engine, agent = managed
     loaded, state, seen = engine.loaded, tmp_path / "state", []
-    later = datetime.now(timezone.utc) + timedelta(seconds=loaded.provider_value("claude", "start_timeout")
+    later = NOW + timedelta(seconds=loaded.provider_value("claude", "start_timeout")
                                                    + loaded.provider_value("claude", "idle_unload") + 1)
 
     def look(handle):
@@ -154,7 +160,7 @@ def test_long_chat_not_unloaded_after_start_timeout(tmp_path, managed, fake):
         seen.append(list(state_of(tmp_path)["using"]) == [handle])
 
     agent.during = look
-    chat.send(engine, TASK, "hi")
+    send_turn(engine)
     assert seen == [True] and fake.unloaded == []
 
 
@@ -162,7 +168,7 @@ def test_using_dropped_when_pid_gone(tmp_path, managed, fake):
     """A chat whose daemon and adapter died leaves its entry behind: it holds neither the model nor a slot."""
     engine, _ = managed
     state = tmp_path / "state"
-    old = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    old = (NOW - timedelta(days=1)).isoformat()
     path = state / runtimes.DIR / "claude.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"state": "ready", "url": URL, "ready_at": old, "using": {"gone": {"since": old, "pid": DEAD}}}))
@@ -179,26 +185,24 @@ def test_a_running_chat_takes_a_slot(tmp_path, managed, fake):
         seen.append(runtimes.reserve(engine.loaded, state, "claude", "role", 0))
         from vataga.engine import providers
         context = providers.KindContext(state, None, False)
-        seen.append(providers.managed_verdict(engine.loaded, "claude", datetime.now(timezone.utc), context)[:2])
+        seen.append(providers.managed_verdict(engine.loaded, "claude", NOW, context)[:2])
 
     agent.during = look
-    chat.send(engine, TASK, "hi")
+    send_turn(engine)
     assert seen == [False, (False, "all 1 slots in use")]
     assert runtimes.reserve(engine.loaded, state, "claude", "role", 0)
 
 
 def test_chat_sets_last_use(tmp_path, managed, fake):
     engine, agent = managed
-    marks = []
-    agent.during = lambda handle: marks.append(datetime.now(timezone.utc))
-    chat.send(engine, TASK, "hi")
-    assert datetime.fromisoformat(state_of(tmp_path)["last_use"]) >= marks[0]
+    send_turn(engine)
+    assert datetime.fromisoformat(state_of(tmp_path)["last_use"]) == NOW
 
 
 def test_chat_paused_refused(tmp_path, managed, fake):
     engine, agent = managed
     configure(engine, **{"providers.claude.paused_until": "always"})
-    found = chat.send(engine, TASK, "hi")
+    found = send_turn(engine)
     assert found["state"] == "failed" and found["error"] == "claude is paused by the owner"
     assert fake.ensured == [] and agent.turns == [] and held(tmp_path) == ([], {})
 
@@ -207,7 +211,7 @@ def test_chat_keyed_isolated_refused(tmp_path, managed, fake, monkeypatch):
     engine, agent = managed
     configure(engine, **{"providers.claude.key_file": "~/key"})
     isolate(monkeypatch)
-    found = chat.send(engine, TASK, "hi")
+    found = send_turn(engine)
     assert found["state"] == "failed" and found["error"] == run.KEYED_LOCAL_REASON
     assert fake.ensured == [] and agent.turns == []
 
@@ -215,15 +219,16 @@ def test_chat_keyed_isolated_refused(tmp_path, managed, fake, monkeypatch):
 def test_chat_on_a_model_that_does_not_start_fails_with_the_reason(tmp_path, managed, fake):
     engine, agent = managed
     fake.outcome = Failed("model file not found: x", 0.1)
-    found = chat.send(engine, TASK, "hi")
+    found = send_turn(engine)
     assert found["state"] == "failed" and found["error"] == "model start failed: model file not found: x"
     assert agent.turns == [] and held(tmp_path) == ([], {}) and state_of(tmp_path)["last_use"] is None
 
 
 def test_a_stop_while_the_model_starts_starts_no_turn(tmp_path, managed, fake):
     engine, agent = managed
-    fake.during = lambda state, provider: chat.stop_turns(engine, TASK)
-    found = chat.send(engine, TASK, "hi")
+    stopped = []
+    fake.during = lambda state, provider: stopped.append(True)
+    found = send_turn(engine, stopped=lambda: bool(stopped))
     assert found["state"] == "failed" and found["error"] == chat.STOPPED
     assert agent.turns == [] and held(tmp_path) == ([], {})
 
@@ -231,7 +236,7 @@ def test_a_stop_while_the_model_starts_starts_no_turn(tmp_path, managed, fake):
 def test_a_turn_that_cannot_start_holds_nothing(tmp_path, managed, fake):
     engine, agent = managed
     agent.refusal = "no program"
-    found = chat.send(engine, TASK, "hi")
+    found = send_turn(engine)
     assert found["state"] == "failed" and found["error"] == "no program" and held(tmp_path) == ([], {})
 
 
@@ -250,6 +255,5 @@ def test_a_turn_read_after_a_restart_holds_the_model_until_it_ends(tmp_path, man
 
 def test_chat_on_another_provider_leaves_no_runtime_state(tmp_path, hermes, fake):
     world, agent, engine = chats.start(tmp_path)
-    drive(engine, 5)
-    assert chat.send(engine, TASK, "hi")["state"] == "replied"
+    assert send_turn(engine)["state"] == "replied"
     assert fake.ensured == [] and agent.turns[-1]["spec"].endpoint is None and not (tmp_path / "state" / runtimes.DIR).exists()
