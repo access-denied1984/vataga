@@ -93,7 +93,7 @@ def test_a_notice_of_a_hold_an_earlier_engine_left_open_is_closed(machine):  # n
     for entry in (DAEMON, HOLD):
         notices.append(entry)
 
-    machine.daemon().close_hold_notices(REPOSITORY, machine.state)
+    machine.core().close_hold_notices(REPOSITORY, machine.state)
 
     assert inbox.open_ask_of(notices.read(), "hold:nous") is None
     assert inbox.open_ask_of(notices.read()) is not None

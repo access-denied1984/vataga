@@ -226,7 +226,7 @@ def test_a_redelivery_wakes_nothing_twice(hooked):
 
 def test_a_delivery_seen_before_a_restart_is_not_handled_again(hooked, machine):  # noqa: F811
     woken_by(hooked, "issues")
-    again = machine.daemon()
+    again = machine.core()
     headers, payload = delivery("issues")
     assert not again.receive("issues", headers["X-GitHub-Delivery"], payload)
 

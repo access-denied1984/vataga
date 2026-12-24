@@ -480,7 +480,7 @@ def test_the_daemon_with_nothing_open_rechecks_nothing(tmp_path, monkeypatch):
 def test_recheck_after_has_a_floor_and_a_shipped_value(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = machine_tests.Machine(tmp_path)
-    assert machine.daemon().value("writes.recheck_after") == 600
+    assert machine.core().value("writes.recheck_after") == 600
     with pytest.raises(settings.SettingsError):
         settings.validate(machine.machine, "[writes]\nrecheck_after = 59\n")
 

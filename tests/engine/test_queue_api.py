@@ -58,7 +58,7 @@ def call(found, method, query=None, body=None):
 def test_queue_add_sets_tracker_status(machine):
     machine.tracker.add(1, status="backlog")
     machine.tracker.add(2, status="backlog")
-    found = machine.daemon()
+    found = machine.core()
     status, body, _ = call(found, "POST", body={"ref": "demo#1"})
     assert status == 200 and body["mode"] and "order" in body
     machine.tracker.epic_tasks = lambda n: [] if n == 1 else [1]       # task 2 is an epic
@@ -68,7 +68,7 @@ def test_queue_add_sets_tracker_status(machine):
 
 def test_queue_remove_sets_backlog(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     status, body, _ = call(found, "DELETE", query={"ref": "demo#1"})
     assert status == 200 and machine.tracker.sets == [("backlog", 1)]
 
@@ -76,12 +76,12 @@ def test_queue_remove_sets_backlog(machine):
 def test_remove_without_backlog_status_409(machine):
     machine.tracker.mapped = ("queue",)
     machine.tracker.add(1)
-    status, body, _ = call(machine.daemon(), "DELETE", query={"ref": "demo#1"})
+    status, body, _ = call(machine.core(), "DELETE", query={"ref": "demo#1"})
     assert status == 409 and "repositories.<name>.statuses.backlog" in body["error"]
 
 
 def test_bad_input_and_unknown_repository(machine):
-    found = machine.daemon()
+    found = machine.core()
     assert call(found, "POST", body={"ref": "nonsense"})[0] == 400
     assert call(found, "POST", body={"ref": "nope#1"})[0] == 404
     assert call(found, "DELETE", query={})[0] == 400

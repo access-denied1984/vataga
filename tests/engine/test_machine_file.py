@@ -53,7 +53,7 @@ def put(found, change):
 
 def test_put_queue_changes_only_that_key(tmp_path, monkeypatch):
     machine = machine_with(tmp_path, monkeypatch)
-    found = machine.daemon()
+    found = machine.core()
     machine.tracker.add(1)
     before = machine.engine_file.read_text()
     status, body, server = put(found, {"mode": "pause"})
@@ -102,7 +102,7 @@ def test_edit_during_window_retries(tmp_path, monkeypatch):
 
 def test_busy_after_retries(tmp_path, monkeypatch):
     machine = machine_with(tmp_path, monkeypatch)
-    found = machine.daemon()
+    found = machine.core()
     real, count = machine_file.read, []
 
     def read(path):
@@ -140,7 +140,7 @@ def test_two_api_updates_both_kept(tmp_path):
 
 def test_queue_event_after_commit(tmp_path, monkeypatch):
     machine = machine_with(tmp_path, monkeypatch)
-    found = machine.daemon()
+    found = machine.core()
     server = api.Server(found, found.loaded, log=events.Log(found.state, 100))
     seen = []
     real = server.events.append
@@ -357,7 +357,7 @@ def test_put_queue_and_setup_edit_dotted_and_inline_definitions(tmp_path, monkey
 def test_put_queue_inside_array_of_tables_is_409(tmp_path, monkeypatch, capsys):
     from vataga import cli
     machine = machine_with(tmp_path, monkeypatch, queue="")
-    found = machine.daemon()
+    found = machine.core()
     machine.engine_file.write_text("[[queue]]\nparallel = 1\n")
     status, body, _ = put(found, {"parallel": 4})
     assert status == 409 and body == {"error": "edit queue.parallel in engine.toml by hand"}

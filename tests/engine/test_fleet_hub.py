@@ -73,12 +73,12 @@ def test_a_role_without_a_model_is_held(machine, monkeypatch):
 
 
 def test_the_hub_discovers_and_notifies(machine):
-    found = machine.daemon()
+    found = machine.core()
     assert found.fleet.discovers(REPOSITORY) and found.fleet.notifies()
 
 
 def test_start_makes_its_row_and_term(machine):
-    found = machine.daemon()
+    found = machine.core()
     found.fleet.start(found)
     assert store.machines(machine.state)["alpha"].hub
     assert store.term(machine.state) == (1, "alpha")
@@ -86,7 +86,7 @@ def test_start_makes_its_row_and_term(machine):
 
 def test_start_keeps_the_term_it_finds(machine):
     store.set_term(machine.state, 4, "gamma", "https://gamma.example")
-    found = machine.daemon()
+    found = machine.core()
     found.fleet.start(found)
     assert store.term(machine.state) == (4, "gamma")
 
@@ -415,14 +415,14 @@ def turned(found):
 
 
 def test_a_problem_of_a_runner_is_answered_by_the_hub(machine):
-    found = machine.daemon()
+    found = machine.core()
     FakeRunner(machine).poll([problem_row(machine)])
 
     assert turned(found) == [problem_row(machine)]
 
 
 def test_a_service_account_is_one_row_for_all_machines_and_the_other_kinds_name_their_machine(machine):
-    found = machine.daemon()
+    found = machine.core()
     other = f"{REPOSITORY}#2"
     disk = problem_row(machine, key="disk", kind="machine", name="disk", reason="full", waiting=[])
     FakeRunner(machine).poll([problem_row(machine), disk | {"waiting": [REF]}])
@@ -435,7 +435,7 @@ def test_a_service_account_is_one_row_for_all_machines_and_the_other_kinds_name_
 
 def test_the_hub_applies_its_show_to_a_problem_of_a_runner(machine):
     machine.set(HUB + '[sources.default]\nshow_login = { queue = 60 }\n')
-    found = machine.daemon()
+    found = machine.core()
     FakeRunner(machine).poll([problem_row(machine)])
     assert turned(found) == []
 
@@ -446,7 +446,7 @@ def test_the_hub_applies_its_show_to_a_problem_of_a_runner(machine):
 
 def test_a_runner_that_went_offline_reports_no_problem(machine):
     from vataga.engine.fleet import channel
-    found = machine.daemon()
+    found = machine.core()
     FakeRunner(machine).poll([problem_row(machine)])
     assert turned(found)
 
@@ -467,7 +467,7 @@ def test_a_task_another_machine_holds_waits_for_no_runner_any_more(machine):
 
 
 def test_a_task_another_machine_ran_later_waits_for_no_runner_any_more(machine):
-    found = machine.daemon()
+    found = machine.core()
     FakeRunner(machine).poll([problem_row(machine)])
     journal = Journal(REPOSITORY, 1, replica.root_of(machine.state, "beta"))
     journal.path.parent.mkdir(parents=True)
@@ -483,7 +483,7 @@ def test_a_task_another_machine_ran_later_waits_for_no_runner_any_more(machine):
 @pytest.mark.parametrize("row", [None, "x", {}, {"key": 1}, {"since": "no time"}, {"since": "2026-01-01T00:00:00"},
                                  {"waiting": "x"}, {"waiting": [1]}, {"repair": 1}])
 def test_a_report_that_is_no_problem_is_left_out(machine, row):
-    found = machine.daemon()
+    found = machine.core()
     FakeRunner(machine).poll([problem_row(machine, **row) if isinstance(row, dict) and row else row, problem_row(machine, key="service:other")])
 
     assert [one["key"] for one in turned(found)] == ["service:other"]
@@ -491,7 +491,7 @@ def test_a_report_that_is_no_problem_is_left_out(machine, row):
 
 def test_settings_that_do_not_load_on_a_runner_are_a_row_of_the_inbox_and_anew_after_they_load(machine):
     from vataga.engine import inbox
-    found = machine.daemon()
+    found = machine.core()
     broken = problem_row(machine, key=f"settings:{REPOSITORY}", kind="settings", name=REPOSITORY, reason="no such key", waiting=[])
     beta = FakeRunner(machine)
     beta.poll([broken])

@@ -70,7 +70,7 @@ def test_the_api_lists_and_the_report_make_no_host_call(machine):
 def test_a_restart_serves_the_lists_from_facts_json(machine, tmp_path):
     found, calls = seeded(machine)
     assert (machine.state / "daemon" / "facts.json").exists()
-    again = machine.daemon()                                    # a new daemon: nothing polled yet
+    again = machine.core()                                    # a new daemon: nothing polled yet
     rows = daemon.task_rows(again.loaded, again.engines(), machine.state, again.facts())
     assert [row.title for row in rows] == ["task 1"] and calls == []
     assert [item["ref"] for item in api.ROUTES[("GET", "/api/inbox")](server_of(again), {}, {}, b"")[1]] == [f"{REPOSITORY}#1"]
@@ -78,7 +78,7 @@ def test_a_restart_serves_the_lists_from_facts_json(machine, tmp_path):
 
 def test_a_reference_with_no_stored_read_shows_not_read_yet(machine):
     machine.journal(7).append({"started": "worker", "handle": "a", "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     rows = daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())
     assert [(row.reference, row.step) for row in rows] == [(f"{REPOSITORY}#7", "not read yet")]
 
@@ -143,7 +143,7 @@ def args_of(machine, action):
 
 def test_the_cli_without_a_daemon_prints_from_journals_and_facts_json(machine, monkeypatch, capsys):
     found, calls = seeded(machine)
-    fresh = machine.daemon()                                    # a daemon that polled nothing: what the CLI builds for itself
+    fresh = machine.core()                                    # a daemon that polled nothing: what the CLI builds for itself
     monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: fresh)
     monkeypatch.setattr(run, "connect", machine.connect)        # the inbox connects an engine for each repository with a journal
     for action in ("tasks", "queue", "inbox", "report"):
@@ -161,7 +161,7 @@ def test_the_cli_tasks_output_is_the_same_before_and_after_the_store_upgrade(mac
     monkeypatch.setattr(run, "connect", machine.connect)
 
     def tasks_out():
-        fresh = machine.daemon()
+        fresh = machine.core()
         real = daemon.Daemon
         monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: fresh)
         assert cli.run_engine_lists(args_of(machine, "tasks")) == 0
@@ -216,7 +216,7 @@ def test_a_task_whose_round_ended_and_was_cleaned_up_is_no_row(machine):
     machine.journal(7).append({"step": "merge", "result": "ok", "data": {}})
     machine.journal(7).append({"ended": "merged"})
     machine.journal(7).append({"step": "cleanup", "result": "ok"})
-    found = machine.daemon()
+    found = machine.core()
     assert rows_of(found, machine) == []
     assert [t["ref"] for t in api.ROUTES[("GET", "/api/tasks")](server_of(found), {}, {}, b"")[1]] == [f"{REPOSITORY}#7"]     # it is delivered: a done row
     assert api.ROUTES[("GET", "/api/queue")](server_of(found), {}, {}, b"")[1]["tasks"] == []
@@ -234,7 +234,7 @@ def test_an_ended_task_with_a_new_round_shows_again(machine):
     machine.journal(7).append({"ended": "merged"})
     machine.journal(7).append({"step": "cleanup", "result": "ok"})
     machine.journal(7).append({"started": "worker", "handle": "b", "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     assert [row.reference for row in rows_of(found, machine)] == [f"{REPOSITORY}#7"]
 
 
@@ -254,7 +254,7 @@ def a_week_ago():
 def test_done_rows_this_week(machine):
     delivered(machine, 5)
     machine.journal(6).append({"step": "worker", "result": "done"})        # begun, not delivered
-    found = machine.daemon()
+    found = machine.core()
     rows = daemon.done_rows(found.loaded, machine.state, found.facts(), a_week_ago())
     assert [(row.reference, row.kind, row.state, row.pr) for row in rows] == [(f"{REPOSITORY}#5", "done", "done", "https://pr/5")]
     from datetime import datetime, timedelta, timezone
@@ -362,7 +362,7 @@ def test_a_task_closed_on_the_tracker_and_cleaned_up_is_no_row_in_the_lists(mach
     machine.journal(7).append({"step": "cleanup", "result": "ok"})
     node = store.Node(7, "t", "closed", (), "", 0, 0, ())
     store.save(machine.state, store.Stored(queues={REPOSITORY: store.QueueTree((7,), {7: node}, 0)}))
-    found = machine.daemon()
+    found = machine.core()
     assert rows_of(found, machine) == []
     server = server_of(found)
     assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []

@@ -274,7 +274,7 @@ def test_an_answer_relayed_by_the_hub_says_whether_it_settled(world):
 def test_notice_after_has_a_floor_and_a_shipped_value(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = machine_tests.Machine(tmp_path)
-    assert machine.daemon().value("writes.notice_after") == 900
+    assert machine.core().value("writes.notice_after") == 900
     with pytest.raises(settings.SettingsError):
         settings.validate(machine.machine, "[writes]\nnotice_after = 59\n")
 

@@ -31,7 +31,7 @@ class FakeFleet:
 
 def test_solo_is_default(machine):
     from vataga.engine.fleet.solo import Solo
-    assert isinstance(machine.daemon().fleet, Solo)
+    assert isinstance(machine.core().fleet, Solo)
 
 
 def test_place_is_told_the_local_slots_left_in_the_pass(machine):
@@ -360,7 +360,7 @@ def test_a_remote_only_task_has_a_row(machine):
     from vataga.engine import fleet
     path = put(machine, 'beta', 1, stepped(EARLY))
     fleet.store.save_machine(machine.state, fleet.store.Machine('beta', 'synthetic', EARLY, None))     # never seen: offline
-    found = machine.daemon()
+    found = machine.core()
     assert times(row_map(machine, found)) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
     assert not Journal(REPOSITORY, '1', machine.state).path.exists() and path.exists()
 
@@ -370,18 +370,18 @@ def test_a_moved_task_shows_once_from_the_lease_root(machine):
     put(machine, 'alpha', 1, stepped(LATE))
     put(machine, 'beta', 1, stepped(EARLY))
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'beta', (1, 'beta'))
-    assert times(row_map(machine, machine.daemon())) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
+    assert times(row_map(machine, machine.core())) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
 
 
 def test_an_older_remote_run_does_not_override_the_local_one(machine):
     put(machine, '', 1, stepped(EARLY))
     put(machine, 'beta', 1, stepped(LATE))
-    assert times(row_map(machine, machine.daemon())) == {f'{REPOSITORY}#1': ('', local_time(EARLY))}
+    assert times(row_map(machine, machine.core())) == {f'{REPOSITORY}#1': ('', local_time(EARLY))}
 
 
 def test_a_remote_started_step_is_running_without_asking_the_local_agent(machine, monkeypatch):
     put(machine, 'beta', 1, {'started': 'worker', 'handle': 'far', 'source': 'engine', 'at': EARLY})
-    found = machine.daemon()
+    found = machine.core()
     monkeypatch.setattr(machine.agent, 'poll', lambda handle: pytest.fail('a remote handle polled here'))
     [row] = row_map(machine, found).values()
     assert row.state == 'running'
@@ -409,12 +409,12 @@ def test_rows_write_no_replica_file(machine, monkeypatch):
 def test_a_daemon_with_a_hub_port_uses_the_hub(machine):
     from vataga.engine.fleet.hub import Hub
     machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
-    assert isinstance(machine.daemon().fleet, Hub)
+    assert isinstance(machine.core().fleet, Hub)
 
 
 def test_the_start_scrub_leaves_the_folders_of_a_pulled_repository(machine):
     machine.set('[repositories.other]\nengine = "new"\ntracker = "github:acme/other"\ncore = "pull"\n')
-    found = machine.daemon()
+    found = machine.core()
     found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
     Journal('other', 1, machine.state).append({'started': 'worker', 'handle': 'pulled-run', 'source': 'engine'})
     machine.agent.pending = ['pulled-run', 'left-over']
