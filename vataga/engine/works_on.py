@@ -89,10 +89,11 @@ def title_name(engine, number, title):
 def journal_entries(engine, ref):
     """The entries of `ref` as the listing reads them (`fleet.roots.selected`): this machine's journal, the replica of the machine that holds the task on a
     hub; none for a task whose journal this machine does not have."""
-    from .fleet import roots, store         # the fleet reads the engine's settings
+    from ..dispatch.adapters import hub as leasing       # which reads the engine
+    from .fleet import roots         # the fleet reads the engine's settings
     state = engine.state if engine.state is not None else state_root()
     found = roots.held(state, ref.repository, ref.name())
-    lease = store.leases(state).get(ref.text()) if any(one.machine for one in found) else None
+    lease = leasing.holder(state, engine.loaded, ref.text()) if any(one.machine for one in found) else None
     source = roots.selected(state, ref.text(), found, lease, machine_name(engine.loaded))
     return roots.journal_of(source).read() if source is not None else []
 

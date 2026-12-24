@@ -601,3 +601,63 @@ def test_the_row_of_a_problem_one_task_waits_for_says_so_of_one_task(tmp_path):
 
     [item] = inbox.problem_items(tmp_path, "inbox")
     assert "github: 1 task waits" in repr(item)
+
+
+# ---- a problem's row is answered on a hub that relays the questions of its runners
+
+def shown_problem(state):
+    from vataga.engine import inbox
+
+    wait(state, "demo#1")
+    show(state, 3600)
+    [item] = inbox.problem_items(state, "inbox")
+    return item.qid
+
+
+def test_a_tap_of_seen_answers_the_problem(tmp_path):
+    from vataga.engine import inbox
+    from vataga.engine.daemon import Daemon
+
+    daemon = SimpleNamespace(state=tmp_path, inbox_changed=False)
+
+    assert Daemon.answer_tap(daemon, shown_problem(tmp_path), "e:seen", "owner") == "ok"
+    assert inbox.problem_items(tmp_path, "inbox") == []
+
+
+def test_the_apis_answer_of_seen_answers_the_problem(tmp_path):
+    from vataga.engine import api, inbox
+
+    server = SimpleNamespace(daemon=SimpleNamespace(state=tmp_path, inbox_changed=False))
+    body = json.dumps({"qid": shown_problem(tmp_path), "option": "seen"}).encode()
+
+    assert api.post_answer(server, {}, {}, body) == (200, {"ok": True})
+    assert inbox.problem_items(tmp_path, "inbox") == []
+
+
+def test_a_runner_steps_one_of_its_held_tasks_that_wait_for_a_service(tmp_path):
+    from vataga.dispatch.adapters.serve import Core
+    from vataga.dispatch.adapters.store import Store
+    from vataga.dispatch.application import ready
+    from vataga.dispatch.domain.lease import Executor, Lease
+
+    store = Store(tmp_path / "core.db", 60)
+    executor = Executor("m", 1)
+    for reference in ("demo#1", "demo#2", "demo#3"):
+        ready.record_event(store, "changed", "demo", reference, {}, 100.0)
+        with store.transaction() as tx:
+            tx.put_lease(Lease(reference, executor, (1, "m", 1), 100.0, 900.0))
+    wait(tmp_path, "demo#1")
+    wait(tmp_path, "demo#2")
+    started, flights = [], {}
+
+    def start(lease, now):
+        started.append(lease.reference)
+        flights[lease.reference] = None
+
+    core = SimpleNamespace(store=store, executor=executor, flights=flights, unreported={}, held_slots=lambda: 0, value=lambda key: 3,
+                           unheld_rank=list, start_step=start, remote=lambda what, body: (200, {}), as_executor=lambda: {})
+
+    Core.dispatch_leased(core, {"demo": 3}, problems.open_problems(tmp_path), 200.0)
+
+    assert sorted(started) == ["demo#1", "demo#3"]
+    store.close()

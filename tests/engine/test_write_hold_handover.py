@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import held_leases
 from tests.engine.test_fleet_writers import APP, LEASE_TERM, REF, Moving, clean, handoff     # noqa: F401 (`clean` is autouse)
 from tests.engine.test_write_ledger import REFERENCE, REPOSITORY, kinds, op
 from vataga.engine.fleet import channel, runner as runner_, store, writers
@@ -149,7 +150,7 @@ def ack(moving, name, row=ROW, **body):
 
 def test_every_hold_reaches_the_new_writer_before_the_table_and_the_handoff_move(tmp_path):
     moving = moving_with_holds(tmp_path, "alpha", "beta", KEY, ("loss-2", "delta", "e2"))
-    store.grant(moving.state, REF, "gamma", LEASE_TERM)
+    held_leases.hold(moving.state, REF, "gamma", LEASE_TERM)
     moving.tick()
     assert moving.writer() == "alpha" and moving.waiting().startswith("handoff waiting: writer beta has not acknowledged")
     assert [(args["incident"], args["open"]) for args in hold_commands(moving, "beta")] == [("loss-1", [])]
@@ -167,7 +168,7 @@ def test_every_hold_reaches_the_new_writer_before_the_table_and_the_handoff_move
 
 def test_holds_installed_before_the_handover_are_all_carried_to_the_hub(tmp_path):
     moving = Moving(tmp_path, "beta", "alpha")
-    store.grant(moving.state, REF, "gamma", LEASE_TERM)
+    held_leases.hold(moving.state, REF, "gamma", LEASE_TERM)
     moving.tick()
     moving.answer("handed", holds=[ROW, {**ROW, "incident": "loss-2", "open": ["a", "b"]}])
     moving.tick()

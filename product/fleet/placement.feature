@@ -4,7 +4,7 @@ Feature: A machine takes its tasks
 
   Rule: A machine that is on for a repository takes its task itself
 
-    @target @task-1297
+    @task-1297
     Scenario: Placement
       Given the hub and the runner beta are on for a repository
       And the settings of the repository say core = "pull"
@@ -15,14 +15,14 @@ Feature: A machine takes its tasks
       And a repository only the hub is on for keeps its task on the hub
       And a runner with no model for a role is named as the reason the task waits
 
-    @target @task-1297
+    @task-1297
     Scenario: A repository that is not pulled has no runner
       Given the hub's settings have the runner beta on for the repository app
       And they do not say core = "pull" for app
       When the hub loads its settings
       Then they are refused with "repositories.app.on: a runner takes tasks only of a repository that says core = \"pull\""
 
-    @target @task-1297
+    @task-1297
     Scenario: A task cannot be moved to another machine by hand
       Given the hub and the runner beta are on for a repository
       And beta holds the lease of a task
@@ -32,7 +32,7 @@ Feature: A machine takes its tasks
 
   Rule: The hub keeps a task for the machine of `prefer`
 
-    @target @task-1297
+    @task-1297
     Scenario: The hub refuses another machine while the preferred one is free
       Given the hub and the runner beta are on for a pulled repository that prefers beta
       And beta has a free slot
@@ -40,7 +40,7 @@ Feature: A machine takes its tasks
       Then the hub's executor is given nothing
       And beta takes the task under a lease when it asks
 
-    @target @task-1297
+    @task-1297
     Scenario Outline: A preferred machine that cannot take the task does not hold it
       Given the hub and the runner beta are on for a pulled repository that prefers beta
       And beta <cannot>

@@ -62,12 +62,11 @@ def start_with_pull_request(scene, number=1, titles=None):
     work_until_pull_request(scene.ctx, number)
 
 
-def replicate(source, hub, machine, reference):
-    """Carry the journals of `source` to the hub as the fleet does: `machine` holds the lease of `reference`, and its pending batches go through the hub's poll
+def replicate(source, hub, machine):
+    """Carry the journals of `source` to the hub as the fleet does: the pending batches of `machine` go through the hub's poll
     until the hub has acknowledged them all (the runner keeps the offsets the acknowledgements give)."""
     state, held = source.folder / "state", hub.folder / "state"
     store.save_machine(held, store.Machine(machine, "synthetic", store.now_text(), None))
-    store.grant(held, reference, machine, (1, hub.loaded.value("machine.name")))
     server = SimpleNamespace(state=held, loaded=hub.loaded, clock=time.time, daemon=SimpleNamespace(log=lambda line: None), hub_port=5)
     headers = {":machine": machine, ":machine_sha256": "synthetic"}
     for _ in range(20):
@@ -185,7 +184,7 @@ def _beta_reads(scene):
 def _hub_reads(scene):
     """The hub holds alpha's journal of task 1 as the poll carried it, and reads task 1's branch from that replica (task 1 is leased to alpha)."""
     scene.ctx = serve(scene.tmp / "hub", world=scene.ctx.world, name="hub", hub=True)
-    replicate(scene.alpha, scene.ctx, "alpha", REFERENCE_OF_1)
+    replicate(scene.alpha, scene.ctx, "alpha")
     assert branch_step(scene, 1, scene.alpha) == [e for e in Journal(REPOSITORY, "1", replica.root_of(scene.ctx.folder / "state", "alpha")).read()
                                                   if e.get("step") == "branch" and e.get("result") == "ok"][-1]["data"]
     scene.ctx.world.queued = [2]

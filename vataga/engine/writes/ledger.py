@@ -253,6 +253,12 @@ def fence(state, repository, reference, generation) -> None:
         ledger.raise_fence(reference, tuple(generation))
 
 
+def fence_of(state, repository, reference) -> tuple[int, str, int] | None:
+    """The generation below which the writes of `reference` are refused; None when none was recorded here."""
+    with _locked(state, repository) as ledger:
+        return None if ledger is None else ledger.fences.get(reference)
+
+
 def open_ops(state, repository) -> list[OpenOp]:
     """The operations granted and not settled, in the order of their grants."""
     with _locked(state, repository) as ledger:

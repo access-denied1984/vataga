@@ -14,6 +14,7 @@ from typing import Callable
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready
 
 NO_GENERATION: Generation = (0, "", 0)
+HELD_SLOTS = "held_slots"       # the `meta` key: the slots the core holds, for the process that reports the machine's free ones
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ready   (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, reason TEXT NOT NULL,

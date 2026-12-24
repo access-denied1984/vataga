@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import held_leases
 from tests.engine.conftest import problems
 from tests.engine.test_fleet_runner import TOKEN as RUNNER_TOKEN, World as RunnerWorld
 from tests.ports import free_port
@@ -46,7 +47,7 @@ def repository(extra="", name=APP):
 
 def hub_text(folder, extra="", port=0):
     return (f'[machine]\nname = "alpha"\n[api]\ntoken_file = "{folder / "api.token"}"\n[hub]\nport = {port}\npoll_wait = 1\n'
-            + repository(extra))
+            + repository(f'core = "pull"\n{extra}'))
 
 
 def runner_text(folder, url):
@@ -82,11 +83,12 @@ class World:
         self.url = f"http://127.0.0.1:{self.server.hub_port}"
         self.loaded = load_runner(self.folder, self.url)
         (self.folder / "hub-token").write_text(TOKEN + "\n")
-        self.logs = []
+        self.logs, self.grants = [], 0
 
     def lease(self, reference=REF, machine="beta"):
-        lease = store.grant(self.state, reference, machine, LEASE_TERM)
-        return store.generation(lease)
+        """A new grant of the task's lease to `machine`; its generation."""
+        self.grants += 1
+        return held_leases.hold(self.state, reference, machine, LEASE_TERM, self.grants)
 
     def writer(self, loaded=None):
         link = remote_writer.Link(loaded or self.loaded, self.runner_state, log=self.logs.append)
@@ -184,7 +186,6 @@ def test_held_and_refused_answers_of_the_ledger_reach_the_runner(world):
 
 def test_a_superseded_generation_is_refused(world):
     old = world.lease()
-    store.drop_lease(world.state, REF)
     new = world.lease()
     assert new != old
     writer = world.writer()
@@ -387,14 +388,9 @@ def test_a_hub_that_is_not_the_writer_holds_its_own_writes(monkeypatch, tmp_path
     assert ledger.open_ops(state_home, APP) == []
 
 
-def save_lease(state, row):
-    (state / "fleet").mkdir(parents=True, exist_ok=True)
-    (state / "fleet" / runner_.STATE_FILE).write_text(json.dumps({"leases": {REF: row}}))
-
-
 def test_a_runners_engine_writes_through_the_hub_at_its_leases_generation(world, monkeypatch, state_home, capsys):
-    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
-    save_lease(state_home, {"id": lease.id, "seq": lease.seq, "term": list(lease.term)})
+    held_leases.hold(state_home, REF, "beta", LEASE_TERM, world.grants + 1)
+    world.lease()
     tracker = Tracker()
     engine = connected(monkeypatch, world.loaded, tracker)
     assert isinstance(writer_used(engine), remote_writer.HubWriter)
@@ -798,13 +794,13 @@ def handoff(to):
 
 def test_the_hubs_ledger_is_handed_to_another_machine(tmp_path):
     moving = Moving(tmp_path, "alpha", "beta")
-    lease = store.grant(moving.state, REF, "gamma", LEASE_TERM)
-    store.grant(moving.state, "owner/other#1", "gamma", LEASE_TERM)
+    generation = held_leases.hold(moving.state, REF, "gamma", LEASE_TERM)
+    held_leases.hold(moving.state, "owner/other#1", "gamma", LEASE_TERM)
     moving.tick()
     assert moving.writer() == "beta" and moving.waiting() is None and moving.cache == {}
     assert ledger.handed_over(moving.state, APP) == "beta"
     assert moving.commands() == [handoff("beta"), ("fence", {"repository": APP, "reference": REF,
-                                                             "generation": list(store.generation(lease))})]
+                                                             "generation": list(generation)})]
     moving.tick()
     assert len(moving.commands()) == 2
 
@@ -857,7 +853,7 @@ def test_nothing_is_handed_over_with_a_machine_that_has_not_joined(tmp_path, old
 @pytest.mark.parametrize("result", ["handed", "already"])
 def test_a_crash_before_the_table_changes_is_completed_at_the_next_tick(tmp_path, monkeypatch, result):
     moving = Moving(tmp_path, "beta", "alpha")
-    store.grant(moving.state, REF, "gamma", LEASE_TERM)
+    held_leases.hold(moving.state, REF, "gamma", LEASE_TERM)
     moving.tick()
     moving.answer(result)
     real = writers.move
@@ -922,7 +918,6 @@ def test_an_old_writer_that_does_not_know_the_command_lets_the_setting_move_agai
 
 def test_the_hubs_tick_hands_writers_over(tmp_path, monkeypatch):
     moving = Moving(tmp_path, "alpha", "beta")
-    monkeypatch.setattr(hub_.lease_lifecycle, "reconcile", lambda *args: None)
     moving.hub.tick(SimpleNamespace(loaded=moving.loaded, cache={}, log=moving.logs.append))
     assert moving.writer() == "beta"
 
@@ -958,20 +953,10 @@ def test_a_malformed_handoff_is_refused(tmp_path, args):
     assert not (tmp_path / "state" / "writes").exists()
 
 
-def test_a_step_begun_before_the_lease_writes_at_the_lease_the_runner_holds_now(world):
+def test_a_write_begun_without_a_lease_is_admitted_at_the_lease_the_runner_holds_now(world):
     writer = world.writer()
-    early = writer.admit(op((0, "", 0)), REF)              # begun on the fallback, the hub has not leased it yet
+    early = writer.admit(op((0, "", 0)), REF)              # the hub has not leased the task yet
     assert isinstance(early, ledger.Held)
-    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
-    store.folder(world.runner_state).mkdir(parents=True, exist_ok=True)
-    store.write(store.folder(world.runner_state), runner_.STATE_FILE,
-                {"leases": {REF: {"id": lease.id, "seq": lease.seq, "term": list(lease.term)}}})
+    world.lease()
+    held_leases.hold(world.runner_state, REF, "beta", LEASE_TERM, world.grants)
     assert writer.admit(op((0, "", 0)), REF) == ledger.Granted("1" * 32)
-
-
-def test_the_poll_answer_names_the_leases_of_the_machine(world):
-    lease = store.grant(world.state, REF, "beta", LEASE_TERM)
-    store.grant(world.state, "owner/app#2", "gamma", LEASE_TERM)
-    row = store.machines(world.state)["beta"]
-    found = channel.answer(world.state, world.server.loaded, row, {}, routes.moment(SimpleNamespace(clock=time.time)), None)
-    assert found["leases"] == {REF: {"id": lease.id, "seq": lease.seq, "term": [1, "alpha"]}}
