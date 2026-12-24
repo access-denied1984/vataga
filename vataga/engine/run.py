@@ -52,10 +52,11 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..dispatch.application import failures
 from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
-from .agent import FAILED, FINISHED, UNKNOWN, AgentError
+from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
@@ -64,7 +65,7 @@ from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
-from . import outcomes, pin, plan_steps, vocabulary, surfaces, take
+from . import interpret, outcomes, pin, plan_steps, vocabulary, surfaces, take
 from .vocabulary import APPROVAL, APPROVALS
 from .pin import PinnedJournal
 from . import holds as holds_module
@@ -75,7 +76,7 @@ from .per import PER, entry_value, recorded_value, resolution_name, resolutions
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
-from .ports import KeepFailed, LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
+from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
 from ..intake.domain.budget import RateLimited, busy_text
@@ -3638,13 +3639,57 @@ def read(engine, ref, entries=None):
 
 
 def retries_of(engine, ref, entries):
-    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries` in the scheme of the round of `entries` (its
-    pin, as the facts of the conditions read it; no question is written here)."""
+    """Whether a `failed` result of a step of `ref` is a failure: its node is tagged `retries` in the scheme of the round of `entries`."""
+    flow = round_flow(engine, ref, entries)
+    return lambda step: "retries" in flow.tags(step)
+
+
+def round_flow(engine, ref, entries):
+    """The `Flow` of the round of `entries`: on its pin, as the facts of the conditions read it; no question is written here."""
     flow = workflow_of(engine, ref)
     found = pin.pin_of(entries)
     if engine.workflow is None and isinstance(flow, SchemeFlow) and found is not None and pin.refusal(found) is None:
         flow = SchemeFlow(pin.pinned_scheme(ref.workflow, found), flow.live, True)
-    return lambda step: "retries" in flow.tags(step)
+    return flow
+
+
+def waits_out_failures(engine, ref, entries):
+    """Whether the scheme of the round says what a failing step leads to: the daemon and the core then ask no `gave up`."""
+    flow = round_flow(engine, ref, entries)
+    return isinstance(flow, SchemeFlow) and interpret.waits_out_failures(flow.scheme)
+
+
+def a_run_goes_on(engine, entries):
+    """Whether a process started for the reference still runs."""
+    return any((command_runner(engine) if runs_of(entries, item["step"], item["handle"]) == "command" else engine.agent)
+               .poll(item["handle"]) == RUNNING for item in running_handles(entries))
+
+
+def held_for_repair(engine, journal, entries, flow):
+    """The `Outcome` of a task an interrupt holds because of its failures, decided before the facts of the task are read and before a
+    started step is recovered; None when nothing holds it or a run of it still goes on. The branch is given back, as at any holding wait."""
+    now = engine.now()
+    facts = Facts(None, None, "", None, "", False, engine_commit=engine.commit, now=now.isoformat())
+    node = interpret.held_by_journal(flow.scheme, facts, entries, flow.live)
+    if node is None or a_run_goes_on(engine, entries):
+        return None
+    record_repair(engine, journal, entries, flow)
+    taken = next((e for e in reversed(entries) if e.get("run") in (TAKEN, RELEASED)), None)
+    if taken and taken["run"] == TAKEN:
+        journal.append({"branch": taken["branch"], "run": RELEASED, "source": "engine"})
+    due = now.timestamp() + node.recheck if node.recheck else None
+    return Outcome(Wait(node.id), None, "a step keeps failing: the task is tried again later", retry_at=due)
+
+
+def record_repair(engine, journal, entries, flow):
+    """The one entry `repair` of a task that comes to wait for repair: its step, the cause and the key it shares with others."""
+    retries = lambda step: "retries" in flow.tags(step)
+    found = failures.last(entries, retries)
+    if found is None or failures.waiting(entries, retries) is not None:
+        return
+    entry, step, cause = found
+    journal.append({"repair": step, "cause": cause, "key": failures.key(entry, step, cause), **({"engine": engine.commit} if engine.commit else {}),
+                    "source": "engine"})
 
 
 def setup_command(engine):
@@ -3803,6 +3848,8 @@ def step_of(engine, ref):
             journal = PinnedJournal(journal, lambda: workflow.scheme)
         if engine.workflow is None and entries and (why := refs.idle(engine.loaded, engine.repository, ref, entries)):
             return Outcome(Wait(why), None, "nothing is started or stepped on it")
+        if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, entries, workflow)) is not None:
+            return held
         entries = journal_target(engine, ref, journal, entries)
         facts = read(engine, ref, entries)
         ctx = Ctx(engine, ref, journal, entries, facts, workflow)
