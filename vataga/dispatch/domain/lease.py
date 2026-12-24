@@ -1,6 +1,6 @@
 """The rules of a lease: who may hold a task, and for how long."""
 from dataclasses import dataclass, replace
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 Generation = tuple[int, str, int]       # NO_GENERATION off a hub; else (term number, term name, seq)
 
@@ -45,6 +45,23 @@ class Lost(NamedTuple):
 def continues(held: Executor, executor: Executor) -> bool:
     """The executor is the holder, or a later epoch of the holder's machine (its core started again)."""
     return held.machine == executor.machine and held.epoch <= executor.epoch
+
+
+def kept_for(prefer: list[str], asker: str, free: Callable[[str], bool]) -> str | None:
+    """The machine a ready task is kept for: the first of `prefer` ahead of the asker that is free; None when the asker may take it."""
+    ahead = prefer[:prefer.index(asker)] if asker in prefer else prefer
+    return next((name for name in ahead if free(name)), None)
+
+
+def call_timeout(request_timeout: int, ttls: list[int]) -> float:
+    """How long a runner waits for one call of its hub. A hub that stalls holds a turn for at most three calls (`done`, whose first
+    failure ends the reports, `renew`, `take`): a quarter of the shortest lease, under the third after which it is renewed."""
+    return min(request_timeout, min(ttls) / 12)
+
+
+def inherit(held: Lease, executor: Executor) -> Lease:
+    """A runner's later epoch holds its earlier lease on, to the same end: only its hub extends a lease."""
+    return replace(held, executor=executor)
 
 
 def take(reference: str, held: Lease | None, executor: Executor, now: float, ttl: int, generation: Generation) -> Taken | Busy:

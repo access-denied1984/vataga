@@ -15,7 +15,7 @@ def machines(tmp_path):
     alpha.world.titles[1] = "A title that says something else entirely"
     beta = serve(tmp_path / "beta", world=alpha.world, name="beta")
     hub = serve(tmp_path / "hub", world=alpha.world, name="hub", hub=True)
-    steps.replicate(alpha, hub, "alpha", REFERENCE)
+    steps.replicate(alpha, hub, "alpha")
     return alpha, beta, hub, named
 
 

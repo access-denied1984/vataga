@@ -784,28 +784,6 @@ def run_machine_settings(args):
     return 0
 
 
-def run_machine_move(args):
-    """`machine move <ref> <machine> [--yes]`: move a leased task to another machine, which starts it at once (the local daemon, a
-    hub, answers). It prints the commits the task's worktree holds that the remote has not (they stay on the old machine) and
-    moves only with `--yes`, naming that count to the hub, which refuses when it changed."""
-    from urllib.parse import quote
-    from .engine import api, settings
-    try:
-        loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True)
-        ahead = api.ask_local(loaded, f"/api/task?ref={quote(args.ref, safe='')}").get("ahead")
-        count = 0 if ahead is None else ahead["count"]
-        print(f"{args.ref} has {count} commit(s) not on the remote{'' if ahead is None else ' as of ' + ahead['as_of']}; they stay on the old machine.")
-        if not args.yes:
-            print("machine: nothing moved; run again with --yes to move it", file=sys.stderr)
-            return 1
-        answer = api.ask_local(loaded, "/api/task/move", {"ref": args.ref, "machine": args.name, "ahead_seen": count})
-    except (settings.SettingsError, OSError) as error:
-        print(f"machine: {error}", file=sys.stderr)
-        return 1
-    print(f"{args.ref} moved to {answer['lease']['machine']} (lease {answer['lease']['seq']})")
-    return 0
-
-
 def run_engine_open(args):
     """`engine open`: the standalone window, the default browser at the local listener with the token in the fragment."""
     from .engine import api, settings
@@ -1247,10 +1225,6 @@ def run(argv=None):
     machine_switch.add_argument("name", help="the machine")
     machine_switch.add_argument("repository")
     machine_switch.add_argument("state", choices=["on", "off"])
-    machine_move = machine_actions.add_parser("move", help="move a leased task to another machine, which starts it at once (the local daemon, a hub, answers)")
-    machine_move.add_argument("ref", help="<repository>#<task>")
-    machine_move.add_argument("name", metavar="machine", help="the machine to take the task")
-    machine_move.add_argument("--yes", action="store_true", help="move after seeing the commits that stay behind")
     machine_update = machine_actions.add_parser("update", help="have a machine install the hub's commit, when its checks passed (the local daemon, a hub, answers)")
     machine_update.add_argument("name", metavar="machine")
     machine_settings = machine_actions.add_parser("settings", help="a machine's own settings: show, set <key>=<value> ..., reset <key> ... (the local daemon, a hub, answers)")
@@ -1269,7 +1243,7 @@ def run(argv=None):
     if args.command == "engine":
         return run_engine_command(args)
     if args.command == "machine":
-        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "move": run_machine_move, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
+        return {"join": run_machine_join, "list": run_machine_list, "switch": run_machine_switch, "update": run_machine_update, "settings": run_machine_settings}[args.machine_action](args)
     if args.command == "hub":
         return {"promote": run_hub_promote, "status": run_hub_status}[args.hub_action](args)
     if args.command == "hook":

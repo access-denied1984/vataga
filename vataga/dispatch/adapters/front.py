@@ -6,7 +6,7 @@ The core's store is SQLite in WAL mode, so another process writes an event into 
 import time
 from pathlib import Path
 
-from vataga.dispatch.adapters.store import Store
+from vataga.dispatch.adapters.store import HELD_SLOTS, Store
 from vataga.dispatch.application.ready import record_event
 from vataga.dispatch.application.rows import rows
 from vataga.engine import settings, trackers
@@ -27,6 +27,17 @@ def is_pulled(loaded, repository: str) -> bool:
 
 def opened(state, loaded) -> Store:
     return Store(core_file(state), ttl=loaded.value("lease.ttl"), keep=loaded.value("core.events_keep"))
+
+
+def core_held(state, loaded) -> int:
+    """The slots the core of this machine holds, as it last recorded them (`Core.record_held`); 0 when it has never run."""
+    if not core_file(state).exists():
+        return 0
+    store = opened(state, loaded)
+    try:
+        return int(store.meta(HELD_SLOTS) or 0)
+    finally:
+        store.close()
 
 
 def tell(state, loaded, kind: str, reference: str, body: dict | None = None, now: float | None = None) -> bool:

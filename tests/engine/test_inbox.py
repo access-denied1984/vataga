@@ -2,6 +2,7 @@
 
 The outside is the fakes of test_run.py; the journal is a real one in a temporary folder.
 """
+from tests.engine import held_leases
 from vataga import shipped
 import importlib.util
 import json
@@ -638,7 +639,7 @@ def test_one_ref_and_index_on_two_machines_gives_two_qids_and_the_local_one_is_u
     (local,) = listed(engine)
     to_replica(engine.state, "alpha")
     assert listed(engine) == [local]        # no lease: the local journal is the selected one
-    store.grant(engine.state, REF, "alpha", (1, "alpha"))
+    held_leases.hold(engine.state, REF, "alpha", (1, "alpha"))
     first, second = listed(engine, stored())
     assert first.qid == local.qid and first.machine == ""
     assert (second.qid, second.machine) == (f"{local.qid}~alpha", "alpha")
@@ -648,7 +649,7 @@ def test_a_lease_of_this_machine_selects_no_replica(tmp_path):
     from vataga.engine.fleet import store
     engine = at_worker_question(tmp_path)[2]
     to_replica(engine.state, "alpha")
-    store.grant(engine.state, REF, settings.machine_name(engine.loaded), (1, "hub"))
+    held_leases.hold(engine.state, REF, settings.machine_name(engine.loaded), (1, "hub"))
     assert [item.machine for item in listed(engine)] == [""]
 
 
@@ -656,7 +657,7 @@ def test_one_replica_of_a_reference_is_listed(tmp_path):
     from vataga.engine.fleet import store
     engine, _ = remote_question(tmp_path, "beta", "alpha")
     assert [item.machine for item in listed(engine)] == ["alpha"]       # equal times: the first by name
-    store.grant(engine.state, REF, "beta", (1, "beta"))
+    held_leases.hold(engine.state, REF, "beta", (1, "beta"))
     assert [item.machine for item in listed(engine)] == ["beta"]
 
 

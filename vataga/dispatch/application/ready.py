@@ -4,7 +4,7 @@
 """
 from typing import Iterable
 
-from vataga.dispatch.domain.lease import Lease, Ready
+from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
 from vataga.dispatch.domain.ready import EVENT_KINDS, after
 
 
@@ -55,13 +55,29 @@ def settle(store, lease: Lease, outcome, now: float, running: int = 0, next_pass
     a step that was hung is no longer."""
     found = after(type(outcome.decision).__name__.lower(), outcome.result, outcome.more, outcome.retry_at, outcome.retry, outcome.note, now, running, next_pass)
     with store.transaction() as tx:
-        tx.drop_hung(lease.reference)
-        if found.ended:
-            tx.set_ended(lease.reference, True)
-        if not found.keep:
-            tx.drop_lease(lease.reference)
-        if found.due is not None:
-            tx.put_ready(Ready(lease.reference, lease.reference.rpartition("#")[0], found.reason, now, found.due))
+        _apply(tx, lease.reference, found, now)
+
+
+def report_done(store, executor: Executor, reference: str, generation: Generation, decision: str, result: str | None, more: bool,
+                retry_at: float | None, retry: bool, note: str, now: float, running: int = 0) -> bool:
+    """The outcome of a step another process made under its lease; False, and nothing applied, when the lease is not the executor's any more."""
+    found = after(decision, result, more, retry_at, retry, note, now, running, None)
+    with store.transaction() as tx:
+        held = tx.lease(reference)
+        if held is None or not continues(held.executor, executor) or held.generation != generation:
+            return False
+        _apply(tx, reference, found, now)
+    return True
+
+
+def _apply(tx, reference: str, found, now: float) -> None:
+    tx.drop_hung(reference)
+    if found.ended:
+        tx.set_ended(reference, True)
+    if not found.keep:
+        tx.drop_lease(reference)
+    if found.due is not None:
+        tx.put_ready(Ready(reference, reference.rpartition("#")[0], found.reason, now, found.due))
 
 
 def hang(store, lease: Lease, node: str, now: float) -> None:

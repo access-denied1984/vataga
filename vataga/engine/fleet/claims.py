@@ -20,9 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ContextManager, Literal
 
-from .. import refs
-from ..journal import Journal
-from . import begun, replica, store
+from . import replica, store
 
 NAME = "claims.json"
 VERSION = 1
@@ -53,17 +51,6 @@ class Recorded:
     begun: tuple[tuple[str, int], ...]
     legacy: frozenset[str]
     token_sha256: str
-
-
-@dataclass(frozen=True)
-class ClaimSnapshot:
-    """A machine's claims as `channel.claims` reads them (C5): `proven` and `unverified` split the references of `begun`."""
-    epoch: str | None
-    seq: int
-    begun: tuple[tuple[str, int], ...]
-    proven: frozenset[str]
-    unverified: frozenset[str]
-    legacy: frozenset[str]
 
 
 class InvalidClaims(ValueError):
@@ -287,55 +274,3 @@ def holders(state, reference: str) -> dict[str, int | None]:
             offset = None if offset is None or found[key] is None else max(offset, found[key])
         found[key] = offset
     return found
-
-
-def clear_released(state, reference: str, machine: str) -> None:
-    """The owner gives `reference` to `machine` again: what it reports of it counts from now on."""
-    with admission(state):
-        data = load(state)
-        if reference in data["released"].get(machine, []):
-            data["released"][machine].remove(reference)
-            if not data["released"][machine]:
-                del data["released"][machine]
-            save(state, data)
-
-
-def release(state, reference: str, key: str) -> None:
-    """Drop `reference` from the holder `key`, as `holders` names it. A machine's own key also marks the reference `released`
-    for it: a claim it reports again (it was offline, or its report was in flight) is ignored until it reports none."""
-    with admission(state):
-        data = load(state)
-        changed = False
-        if not key.endswith(REVOKED) and reference not in data["released"].get(key, []):
-            data["released"].setdefault(key, []).append(reference)
-            changed = True
-        for name, row in keyed(data):
-            if name == key and (reference in row["begun"] or reference in row["legacy"]):
-                row["begun"].pop(reference, None)
-                row["legacy"] = [ref for ref in row["legacy"] if ref != reference]
-                changed = True
-        if changed:
-            data["retired_records"] = [row for row in data["retired_records"] if row["begun"] or row["legacy"]]
-            save(state, data)
-
-
-# proof against the replica
-
-def begun_state(daemon, state, machine: str, reference: str,
-                offset: int) -> Literal["begun", "terminal", "incomplete", "invalid"]:
-    """What the replica of `machine` shows of the claim that `reference` had begun at `offset`."""
-    repository = reference.rpartition("#")[0]
-    engine = daemon.engine(repository) if repository in daemon.served() else None
-    if engine is None:
-        return "invalid"
-    try:
-        ref = refs.parse(engine.loaded, reference)
-    except ValueError:
-        return "invalid"
-    try:
-        data = Journal(repository, ref.name(), replica.root_of(state, machine)).path.read_bytes()
-        if offset <= 0 or data[offset - 1:offset] != b"\n":
-            return "incomplete"
-        return "terminal" if begun.begun_end(engine, ref, data) is None else "begun"
-    except (ValueError, OSError, UnicodeError, TypeError):     # TypeError: an entry's value of a wrong type
-        return "incomplete"

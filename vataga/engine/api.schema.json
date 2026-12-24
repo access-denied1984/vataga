@@ -18,11 +18,6 @@
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
       "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
     },
-    "POST /api/task/move": {
-      "200": {"$ref": "#/$defs/moved"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
-      "404": {"$ref": "#/$defs/error"}, "409": {"oneOf": [{"$ref": "#/$defs/error"}, {"$ref": "#/$defs/ahead_changed"}]},
-      "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"}, "503": {"$ref": "#/$defs/error"}
-    },
     "POST /api/task/stop": {
       "200": {"$ref": "#/$defs/ok"}, "202": {"$ref": "#/$defs/relayed"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
       "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"},
@@ -267,15 +262,6 @@
     },
     "error": {"type": "object", "additionalProperties": false, "required": ["error"], "properties": {"error": {"type": "string"}}},
     "ok": {"type": "object", "additionalProperties": false, "required": ["ok"], "properties": {"ok": {"const": true}}},
-    "moved": {
-      "type": "object", "additionalProperties": false, "required": ["ok", "lease"],
-      "properties": {"ok": {"const": true}, "lease": {"type": "object", "additionalProperties": false, "required": ["machine", "seq"],
-                                                       "properties": {"machine": {"type": "string"}, "seq": {"type": "integer"}}}}
-    },
-    "ahead_changed": {
-      "type": "object", "additionalProperties": false, "required": ["error", "ahead", "as_of"],
-      "properties": {"error": {"const": "ahead changed"}, "ahead": {"type": "integer"}, "as_of": {"type": ["string", "null"]}}
-    },
     "rechecked": {"type": "object", "additionalProperties": false, "required": ["ok", "settled"], "properties": {"ok": {"const": true}, "settled": {"type": "boolean"}}},
     "settled": {
       "type": "object", "additionalProperties": false, "required": ["settled"],
@@ -390,8 +376,6 @@
       "type": "object", "additionalProperties": false,
       "required": ["ref", "workflow", "id", "number", "title", "closed", "pr", "step", "history", "row", "pin", "actions", "machine", "runs", "sessions"],
       "properties": {
-        "ahead": {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["count", "as_of"],
-                                               "properties": {"count": {"type": "integer"}, "as_of": {"type": "string"}}}]},
         "ref": {"type": "string"}, "workflow": {"type": "string"}, "id": {"type": "string"}, "number": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "closed": {"type": "boolean"}, "pr": {"type": ["string", "null"]},
         "step": {"type": ["string", "null"]},
