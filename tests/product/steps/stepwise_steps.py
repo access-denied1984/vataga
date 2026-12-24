@@ -170,8 +170,8 @@ def _stepped_until(scene, number):
 @when("the daemon is restarted")
 def _restarted_daemon(scene):
     ctx = scene.ctx
-    ctx.daemon = daemon.Daemon(ctx.folder / "machine.toml", state=ctx.folder / "state", connect=lambda loaded, name: ctx.engine, log=ctx.log.append)
-    ctx.daemon.poll()
+    from tests.product.steps.workflow_steps import drive
+    ctx.daemon = drive(ctx.folder, ctx.engine, ctx.log.append)
 
 
 @when(parsers.parse("the plan of task 1 is changed to {count:d} other steps"))

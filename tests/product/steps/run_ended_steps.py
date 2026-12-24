@@ -70,11 +70,8 @@ def aborted(scene, step="worker"):
 
 
 def daemon_step(scene):
-    """What the daemon does for one pass of task 1: the engine's step, then its own rules for the outcome."""
-    ctx = scene.ctx
-    outcome = run.step(ctx.engine, REF1)
-    ctx.daemon.settle(REFERENCE, outcome)
-    return outcome
+    """What the core does for one pass of task 1: the engine's step, then its own rules for the outcome."""
+    return scene.ctx.daemon.step_once(REFERENCE)
 
 
 # ---- the worker's runs

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from vataga import shipped
 from vataga.dispatch.adapters.store import HELD_SLOTS, NO_GENERATION, Store
-from vataga.dispatch.adapters import front, hub, jobs, remote as hub_link, runs
+from vataga.dispatch.adapters import front, hub, jobs, notices, remote as hub_link, runs
 from vataga.dispatch.adapters.door import Door
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
@@ -161,6 +161,7 @@ class Core:
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
         self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
         self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
+        self.next_holds, self.next_rules_waits, self.holds_closed = 0.0, 0.0, set()
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
 
@@ -296,6 +297,8 @@ class Core:
         self.read_changes(now)
         self.harvest(now)
         self.watch_repairs()
+        self.watch_holds(now)
+        self.watch_rules_waits(now)
         self.show_problems(now)
         self.finish_rounds()
         self.look_at_code(now)
@@ -657,6 +660,7 @@ class Core:
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None and self.may_start(repository)}
         found = problems.open_problems(self.state)
+        self.drop_held(now)
         if self.remote:
             self.dispatch_leased(free, found, now)
             return
@@ -673,6 +677,14 @@ class Core:
             hub.note_waits(state, self.loaded, self.store, free, now)
         for lease in taken:
             self.start_step(lease, now)
+
+    def drop_held(self, now):
+        """A ready task with an open question that holds it is not stepped (`daemon.gave_up`): the answer is an event that makes it ready again."""
+        for item in self.store.ready(now):
+            ref = self.parsed(item.reference) if item.repository in self.pulled else None
+            if ref is not None and daemon.gave_up(Journal(ref.repository, ref.name(), self.state).read()):
+                with self.store.transaction() as tx:
+                    tx.drop_ready(item.reference)
 
     def dispatch_leased(self, free, found, now):
         """A runner steps the ready tasks whose lease it holds and that did not expire, then takes new ones from its hub into the slots left."""
@@ -847,6 +859,81 @@ class Core:
                               lambda text: self.log(text))
         except Exception as error:      # a problem that cannot be written must not stop the core
             self.log(f"core: the problems of the waits for repair were not kept: {error}")
+
+    def tasks(self):
+        """`(reference, ref)` of every journal of the pulled repositories whose task has not ended; no journal is read."""
+        ended = {reference for reference, _repository, _workflow, over in self.store.refs() if over}
+        found = []
+        for repository, name in Journal.all(self.state):
+            if repository not in self.pulled:
+                continue
+            try:
+                ref = refs.of_name(self.loaded_of(repository), repository, name)
+            except ValueError:      # a journal of no workflow of the settings: not the core's
+                continue
+            if ref.text() not in ended:
+                found.append((ref.text(), ref))
+        return found
+
+    def entries_of(self, ref):
+        return Journal(ref.repository, ref.name(), self.state).read()
+
+    def watch_holds(self, now):
+        """While the core serves alone, every `core.watch_interval` seconds: one problem of the store for each provider whose hold tasks wait for
+        (`notices.held_providers`), and the notices of holds an earlier engine left are closed once."""
+        if now < self.next_holds or not front.alone(self.loaded):
+            return
+        self.next_holds = now + self.value("core.watch_interval")
+        state = self.state if self.state is not None else state_root()
+        waits, held, tasks = [], {}, None
+        for repository in sorted(self.pulled):
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            try:
+                if repository not in self.holds_closed:
+                    notices.close_hold_notices(repository, state)
+                    self.holds_closed.add(repository)
+                tasks = self.tasks() if tasks is None else tasks
+                found, models = notices.waits_for_held(engine, state, ((reference, self.entries_of(ref)) for reference, ref in tasks
+                                                                       if ref.repository == repository))
+                waits += found
+                held.update(models)
+            except Exception as error:      # one repository that cannot be read must not stop the problems of the others
+                self.log(f"core: {repository}: the waits for held providers were not read: {error}")
+        try:
+            moment = datetime.fromtimestamp(now, timezone.utc)
+            if notices.held_providers(self.state, self.loaded, waits, held, moment) and self.door is not None:
+                self.door.front.inbox_changed = True
+        except Exception as error:      # a problem that cannot be kept must not stop the queue
+            self.log(f"core: the problems of the held providers were not kept: {error}")
+
+    def watch_rules_waits(self, now):
+        """Every `core.watch_interval` seconds, per pulled repository: the notices of the long waits for the tracker (`notices.RulesWaits`)."""
+        if now < self.next_rules_waits:
+            return
+        self.next_rules_waits = now + self.value("core.watch_interval")
+        state = self.state if self.state is not None else state_root()
+        tasks = self.tasks()
+        live = {reference for reference, _ref in tasks}
+
+        def waits(engine, reference, ref):
+            return run.tracker_waits(self.entries_of(ref))
+
+        watch = notices.RulesWaits(waits, lambda reference: reference not in live, "core", self.value("inbox.answer_wait"),
+                                   lambda text: self.log(f"core: {text}"))
+        for repository in sorted(self.pulled):
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            try:
+                if watch.watch(repository, engine, state, [(reference, ref) for reference, ref in tasks if ref.repository == repository], now) \
+                        and self.door is not None:
+                    self.door.front.inbox_changed = True
+            except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next turn
+                pass
+            except Exception as error:      # a notice that cannot be written must not stop the queue
+                self.log(f"core: {repository}: the notices of the waits for the tracker were not kept: {error}")
 
     def show_problems(self, now):
         """While the core serves alone, mark the places each open problem has reached (`problems.show_by`), which the queue, the inbox and

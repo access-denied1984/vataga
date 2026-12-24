@@ -1,0 +1,145 @@
+"""The core as a step definition drives it: a real `Core` over the scene's machine file and fakes, turned by the test.
+
+`poll` is one discovery pass of every repository, `tick` a turn of the core and one more that harvests what it started. Everything else a
+step asks of it (the views, the answers, the notifications) is the core's front: the object the core's door is, never ticked.
+"""
+import os
+from concurrent.futures import Future
+from datetime import datetime
+from pathlib import Path
+
+from vataga.dispatch.adapters.serve import Core
+from vataga.dispatch.application.ready import record_event
+from vataga.engine import daemon, run, settings
+
+#: the drivers of the scenario, closed when it ends (`conftest.scene`): a hub's core sets a process-wide source of generations
+OPEN = []
+
+
+class Inline:
+    """A pool that runs what it is given at once, on the caller's thread."""
+
+    def submit(self, function, *args, **kwargs):
+        future = Future()
+        try:
+            future.set_result(function(*args, **kwargs))
+        except BaseException as error:
+            future.set_exception(error)
+        return future
+
+    def shutdown(self, wait=True):
+        pass
+
+
+def pull(folder, *repositories):
+    """Say `core = "pull"` of the repositories in the `engine.toml` of `folder`."""
+    file = Path(folder) / "engine.toml"
+    text = file.read_text()
+    for repository in repositories:
+        head = f"[repositories.{repository}]\n"
+        if f'{head}core = "pull"\n' in text:
+            continue
+        text = text.replace(head, head + 'core = "pull"\n') if head in text else text + f'{head}core = "pull"\n'
+    stamp = os.stat(file).st_mtime_ns + 10 ** 9      # a rewrite within one clock tick still shows
+    file.write_text(text)
+    os.utime(file, ns=(stamp, stamp))
+
+
+def _pulled(connect):
+    """`connect` whose engines' settings say the repository is handed over and pulled, as settings read from the scene's file do: a fake engine may hold the
+    shipped ones, by which an answer or a restart would tell the core nothing."""
+    def connected(loaded, repository):
+        engine = connect(loaded, repository)
+        for key, value in (("engine", "new"), ("core", "pull")):
+            path = f"repositories.{repository}.{key}"
+            engine.loaded.values[path] = (value, settings.MACHINE)
+            engine.loaded.segments[path] = ("repositories", repository, key)
+        return engine
+    return connected
+
+
+class CoreDriver:
+    #: what a step sets that the core's front reads
+    FRONT = ("notifier", "tapped", "inbox_changed", "stats")
+
+    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step):
+        self.__dict__["_time"] = None
+        connect = _pulled(connect)
+        core = Core(machine_file, state=state, connect=connect, step=step, pool=Inline(), log=log, clock=self._now,
+                    load=self._load)
+        front = daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool, load=self._load)
+        self.__dict__.update(core=core, front=front)
+        core.start()
+        # a step definition changes the world and asks at once: the sources are read directly, by engines connected anew
+        core.intake, core.cache = None, {}
+        OPEN.append(self)
+
+    def _load(self, *args, **kwargs):
+        return settings.load(*args, **{"shipped": daemon.shipped.DIR, "others_stop": True, **kwargs})
+
+    def _now(self):
+        import time
+        return self._time() if self._time else time.time()
+
+    def __getattr__(self, name):
+        return getattr(self.front, name)
+
+    def __setattr__(self, name, value):
+        if name == "clock":
+            self.__dict__["_time"] = value
+        elif name == "now" or name in self.FRONT:
+            setattr(self.front, name, value)
+        else:
+            raise AttributeError(f"a step sets {name}, which the core's driver does not know")
+
+    # -- the turns
+
+    def reload(self, force=False):
+        self.front.reload(force)
+        self.core.next_look, self.core.seen = 0.0, None
+        self.core.look_at_settings(self._now())
+
+    def poll(self):
+        """One discovery pass of every repository, whenever the last one was."""
+        self.front.inbox_changed = True
+        self.core.next_pass.clear()
+        self.core.run_passes(self._now())
+        self.core.run_passes(self._now())
+
+    def tick(self):
+        self.core.next_holds = self.core.next_rules_waits = 0.0        # a turn of a test looks at them, whenever the last one did
+        self.core.tick()
+        self.core.tick()
+        self.front.connect_notifier()       # as the core's door does at each turn
+        self.front.inbox_changed = True      # its watcher of the journals says so
+        self.front.notify_owner()
+
+    def step_once(self, reference):
+        """The task is ready: the core takes it, runs one step and applies its outcome, which is returned."""
+        now = self._now()
+        record_event(self.core.store, "retry", reference.rpartition("#")[0], reference, {}, now)
+        self.core.dispatch(now)
+        outcome = self.core.flights[reference].future.result()
+        self.core.harvest(now)
+        return outcome
+
+    # -- what a step asks of the core
+
+    @property
+    def busy(self):
+        return {reference: flight.future for reference, flight in self.core.flights.items()}
+
+    @property
+    def flying(self):
+        return self.core.flying
+
+    def held_slots(self):
+        return self.core.held_slots()
+
+    def close(self):
+        self.core.shutdown()
+
+
+def close_all():
+    while OPEN:
+        OPEN.pop().close()

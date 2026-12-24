@@ -1,14 +1,16 @@
 """The notice of a long wait for the tracker: `run.active_wait` says which wait of a reference is in force,
-`Daemon.watch_rules_waits` opens and closes the notice in journal 0."""
+`Core.watch_rules_waits` opens and closes the notice in journal 0."""
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
+from tests.product import core_driver
+from tests.product.core_driver import CoreDriver
 from tests.product.steps.workflow_steps import serve
 from tests.product.world import REPOSITORY
 from vataga import shipped
-from vataga.engine import application, refs, run, settings
+from vataga.engine import application, run, settings
 from vataga.engine.journal import Journal
 
 WAIT = {"waiting": "worker", "waiting_for": "tracker_read", "reason": "the tracker cannot read #13", "source": "engine"}
@@ -57,7 +59,8 @@ def test_the_same_wait_again_is_not_written_so_it_keeps_the_time_it_began(tmp_pa
 
 @pytest.fixture
 def scene(tmp_path):
-    return serve(tmp_path)
+    yield serve(tmp_path)
+    core_driver.close_all()
 
 
 def journal(scene, name=NAME):
@@ -68,11 +71,10 @@ def wait(scene, **more):
     return datetime.fromisoformat(journal(scene).append({**WAIT, **more})["at"]).timestamp()
 
 
-def watch(scene, now, daemon=None):
-    daemon = daemon or scene.daemon
-    if f"{REPOSITORY}#{NAME}" not in daemon.known:
-        daemon.add(refs.parse(daemon.loaded, f"{REPOSITORY}#{NAME}"), "test")
-    daemon.watch_rules_waits(now)
+def watch(scene, now, driver=None):
+    core = (driver or scene.daemon).core
+    core.next_rules_waits = 0.0
+    core.watch_rules_waits(now)
 
 
 def notices(scene):
@@ -113,13 +115,11 @@ def test_a_resolved_wait_closes_its_notice_and_the_next_wait_gets_its_own(scene)
     assert len(notices(scene)) == 1
 
 
-def test_a_restarted_daemon_neither_repeats_nor_closes_the_notice(scene):
-    from vataga.engine import daemon
+def test_a_restarted_core_neither_repeats_nor_closes_the_notice(scene):
     began = wait(scene)
     watch(scene, began + 600)
-    restarted = daemon.Daemon(scene.folder / "machine.toml", state=scene.folder / "state", connect=lambda loaded, name: scene.engine,
-                              log=lambda text: None)
-    restarted.watch_rules_waits(began + 700)      # before its first poll: it knows no reference
+    restarted = CoreDriver(scene.folder / "machine.toml", state=scene.folder / "state", connect=lambda loaded, name: scene.engine)
+    watch(scene, began + 700, restarted)      # before its first pass
     watch(scene, began + 800, restarted)
     assert len(notices(scene)) == 1
     assert len([e for e in journal(scene, "0").read() if "asked" in e]) == 1
@@ -128,7 +128,8 @@ def test_a_restarted_daemon_neither_repeats_nor_closes_the_notice(scene):
 def test_an_ended_task_has_no_notice(scene):
     began = wait(scene)
     watch(scene, began + 600)
-    scene.daemon.known[f"{REPOSITORY}#{NAME}"].ended = True
+    with scene.daemon.core.store.transaction() as tx:
+        tx.put_ref(f"{REPOSITORY}#{NAME}", REPOSITORY, "task", True)
     watch(scene, began + 601)
     assert notices(scene) == []
 

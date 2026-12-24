@@ -225,7 +225,7 @@ def _works_on(scene, name):
 
 @given("task 2 is blocked by task 1 and task 1 has no pull request")
 def _blocked_no_pr(scene):
-    scene.ctx = serve(scene.tmp)
+    scene.ctx = serve(scene.tmp, loop=True)
     assert scene.ctx.world.blockers[2] == [1] and not scene.ctx.world.prs
     scene.ctx.world.queued = [2]            # task 1 does not run meanwhile: nothing else moves while the daemon dispatches
 

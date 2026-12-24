@@ -1,0 +1,92 @@
+"""The notices of what holds tasks back, over their journals: a held provider and a long wait for the tracker.
+
+The daemon calls them for the tasks it looked at, the core for the tasks of its store.
+"""
+from datetime import datetime
+
+from vataga.engine import holds, inbox, problems, refs, run
+from vataga.engine import entries as entries_module
+from vataga.engine.journal import Journal
+
+RULES_WAIT = "rules-wait:"            # the token of the notice of a long wait for the tracker: `rules-wait:<journal>:<index of the wait>`
+
+
+def close_hold_notices(repository, state) -> bool:
+    """Close the notices of holds an earlier engine left open in journal 0; whether one was closed."""
+    notices = Journal(repository, 0, state)
+    found = [entries_module.token_of(ask) for ask in inbox.open_asks(notices.read())]
+    closed = [token for token in found if token.startswith("hold:")]
+    for token in closed:
+        notices.append({"step": "daemon", "result": "released", "token": token, "source": "daemon"})
+    return bool(closed)
+
+
+def waits_for_held(engine, state, journals) -> tuple[list, dict]:
+    """`(waits, held)` of the tasks `journals` yields, `(reference, entries)`: the models each waits for and those of them that are held."""
+    waits, held = [], {}
+    if not holds.all_holds(state, engine.now()):
+        return waits, held      # nothing is held: no journal is read
+    for reference, entries in journals:
+        for _, wait in run.waits_in_force(entries, "pool"):
+            models = wait.get("held_models") or []
+            waits.append((reference, models))
+            for model in models:
+                if found := holds.held(state, model, engine.now()):
+                    held[model] = found
+    return waits, held
+
+
+def held_providers(state, loaded, waits, held, moment) -> bool:
+    """One problem of the store for each provider whose hold tasks wait for, answered when none does (ADR 0024); whether one changed."""
+    return problems.held_providers(state, loaded, waits, held.get, moment)
+
+
+class RulesWaits:
+    """One notice in journal 0 of a repository for a wait for the tracker older than `rules.wait_notice_after` seconds. Its token names the
+    wait by its index in the reference's journal, so a notice is opened once per wait, also across restarts and after `seen`; it closes when
+    its own journal says the wait is over.
+
+    `waits(engine, reference, ref)`: the waits for the tracker in force; `over(reference)`: whether the task has ended or is not this
+    machine's."""
+
+    def __init__(self, waits, over, source, answer_wait, log):
+        self.waits, self.over, self.source, self.answer_wait, self.log = waits, over, source, answer_wait, log
+
+    def watch(self, repository, engine, state, tasks, now) -> bool:
+        """`tasks`: `(reference, ref)` of the tasks of the repository that have not ended; whether a notice was opened or closed."""
+        notices = Journal(repository, 0, state)
+        after = engine.loaded.repository_value(repository, "rules.wait_notice_after")
+        due = {}
+        for reference, ref in tasks:
+            for index, entry in self.waits(engine, reference, ref):
+                if now >= datetime.fromisoformat(entry["at"]).timestamp() + after:
+                    due[f"{RULES_WAIT}{ref.name()}:{index}"] = (reference, entry)
+
+        def changes(entries):
+            asked = {entries_module.token_of(entry) for entry in entries if "asked" in entry}
+            closed = [ask for ask in inbox.open_asks(entries)
+                      if entries_module.token_of(ask).startswith(RULES_WAIT) and not self.still_waits(repository, engine, ask["token"])]
+            return {token: found for token, found in due.items() if token not in asked}, closed
+
+        if not any(changes(notices.listed())):
+            return False
+        with inbox.step_lock(notices, self.answer_wait):
+            opened, closed = changes(notices.read())
+            for token, (reference, wait) in opened.items():
+                notices.append({"asked": f"{reference} waits for the tracker", "reason": wait["reason"], "options": [inbox.SEEN],
+                                "head": None, "token": token, "source": self.source})
+                self.log(f"{reference}: waits for the tracker: {wait['reason']}")
+            for ask in closed:
+                notices.append({"step": ask["asked"], "result": "resolved", "token": ask["token"], "source": self.source})
+        return bool(opened or closed)
+
+    def still_waits(self, repository, engine, token) -> bool:
+        """Whether the wait a notice's token names is still in force, by the reference's journal alone: nothing is read from the tracker."""
+        name, _, index = token.removeprefix(RULES_WAIT).rpartition(":")
+        try:
+            ref = refs.of_name(engine.loaded, repository, name)
+        except ValueError:
+            return False
+        if self.over(ref.text()):
+            return False
+        return any(found == int(index) for found, _ in self.waits(engine, ref.text(), ref))
