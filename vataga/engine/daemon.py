@@ -1940,8 +1940,11 @@ class Daemon:
             known = {need.name for need in machine_check_.needs(self.loaded)}
             self.mended += self.keeper.keep(due, known, Here(), problems.File(self.state), self.moment(), self.started_at or "")
         except Exception as error:
-            machine_check_.hold(self.state, ())
             self.log(f"engine: what the machine needs was not checked: {error}")
+            try:
+                machine_check_.hold(self.state, ())
+            except OSError as failed:
+                self.log(f"engine: what the machine needs stays held: {failed}")
             return
         self.unmet_needs = [machine_check_.Cause(need_cases.key(name), why) for name, why in self.keeper.unmet.items()]
         for name, why in self.keeper.unmet.items():

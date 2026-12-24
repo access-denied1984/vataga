@@ -16,6 +16,7 @@ from vataga.engine.journal import Journal
 from vataga.engine import problems as problem_store
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
 
 
 @pytest.mark.parametrize("checked, now, due", [(None, 0, True), (100, 3699, False), (100, 3700, True)])
@@ -257,3 +258,66 @@ def test_a_role_with_skills_does_not_start_while_they_are_mended(tmp_path, monke
                           ref=SimpleNamespace(workflow="task", text=lambda: "demo#1"),
                           flow=SimpleNamespace(role_of_node=lambda step: "worker"))
     assert "being mended" in run.need_unmet(ctx, "worker").note
+
+
+@pytest.mark.parametrize("repository, expected", [("public", ("n", "why")), ("private", None)])
+def test_a_need_unmet_for_some_repositories_stops_only_their_steps(repository, expected):
+    one = SimpleNamespace(name="n", check="x")
+    assert cases.blocking([one], {"n": "why"}, set(), lambda _: True, False, repository, {"n": ["public"]}) == expected
+
+
+def step_context(tmp_path, repository="demo", model="claude:sonnet", text=""):
+    (tmp_path / "engine.toml").write_text(text)
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    return SimpleNamespace(engine=SimpleNamespace(state=tmp_path, repository=repository, now=lambda: NOW), loaded=loaded, model=model,
+                           ref=SimpleNamespace(workflow="task", text=lambda: f"{repository}#1"), answers=None,
+                           flow=SimpleNamespace(role_of_node=lambda step: "worker"))
+
+
+@pytest.mark.parametrize("repository, waits", [("demo", True), ("private", False)])
+def test_a_step_of_another_repository_does_not_wait_for_an_unread_deny_list(tmp_path, monkeypatch, repository, waits):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    monkeypatch.setenv("VATAGA_DENY_TERMS", str(tmp_path / "none.txt"))
+    ctx = step_context(tmp_path, repository, text="[repositories.demo]\npublic = true\n")
+    [cause] = UNMET(ctx.loaded, {"demo": ctx.loaded, "private": ctx.loaded}, tmp_path, ["deny list"])
+    problem_store.wait(tmp_path, cause.key, cases.KIND, "deny list", cause.text, None, NOW, 0)
+    assert (run.need_unmet(ctx, "worker") is not None) is waits
+
+
+@pytest.mark.parametrize("condition, waits", [("", True), ("agent == 'claude'", False), ("repository == 'demo'", True)])
+def test_a_command_waits_for_a_need_of_its_run(tmp_path, monkeypatch, condition, waits):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    monkeypatch.setattr(run, "boundary_wait", lambda *args: None)
+    ctx = step_context(tmp_path, text=f'[machine.needs.n]\ncheck = "true"\nfor = "{condition}"\n')
+    machine_check.hold(tmp_path, {"n"})
+    found = run.command_wait(ctx, "checks", tmp_path)
+    assert (found is not None) is waits
+    if waits:
+        assert found.wait == {"waiting_for": "machine", "need": "n"}
+
+
+@pytest.mark.parametrize("wait, asks", [({"waiting_for": "machine", "need": "n"}, False), ({"waiting_for": "pool"}, True), ({}, True)])
+def test_a_role_that_waits_for_the_machine_leaves_its_question_with_it(wait, asks):
+    assert run.asks_owner(run.Pending("why", wait=wait)) is asks
+
+
+def test_a_check_that_raises_is_its_own_unmet_need_and_keeps_the_others(tmp_path, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("boom")
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    monkeypatch.setitem(machine_check.ENGINE_CHECKS, "disk", broken)
+    ctx = step_context(tmp_path, text='[machine.needs.n]\ncheck = "false"\n')
+    found = {cause.key: cause.text for cause in UNMET(ctx.loaded, {}, tmp_path / "state", ["disk", "n"])}
+    assert sorted(found) == ["need:disk", "need:n"] and "boom" in found["need:disk"]
+
+
+@pytest.mark.parametrize("condition, waiting_for", [("", "machine"), ("agent == 'codex'", "settings")])
+def test_missing_skills_join_only_a_need_of_the_run(tmp_path, monkeypatch, condition, waiting_for):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    monkeypatch.setattr(run.skills, "connect", lambda loaded: SimpleNamespace(check=lambda *args: (["tdd"], None), install=lambda adapter: ""))
+    monkeypatch.setattr(run.agents, "client_of", lambda *args: {})
+    monkeypatch.setattr(run, "notice", lambda *args: None)
+    ctx = step_context(tmp_path, text=f'[machine.needs.skills]\nfor = "{condition}"\n')
+    found = run.skills_missing(ctx, "worker")
+    assert found.wait["waiting_for"] == waiting_for and "tdd" in found.note
+    assert bool(problem_store.open_problems(tmp_path)) is (waiting_for == "machine")

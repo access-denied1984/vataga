@@ -34,6 +34,7 @@ TOKEN = "tracker"
 class Cause:
     key: str        # what is wrong, stable while it lasts: `limits:<provider>`, `tracker`, `disk:<place>`, `checks:<program>`
     text: str       # for the owner
+    repositories: tuple | None = None       # of a need: where it is unmet; None: everywhere
 
 
 def limits(loaded, now, state, readers=None):
@@ -185,32 +186,34 @@ def _missing_skills(loaded, repositories, state, may):
                     how = port.install(adapter)
                     found.append(f"the {adapter} agent lacks the skills {', '.join(missing)}" + (f" (listing failed: {failed})" if failed else "")
                                  + (f". Install: {how}" if how else ""))
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(found)), None
 
 
 def _full_disk(loaded, repositories, state, may):
-    return [cause.text for cause in disk(loaded, [("state", state), ("tmp", tempfile.gettempdir())])]
+    return [cause.text for cause in disk(loaded, [("state", state), ("tmp", tempfile.gettempdir())])], None
 
 
 def _missing_programs(loaded, repositories, state, may):
-    return list(dict.fromkeys(cause.text for repository, merge in repositories.items() if may({"repository": repository})
-                              for cause in checks(merge, repository)))
+    found = {repository: checks(merge, repository) for repository, merge in repositories.items() if may({"repository": repository})}
+    return (list(dict.fromkeys(cause.text for causes in found.values() for cause in causes)),
+            tuple(repository for repository, causes in found.items() if causes))
 
 
 def _unread_deny_list(loaded, repositories, state, may):
     """The list matters only when a repository is public: without it nothing is written there (guard.py)."""
-    if not any(merge.value(f"repositories.{repository}.public", False) and may({"repository": repository})
-               for repository, merge in repositories.items()):
-        return []
+    public = tuple(repository for repository, merge in repositories.items()
+                   if merge.value(f"repositories.{repository}.public", False) and may({"repository": repository}))
+    if not public:
+        return [], None
     try:
         deny_terms.load(deny_terms.path())
     except (OSError, UnicodeDecodeError) as error:
-        return [f"the deny list {deny_terms.path()} cannot be read ({error.__class__.__name__})"]
-    return []
+        return [f"the deny list {deny_terms.path()} cannot be read ({error.__class__.__name__})"], public
+    return [], None
 
 
-# `check = "<name>"`: `(loaded, {repository: its merge}, state, may)` -> why the need is not met, [] when it is; `may(env)`: whether a
-# run `env` may need it
+# `check = "<name>"`: `(loaded, {repository: its merge}, state, may)` -> `(why, repositories)`: why the need is not met, [] when it is,
+# and where it is not (None: everywhere); `may(env)`: whether a run `env` may need it
 ENGINE_CHECKS = {
     "skills": _missing_skills,
     "isolation": None,       # the engine's Python, started inside the isolation: `_inside`
@@ -242,7 +245,7 @@ def _run(command, timeout, argv=None, env=None):
 
 
 def _inside(need, repositories):
-    """Why `need` is not met in the isolation of the runs it is for, [] when it is. A repository whose runs are not inside a boundary
+    """`(why, repositories)`: why `need` is not met in the isolation of the runs it is for ([] when it is), and of which repositories. A repository whose runs are not inside a boundary
     is not looked at: with no adapter where one is required, no run starts (`run.boundary_wait`)."""
     python = need.check == "isolation"
     command = shlex.join([sys.executable, "-c", ""]) if python else need.check
@@ -257,7 +260,18 @@ def _inside(need, repositories):
         if why:
             said = output.splitlines()[-1:]
             failed.setdefault(": ".join([f"{sys.executable} does not start" if python else why, *said]), []).append(repository)
-    return [f"in the isolation of {', '.join(names)}: {why}" for why, names in failed.items()]
+    return ([f"in the isolation of {', '.join(names)}: {why}" for why, names in failed.items()],
+            tuple(name for names in failed.values() for name in names))
+
+
+def _check(need, loaded, repositories, state):
+    """`(why, repositories)` of one need, as `ENGINE_CHECKS` gives it."""
+    named = ENGINE_CHECKS.get(need.check)
+    if need.check == "isolation" or need.inside and not named:
+        return _inside(need, repositories)
+    if named:
+        return named(loaded, repositories, state, partial(applies, need))
+    return list(filter(None, [_run(need.check, need.timeout)[0]])), None
 
 
 def unmet(loaded, repositories, state, names=None):
@@ -265,19 +279,20 @@ def unmet(loaded, repositories, state, names=None):
     `{name: its merge}` of those served. Nothing is mended. A command of a need with `inside` runs in the isolation of the runs it is
     for (`_inside`); a check of the engine other than `isolation` is the engine's own code and runs outside."""
     state = Path(state) if state is not None else state_root()
-    found = []
+    found, checked, only = [], [], {}
     for need in needs(loaded):
         if names is not None and need.name not in names:
             continue
-        named = ENGINE_CHECKS.get(need.check)
-        if need.check == "isolation" or need.inside and not named:
-            why = _inside(need, repositories)
-        elif named:
-            why = named(loaded, repositories, state, partial(applies, need))
-        else:
-            why = list(filter(None, [_run(need.check, need.timeout)[0]]))
+        checked.append(need.name)
+        try:
+            why, where = _check(need, loaded, repositories, state)
+        except Exception as error:          # it is not known to be met, and the other needs are still checked
+            why, where = [f"its check failed: {error!r}"], None
         if why:
-            found.append(Cause(f"need:{need.name}", "; ".join(why)))
+            found.append(Cause(f"need:{need.name}", "; ".join(why), where))
+            if where is not None:
+                only[need.name] = sorted(where)
+    _keep(state, only={**{name: where for name, where in _kept(state).get("only", {}).items() if name not in checked}, **only})
     return found
 
 
@@ -325,6 +340,11 @@ def _keep(state, **changed):
     with tempfile.NamedTemporaryFile("w", dir=folder, prefix="needs.json.", delete=False) as temporary:
         json.dump({**_kept(folder), **changed}, temporary)
     os.replace(temporary.name, folder / "needs.json")
+
+
+def only(state):
+    """`{name: repositories}` of the needs the last check found unmet in some repositories only."""
+    return _kept(state).get("only", {})
 
 
 def held(state):

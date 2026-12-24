@@ -26,14 +26,15 @@ def told_without_a_need(need):
     return need.check in ("disk", "check program") and not need.fix
 
 
-def blocking(needs, down, mending, may_need, uses_skills):
+def blocking(needs, down, mending, may_need, uses_skills, repository=None, only=None):
     """`(name, why)` of the first need a step waits for, None when there is none; `why` is None when it is only being mended.
-    `down`: `{name: why}` of the unmet ones; `may_need(need)`: whether the step's run may need it. An unmet `skills` need stops no step
+    `down`: `{name: why}` of the unmet ones; `may_need(need)`: whether the step's run may need it; `only`: `{name: repositories}` of the
+    unmet ones found so in some repositories, which stop the steps of those alone. An unmet `skills` need stops no step
     here: the role's own skills are asked for when it starts."""
     for need in needs:
         if not may_need(need) or need.check == "skills" and not uses_skills:
             continue
-        if need.name in down and need.check != "skills":
+        if need.name in down and need.check != "skills" and repository in (only or {}).get(need.name, (repository,)):
             return need.name, down[need.name]
         if need.name in mending:
             return need.name, None

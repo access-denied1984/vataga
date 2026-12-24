@@ -300,7 +300,10 @@ and the repository takes tasks again at that poll (up to one poll interval after
 `[machine.needs.<name>]` is one need. The daemon checks it when it starts and every `every` seconds, and at once when a step
 reports it missing. A step that may need one not yet checked waits until it is. An unmet need is mended by its `fix`, one at a time and only while no run uses it, once until `every` passes or the
 engine is on another commit. What stays unmet is one problem of the machine (`need:<name>`) with what the command said: only the tasks
-that need it wait, nothing is counted against them, and they go on when the check passes. A step that meets a full disk waits for the
+that need it wait (a need unmet in some repositories stops the steps of those alone), nothing is counted against them, and they go on when
+the check passes. Role steps wait, and so do the commands the engine runs for a task (checks, reruns, `setup`, command nodes), which have no
+`role` and no `agent`; a role that was to answer a question does not send it to the owner while it waits. A check that raises leaves its own
+need unmet. Missing skills that no `skills` need is for make the step wait and be tried again, with a notice. A step that meets a full disk waits for the
 need whose check is `disk`. A need of the check `disk` or `check program` with no `fix` has a problem only once a step reported it: the
 check of the machine above tells of it already. A command of a need with `inside`, and the check `isolation` (the engine's Python
 starts), run inside the boundary as a run of each served repository the need is for would (the ones the core pulls included); a repository whose runs are not isolated
