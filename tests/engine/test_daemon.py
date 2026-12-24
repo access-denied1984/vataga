@@ -251,7 +251,7 @@ def machine(tmp_path, monkeypatch):
 def test_two_queued_tasks_with_parallel_one_the_second_starts_after_the_first_ends(machine):
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1]                     # the first one runs; the second waits for the slot
     found.tick()
@@ -259,6 +259,8 @@ def test_two_queued_tasks_with_parallel_one_the_second_starts_after_the_first_en
     assert machine.calls == [1]
     machine.finish(1)
     found.tick()                                    # the agent exit wakes task 1: it is recorded, then it waits for the owner
+    found.tick()
+    found.tick()
     assert machine.calls == [1, 1, 1, 2]            # task 1 left the slot: task 2 starts
     assert [e["step"] for e in machine.journal(1).read() if "step" in e] == ["worker"]
 
