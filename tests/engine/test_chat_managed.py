@@ -284,3 +284,10 @@ def test_dead_starting_pid_is_quiet(tmp_path, managed):
     state = tmp_path / "state"
     runtimes.update(state, "claude", lambda found: {**found, "state": "ready", "starting": {"dead": {"since": NOW.isoformat(), "pid": DEAD}}})
     assert runtimes.quiet(state, "claude", 0)
+
+
+def test_dead_starting_pid_takes_no_slot():
+    """An entry without a pid still counts: only its age ends it."""
+    since = NOW.isoformat()
+    assert runtimes.taken({"starting": {"dead": {"since": since, "pid": DEAD}}, "using": {}}, 0) == 0
+    assert runtimes.taken({"starting": {"role": {"since": since}}, "using": {}}, 0) == 1

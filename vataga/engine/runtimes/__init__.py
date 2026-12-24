@@ -155,11 +155,16 @@ def _held(using):
             if isinstance(entry, dict) and isinstance(entry.get("pid"), int) and _alive(entry["pid"])}
 
 
+def _not_gone(starting):
+    """The `starting` entries but those of a process that is gone; an entry without a pid names no process and stays."""
+    return {handle: entry for handle, entry in starting.items()
+            if "pid" not in entry or (isinstance(entry["pid"], int) and _alive(entry["pid"]))}
+
+
 def _pruned(found, loaded, provider, now_):
     limit = timedelta(seconds=loaded.provider_value(provider, "start_timeout")) if loaded is not None else None
-    found["starting"] = {handle: entry for handle, entry in found["starting"].items()
-                         if ((isinstance(entry.get("pid"), int) and _alive(entry["pid"])) if "pid" in entry
-                             else limit is None or ((since := _since(entry)) is not None and now_ - since <= limit))}
+    found["starting"] = {handle: entry for handle, entry in _not_gone(found["starting"]).items()
+                         if "pid" in entry or limit is None or ((since := _since(entry)) is not None and now_ - since <= limit)}
     found["using"] = _held(found["using"])
     return found
 
@@ -196,7 +201,7 @@ def managed(loaded, provider) -> bool:
 
 def taken(found, running: int, starting_of=None) -> int:
     """The slots in use: `running` role runs, the places in `starting` (but `starting_of`'s) and the chats in `using`."""
-    return running + len([handle for handle in found["starting"] if handle != starting_of]) + len(_held(found["using"]))
+    return running + len([handle for handle in _not_gone(found["starting"]) if handle != starting_of]) + len(_held(found["using"]))
 
 
 def reserve(loaded, state, provider, handle, running: int) -> bool:
@@ -260,7 +265,7 @@ def release_slot(state, provider, handle) -> None:
 def quiet(state, provider, running: int) -> bool:
     """Whether the unit is ready and nothing uses it: no run (`running`), no place taken in `starting`, no chat in `using`."""
     found = read(state, provider)
-    return found["state"] == "ready" and not {h: e for h, e in found["starting"].items() if "pid" not in e or (isinstance(e["pid"], int) and _alive(e["pid"]))} and not _held(found["using"]) and running == 0
+    return found["state"] == "ready" and not _not_gone(found["starting"]) and not _held(found["using"]) and running == 0
 
 
 def idle(loaded, state, provider, now_, running: int) -> bool:

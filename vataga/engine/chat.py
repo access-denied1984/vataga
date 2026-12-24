@@ -216,7 +216,6 @@ def model_of(engine, provider, root, handle):
     found = runtimes.of(loaded, provider).ensure(loaded, provider, root, deadline)
     if isinstance(found, runtimes.Failed):
         return None, f"model start failed: {found.reason}"
-    runtimes.starting(loaded, root, provider, handle)       # the start may have taken all of `start_timeout`
     return found.url, None
 
 
