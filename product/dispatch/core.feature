@@ -194,7 +194,7 @@ Feature: The core serves the repositories that are pulled
       When the machine's engine is installed and started
       Then the core answers the API, the bot and the chats
 
-    @target @task-1298
+    @task-1298
     Scenario: The core updates its own code when it serves alone
       Given the core serves alone and a step of task 1 is in flight
       When the code of the engine moves

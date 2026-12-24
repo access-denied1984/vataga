@@ -660,6 +660,7 @@ class Daemon:
         self.fleet_waits = {}
         bridge.LOG = log
         self.known, self.woken, self.busy, self.flying = {}, {}, {}, {}          # flying: reference -> how many of its agents run
+        self.awaited = self.busy     # the steps in flight an update waits for: of the door of a core, the core's
         self.commands_ended = {}     # reference -> the handles of its unfinished commands that ended, each told once
         self.cache, self.discovered = {}, count()
         self.ran = {}                # reference -> the engine its last step was started with: it records the step if the repository stops meanwhile
@@ -1029,7 +1030,7 @@ class Daemon:
         """Whether no step is in flight: the code may be replaced. A run (an agent, a command or a chat turn that outlives its step)
         is not waited for: the next daemon finds it by its handle. A step still in flight is waited for at
         most `daemon.update_wait` seconds from `moved_to`; then it counts as ended and the exit cuts it off."""
-        if not self.busy:
+        if not self.awaited:
             return True
         if self.overdue():
             if self.waits_for != "late":
@@ -1097,6 +1098,14 @@ class Daemon:
             raise
         self.update_asked = None
         return True
+
+    def keep_code_current(self):
+        """`update_code`; a daemon that yielded moves nothing (the core updates the checkout, after its steps) and starts again on the commit the
+        core moved it to."""
+        if not self.yields:
+            self.update_code()
+        elif self.code_base() is not None and self.checkout.head() not in (None, self.started_at) and self.steps_ended():
+            self.exit_code = RESTART_CODE
 
     def update_code(self):
         """With no step in flight (or `daemon.update_wait` passed) and the ref moved: update the checkout and ask to exit with `RESTART_CODE`."""
@@ -2485,7 +2494,7 @@ class Daemon:
         self.watch_idle(self.clock())
         self.watch_holds()
         self.watch_rules_waits(self.clock())
-        self.update_code()
+        self.keep_code_current()
         self.notify_owner()
 
     def watch_repairs(self):

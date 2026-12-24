@@ -1,7 +1,8 @@
 """The front door of a core that serves alone: the API, the event log, the Funnel, the fleet and the notifications with the owner's taps.
 
 It is the engine's `Daemon`, made and never ticked: the API's routes and the bot's taps reach a pulled repository through it as they do through the
-daemon (an answer, a stop, a message or a delivery is an event of the core's store). `turn` is what a tick did for the door.
+daemon (an answer, a stop, a message or a delivery is an event of the core's store). `turn` is what a tick did for the door, and the update of
+the code: the daemon's own, which waits for the core's steps in flight.
 """
 import threading
 
@@ -13,6 +14,7 @@ class Door:
         self.core, self.server, self.refused, self.next_look = core, None, None, 0.0
         front = self.front = daemon.Daemon(core.machine_file, state=core.state, connect=core.connect, load=core.load, clock=core.clock,
                                            log=core.log, pool=core.pool, checkout=core.checkout)
+        front.awaited, front.started_at = core.flights, core.started_at     # an update waits for the core's steps, from the commit the core runs
         front.event_log = events.Log(front.state, front.value("api.events_keep"))
         self.stopped = threading.Event()
         self.watcher = threading.Thread(target=watch.run, daemon=True, name="events", args=(
@@ -47,7 +49,9 @@ class Door:
         if now >= self.next_look:       # as the daemon's poll did: the questions are looked at again, whatever the watcher saw
             self.next_look = now + front.value("daemon.poll_interval")
             front.inbox_changed = True
+            front.look_at_code()
         front.fleet.tick(front)
+        front.update_code()
         front.notify_owner()
 
     def close(self):

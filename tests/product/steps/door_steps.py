@@ -6,6 +6,7 @@ one), and the own bot over a fake Telegram.
 import json
 import queue
 import socket
+import threading
 import urllib.request
 
 from pytest_bdd import given, then, when
@@ -16,7 +17,7 @@ from vataga.engine.adapters import telegram_bot
 from tests.product.patience import WAIT
 from tests.product.steps.front_door_steps import QUESTION, turn_until as turns_until
 from tests.product.steps.lost_steps import entries
-from tests.product.steps.update_steps import worker_runs
+from tests.product.steps.update_steps import worker_runs, worker_starts
 from tests.product.update_world import UpdateWorld
 
 OWNER = 7
@@ -117,3 +118,59 @@ def _core_answers(scene):      # a few seconds: the whole core, its servers and 
     telegram.tap(telegram.buttons("alpha#1")[0])
     turn_until(world, lambda: inbox.open_ask(entries(world)) is None and "answerCallbackQuery" in [m for m, _ in telegram.calls],
                "the tap to answer the question")
+
+
+# Scenario: The core updates its own code when it serves alone
+
+
+@given("the core serves alone and a step of task 1 is in flight")
+def _alone_with_a_step_in_flight(scene, monkeypatch):
+    _every_repository_pulled(scene, monkeypatch)
+    world = scene.update
+    world.agent.verdicts[("worker", 1)] = ("done", {})
+    held, waiting = world.block_worker_step("alpha", 1), threading.Event()
+    wait = held.wait
+    held.wait = lambda: (waiting.set(), wait())      # the step says when it has reached the block
+    world.start_core(door=Door)
+    core_turns_until(world, waiting.is_set, "the worker step to be in flight", seconds=2)
+
+
+def core_turns_until(world, predicate, what, seconds=0):
+    """Turns of the core alone (the daemon of the world has no repository left, and a tick of it would update the code for the core), the clock
+    `seconds` further at each. It stands by default: what the step in flight read stays fresh, so the step goes on to start its worker."""
+    def turned():
+        world.advance(seconds)
+        world.core.tick()
+        return predicate()
+    world.wait_until(turned, what=what)
+
+
+@when("the code of the engine moves")
+def _code_moves(scene):
+    world = scene.update
+    scene.moved_to = world.remote.push("release")
+    world.core.door.next_look = 0       # the door's next look at the ref is due
+    core_turns_until(world, lambda: world.core.door.front.moved_to == scene.moved_to, "the core to see the new commit")
+
+
+@then("the core updates the checkout after the step ends and exits to start again")
+def _updates_after_the_step(scene):
+    world = scene.update
+    world.core.tick()
+    assert world.core.exit_code is None and world.remote.head() == world.remote.first      # the step is still in flight
+    world.release("alpha", 1)
+    core_turns_until(world, lambda: world.core.exit_code is not None, "the core to ask to exit")
+    assert world.core.exit_code == daemon.RESTART_CODE and world.remote.head() == scene.moved_to
+    assert not world.core.flights and worker_starts(world, 1) == 1
+
+
+@then("it takes its leases back at once on the new code")
+def _takes_its_leases_back(scene):
+    world = scene.update
+    old = world.core
+    held = old.store.lease("alpha#1")
+    assert held is not None and held.executor == old.executor      # the worker it started goes on
+    old.shutdown()
+    new = world.start_core(door=Door)       # no turn and no time: the start itself takes the lease
+    assert new.started_at == scene.moved_to
+    assert new.store.lease("alpha#1").executor == new.executor != old.executor

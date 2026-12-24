@@ -10,7 +10,9 @@ and a restart of the core stops nothing (a new epoch takes back the leases of th
 """
 import asyncio
 import fcntl
+import os
 import signal
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -325,10 +327,17 @@ class Core:
             if self.door is None:
                 self.door = self.make_door(self)
             self.door.turn(now)
-            if self.door.front.exit_code is not None and self.checkout.head() == self.started_at:     # moved code is `look_at_code`'s, after the steps
-                self.exit_code = self.door.front.exit_code
+            asked = self.door.front.exit_code
+            # code another process moved is `look_at_code`'s, after the steps; the door's own update has waited for them
+            if asked is not None and (not self.flights or self.holds_for_update() or self.checkout.head() == self.started_at):
+                self.exit_code = asked
         except Exception as error:      # the door failing must not stop the queue
             self.log(f"core: the front door: {error!r}")
+
+    def holds_for_update(self):
+        """Whether an update of the code is due, so that no step and no chat turn starts: the checkout moved, or the door is to move it."""
+        front = self.door.front if self.door is not None else None
+        return self.moved_to is not None or (front is not None and (front.moved_to is not None or front.update_asked is not None))
 
     def close_door(self):
         if self.door is not None:
@@ -575,7 +584,7 @@ class Core:
 
     def dispatch(self, now):
         """Take the ready tasks into the free slots, under a lease each, and step them on the pool."""
-        if self.exit_code is not None or self.moved_to is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
+        if self.exit_code is not None or self.holds_for_update() or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None and self.may_start(repository)}
@@ -966,7 +975,7 @@ class Core:
                 del self.chatting[reference]
                 if future.exception() is not None:
                     self.log(f"core: {reference}: the chat flush failed: {future.exception()!r}")
-        if self.moved_to is None and self.exit_code is None:
+        if not self.holds_for_update() and self.exit_code is None:
             for ref in list(self.chat_wait.values()):
                 self.flush_chat(ref)
 
@@ -1084,7 +1093,7 @@ class Core:
         """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the
         repository's journal 0, closed when a step of the repository starts (`moving`)."""
         limit = self.value("daemon.idle_notice")
-        if limit <= 0 or self.moved_to is not None or not self.may_start(repository) or self.free_for(repository) <= 0:
+        if limit <= 0 or self.holds_for_update() or not self.may_start(repository) or self.free_for(repository) <= 0:
             return
         if sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return      # every thread is hung: its own notice says why no step starts
@@ -1116,7 +1125,8 @@ class Core:
     # ---- the code
 
     def look_at_code(self, now):
-        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the daemon updates the checkout): when it moved,
+        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the daemon updates the checkout, or the door of a core that serves
+        alone): when it moved,
         no new step starts, and once the steps in flight have ended (or `daemon.update_wait` seconds passed) the core exits to start again on the
         new code."""
         if self.started_at is None or self.exit_code is not None:
@@ -1284,4 +1294,9 @@ def run_core(machine_file, log=print):
         finally:
             core.shutdown()
         core.log("core stopped")
+    if core.exit_code and core.flights:     # an update past `daemon.update_wait`: the exit cuts the steps off, the interpreter would wait for them
+        bridge.stop_all()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(core.exit_code)
     return core.exit_code or 0
