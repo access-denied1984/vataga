@@ -999,3 +999,12 @@ def test_a_runner_back_with_the_same_problem_has_it_still(tmp_path):
 
     [found] = problems.open_problems(tmp_path)
     assert (found.since, found.shown) == (NOON, {"queue": NOON.isoformat()})
+
+
+def test_a_local_task_leaving_records_the_answer_while_a_runner_reports():
+    local = rules.met(None, GITHUB, "service", "github", "502", "sp-1", at(0), 600)
+    combined = rules.reported(local, of_runner(), {"beta": ("sp-9",)}, at(5), 600)
+
+    remaining = rules.left(combined, "sp-1", at(3600))
+
+    assert rules.counts_from(remaining, at(5)) == at(3600)

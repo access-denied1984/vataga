@@ -94,7 +94,7 @@ def left(problem: Problem, ref, now: datetime) -> Problem:
     if ref not in problem.waiting:
         return problem
     waiting = tuple(other for other in problem.waiting if other != ref)
-    if not waiting and not problem.elsewhere and problem.kind not in STANDING:
+    if not waiting and problem.kind not in STANDING:
         return answered(problem, now)
     return replace(problem, waiting=waiting)
 
