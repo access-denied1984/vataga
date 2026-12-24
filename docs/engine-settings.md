@@ -595,6 +595,9 @@ The question is written before the role is started, and the owner may answer it 
 has it; when the role raises, is refused, is lost, returns `failed` or escalates, or the facts of the task cannot be read, it is the
 owner's and the role is not started again for it. A `retry` of the role counts as a visit of the ask, the owner's does not.
 
+Failed reads of the facts lead to the same question. Once a read after it fails too, nothing more is read until the question is
+answered.
+
 ## `agents.<a>.program` and the adapter run settings
 
 An adapter program (`vataga/agents/protocol.py`) starts any client as a detached run. `agents.<a>.program` (list of words, any layer; shipped for `claude`, `codex` and `hermes`:

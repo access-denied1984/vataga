@@ -5,15 +5,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from vataga import shipped
 from vataga.dispatch.adapters import serve
 from vataga.dispatch.application import failures
-from vataga.engine import refs, run
+from vataga.engine import inbox, refs, run, settings
+from vataga.engine.decisions import Ask
 from vataga.engine.journal import Journal, ReadOnly
 from vataga.engine.daemon import Daemon
 from vataga.engine.writes import gate
 from vataga.intake.adapters.store import FactStore
 from vataga.intake.domain.cache import Key, NeedsFacts
 from tests.engine.test_daemon import REPOSITORY
+from tests.engine.test_failure_ask import documented
 from tests.product.world import build
 
 
@@ -252,3 +255,46 @@ def test_a_wanted_row_of_a_workflow_gone_from_the_settings_does_not_end_the_core
     core.log = lambda text: None
     serve.Core.give_unread(core, 0.0)
     assert failures.unread(entries_of(engine))      # the next failed read is still given
+
+
+def asked_world(tmp_path, monkeypatch):
+    """`world_of` for a repository that leads the failure interrupt to an ask, as docs/engine-settings.md shows it."""
+    engine, ref, broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    engine.loaded = settings.load(engine.repository, tmp_path / "machine.toml", documented(), shipped=shipped.DIR)
+    return engine, ref, broken
+
+
+def test_a_task_whose_facts_cannot_be_read_is_asked_about_where_the_interrupt_leads_to_an_ask(tmp_path, monkeypatch):
+    engine, ref, _broken = asked_world(tmp_path, monkeypatch)
+    outcomes = [run.step(engine, ref) for _ in range(6)]
+    assert [type(outcome.decision) for outcome in outcomes[2:]] == [Ask] * 4
+    entries = entries_of(engine)
+    [asked] = [entry for entry in entries if "asked" in entry]
+    assert asked["asked"] == "step failed" and asked["holds"]
+    # one read after the question says the answering role cannot be given the task; then it is the owner's and nothing is read again
+    assert sum(entry.get("error") == "facts" for entry in entries) == 4
+
+
+def test_the_owner_s_retry_of_that_question_reads_the_facts_again(tmp_path, monkeypatch):
+    engine, ref, broken = asked_world(tmp_path, monkeypatch)
+    for _ in range(5):
+        run.step(engine, ref)
+    broken.clear()
+    inbox.apply_answer(engine, inbox.sole_qid(ref.text(), entries_of(engine)), {"option": "retry", "text": None})
+    run.step(engine, ref)
+    entries = entries_of(engine)
+    assert any(entry.get("step") == "take task" for entry in entries), entries
+
+
+def test_the_failed_reads_the_core_gave_lead_to_the_question_before_the_step_reads(tmp_path, monkeypatch):
+    engine, ref, _broken = asked_world(tmp_path, monkeypatch)
+    journal = Journal(engine.repository, "1", engine.state)
+    for _ in range(3):
+        run.record_unread(engine, ref, journal, LookupError("404"))
+
+    def lacking(*_args):
+        raise NeedsFacts("github", [])              # behind a cache the step has no error of its own: the pass made the reads
+    monkeypatch.setattr(run, "read", lacking)
+
+    assert isinstance(run.step(engine, ref).decision, Ask)
+    assert [entry["asked"] for entry in entries_of(engine) if "asked" in entry] == ["step failed"]

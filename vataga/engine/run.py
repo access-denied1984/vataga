@@ -3753,10 +3753,35 @@ def a_run_goes_on(engine, entries):
                .poll(item["handle"]) == RUNNING for item in running_handles(entries))
 
 
+def journal_alone(engine):
+    """The facts an interrupt decided from the journal alone reads."""
+    return Facts(None, None, "", None, "", False, engine_commit=engine.commit, now=engine.now().isoformat())
+
+
 def held_node(engine, entries, flow):
     """The wait the journal alone holds the task at (`interpret.held_by_journal`), else None: the facts of the task are not read."""
-    facts = Facts(None, None, "", None, "", False, engine_commit=engine.commit, now=engine.now().isoformat())
-    return interpret.held_by_journal(flow.scheme, facts, entries, flow.live)
+    return interpret.held_by_journal(flow.scheme, journal_alone(engine), entries, flow.live)
+
+
+def ask_unread(engine, journal, entries, flow):
+    """The `Outcome` of a task asked about while its facts cannot be read, where the failure interrupt leads to an ask; else None. The question
+    is written from the journal alone and no answering role is started with it. Once a read failed after it, it is the owner's and nothing is
+    read until they answer."""
+    if not failures.unread(entries):
+        return None
+    standing = interpret.standing_question(flow.scheme, entries)
+    if standing is not None:
+        if not standing[1]:
+            return None
+        name = standing[0]["asked"]
+    else:
+        name = interpret.asked_by_journal(flow.scheme, journal_alone(engine), entries, flow.live)
+        if name is None or a_run_goes_on(engine, entries):
+            return None
+        node = flow.scheme.nodes[name]
+        journal.append({"asked": name, "options": list(node.options), "text": node.text, "recommended": node.recommended, "holds": True,
+                        "source": "engine"})
+    return Outcome(Ask(name, dict.fromkeys(flow.scheme.nodes[name].options, "")), None, "waiting for the owner", tokens=0, retry=False)
 
 
 def held_for_repair(engine, journal, entries, flow):
@@ -3942,7 +3967,7 @@ def step_of(engine, ref, cached):
             journal = PinnedJournal(journal, lambda: workflow.scheme)
         if engine.workflow is None and entries and (why := refs.idle(engine.loaded, engine.repository, ref, entries)):
             return Outcome(Wait(why), None, "nothing is started or stepped on it")
-        if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, entries, workflow)) is not None:
+        if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, entries, workflow) or ask_unread(engine, journal, entries, workflow)) is not None:
             return held
         entries = journal_target(engine, ref, journal, entries)
         try:
@@ -3952,8 +3977,11 @@ def step_of(engine, ref, cached):
         except Exception as error:
             if not counts_unread(error):
                 raise
-            if isinstance(workflow, SchemeFlow) and (held := held_for_repair(engine, journal, journal.read(), workflow)) is not None:
-                return held
+            if isinstance(workflow, SchemeFlow):
+                entries = journal.read()
+                held = held_for_repair(engine, journal, entries, workflow) or ask_unread(engine, journal, entries, workflow)
+                if held is not None:
+                    return held
             due = engine.now().timestamp() + engine.loaded.value("daemon.poll_interval")
             return Outcome(Wait("facts cannot be read"), None, f"the facts cannot be read: {error!r}", tokens=0, retry_at=due)
         read_before, entries = entries, journal.read()
