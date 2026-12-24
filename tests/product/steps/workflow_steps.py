@@ -16,7 +16,7 @@ REFERENCE = f"{REPOSITORY}#1"
 BRANCH = "feat/sp-1/task-1"      # the title of task 1 in the fake world is "task 1"
 
 
-def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None, hub=False, extra="", loop=False):
+def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None, hub=False, extra=""):
     """The context of a daemon over a fake world in `folder` (`log`: the lines it logged), read once. `titles`: {number: the tracker's title}; `loaded`: the settings the engine
     reads, when they are not the shipped ones. `world`: the world of other machines too (each machine has its own `folder` and so its own state); `name`: the machine's
     name; `hub`: the machine is the hub of its fleet."""
@@ -28,11 +28,7 @@ def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None
         loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles, world=world)
     log = []
-    if loop:        # the task list shows facts (closed, blocked) that only the daemon's poll keeps: the core has no such duty yet
-        found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log.append)
-        found.poll()
-    else:
-        found = drive(folder, engine, log.append)
+    found = drive(folder, engine, log.append)
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder, answered=False, log=log)
 
 
