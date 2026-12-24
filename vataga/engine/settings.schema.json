@@ -1787,6 +1787,19 @@
             "type": "integer",
             "minimum": 10,
             "description": "Seconds after which a cached fact that no list read since answered is stale."
+          },
+          "show": {
+            "type": "object",
+            "description": "`{place: seconds}`: how long after its start a problem of this service is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
+          },
+          "show_login": {
+            "type": "object",
+            "description": "The same while the reason is a refused login: waiting does not cure it."
+          },
+          "settle": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds a service has to answer before its next failure is a new problem."
           }
         }
       }

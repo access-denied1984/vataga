@@ -1,12 +1,13 @@
 """The hub's take, renew and done, and the hub's own executor, over one store (#1297)."""
 from dataclasses import asdict
+from datetime import datetime, timezone
 
 import pytest
 
 from tests.dispatch.hub_world import HubWorld
 from vataga.dispatch.adapters import front, hub as leasing
 from vataga.dispatch.domain.lease import kept_for
-from vataga.engine import ports
+from vataga.engine import ports, problems
 from vataga.engine.fleet import loss, store as fleet_store
 from vataga.engine.writes import context, ledger as write_ledger, scopes
 from vataga.intake.adapters.cached import read_into
@@ -263,3 +264,40 @@ def test_a_grant_to_a_remote_writer_that_has_not_taken_the_fence_admits_no_older
         assert (status, body) == (200, {"result": "refused", "reason": "superseded"})
     finally:
         world.close()
+
+
+def waits_for_github(world, *numbers):
+    """The hub's problem of a down service that the tasks of `numbers` wait for."""
+    for number in numbers:
+        problems.wait(world.state, "service:github", "service", "github", "502", f"app#{number}",
+                      datetime.fromtimestamp(world.now, timezone.utc), 600)
+
+
+def test_a_runner_is_given_one_of_the_tasks_that_wait_for_a_down_service(world):
+    for number in (1, 2, 3):
+        world.ready(number)
+    waits_for_github(world, 1, 2)
+    taken = [row["reference"] for row in world.take(slots=3)[1]["leases"]]
+    assert sorted(taken) == ["app#1", "app#3"]
+    assert [row["reference"] for row in world.take(slots=3)[1]["leases"]] == ["app#2"]
+
+
+@pytest.mark.parametrize("decision, open_after", [("end", []), ("wait", ["service:github"])])
+def test_a_runners_step_that_got_through_answers_the_service_of_the_hub(world, decision, open_after):
+    world.ready(1)
+    waits_for_github(world, 1)
+    held = world.take()[1]["leases"][0]
+    world.post("done", executor={"machine": "beta", "epoch": 1}, reference="app#1", generation=held["generation"],
+               outcome={"decision": decision})
+    assert [found.key for found in problems.open_problems(world.state)] == open_after
+
+
+def test_a_runners_own_failure_leaves_without_answering_the_service(world):
+    world.ready(1)
+    waits_for_github(world, 1, 2)
+    held = world.take()[1]["leases"][0]
+    world.post("done", executor={"machine": "beta", "epoch": 1}, reference="app#1", generation=held["generation"],
+               outcome={"decision": "ask", "own_failure": True})
+    found = problems.open_problems(world.state)[0]
+    assert found.waiting == ("app#2",)
+    assert found.answered_at is None

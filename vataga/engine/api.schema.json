@@ -88,6 +88,11 @@
       "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"},
       "503": {"$ref": "#/$defs/error"}
     },
+    "GET /api/problems": {
+      "200": {"$ref": "#/$defs/problems"}, "401": {"$ref": "#/$defs/error"}, "403": {"$ref": "#/$defs/error"},
+      "404": {"$ref": "#/$defs/error"}, "421": {"$ref": "#/$defs/error"}, "500": {"$ref": "#/$defs/error"},
+      "503": {"$ref": "#/$defs/error"}
+    },
     "PUT /api/queue": {
       "200": {"$ref": "#/$defs/queue"}, "400": {"$ref": "#/$defs/error"}, "401": {"$ref": "#/$defs/error"},
       "403": {"$ref": "#/$defs/error"}, "404": {"$ref": "#/$defs/error"}, "409": {"$ref": "#/$defs/error"},
@@ -237,6 +242,11 @@
     "reset": {"type": "object", "additionalProperties": false, "required": [], "properties": {}}
   },
   "$defs": {
+    "problems": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+      "required": ["key", "kind", "name", "reason", "since", "waiting", "repair"],
+      "properties": {"key": {"type": "string"}, "kind": {"enum": ["service", "machine", "engine", "settings"]}, "name": {"type": "string"},
+        "reason": {"type": "string"}, "since": {"type": "string"}, "waiting": {"type": "array", "items": {"type": "string"}},
+        "repair": {"type": ["string", "null"]}}}},
     "queued": {"type": "object", "additionalProperties": false, "required": ["queued", "command"],
       "properties": {"queued": {"const": true}, "command": {"type": "string"}}},
     "bad_option": {"type": "object", "additionalProperties": false, "required": ["error", "options"],

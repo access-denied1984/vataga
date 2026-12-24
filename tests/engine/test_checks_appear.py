@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from vataga.engine import run
+from vataga.engine import problems, run
 from vataga.engine.run import APPEAR_WAIT, Done, Pending
 
 PUSHED = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -50,6 +50,9 @@ def settled(monkeypatch, outcome):
     monkeypatch.setattr(daemon.run, "workflow_of", lambda *_: SimpleNamespace(tags=None))
     monkeypatch.setattr(daemon, "head_in", lambda _: None)
     monkeypatch.setattr(daemon, "agents_running", lambda *_: 0)
+    monkeypatch.setattr(daemon.problems, "stepped", lambda *_: None)
+    given.moment = lambda: PUSHED
+    given.ran = {"r#1": SimpleNamespace(intake=None)}
     given.settle("r#1", outcome)
     return given.known["r#1"]
 
@@ -62,3 +65,34 @@ def test_a_wait_that_is_due_at_a_time_is_tried_again_then(monkeypatch):
 def test_a_wait_without_a_time_is_tried_again_at_the_poll(monkeypatch):
     known = settled(monkeypatch, run.Outcome(run.Wait("checks"), None, "no checks yet"))
     assert (known.retry, known.retry_at) == (True, None)
+
+
+def test_a_step_that_ends_a_task_takes_it_off_the_problem_it_waited_for(monkeypatch, tmp_path):
+    from vataga.engine import daemon
+    problems.wait(tmp_path, "service:github", "service", "github", "502", "r#1", PUSHED, 600)
+    given = object.__new__(daemon.Daemon)
+    given.known, given.log = {"r#1": daemon.Known(ref=SimpleNamespace(repository="r"))}, lambda *_: None
+    given.engine = lambda _: None
+    given.ran, given.member_settled = {"r#1": SimpleNamespace(state=tmp_path, intake=None)}, lambda *_: None
+    given.moment = lambda: PUSHED
+    monkeypatch.setattr(daemon.run, "workflow_of", lambda *_: SimpleNamespace(tags=None))
+
+    given.settle("r#1", run.Outcome(run.End("closed"), None, "the task is closed"))
+
+    assert problems.open_problems(tmp_path) == []
+
+
+def test_a_task_met_already_ended_waits_for_no_service(monkeypatch, tmp_path):
+    from vataga.engine import daemon
+    problems.wait(tmp_path, "service:github", "service", "github", "502", "r#1", PUSHED, 600)
+    given = object.__new__(daemon.Daemon)
+    given.fleet, given.woken, given.moment = SimpleNamespace(here=lambda _: True), {}, lambda: PUSHED
+    given.journal, given.add = lambda *_: SimpleNamespace(read=lambda: []), lambda *_: SimpleNamespace()
+    monkeypatch.setattr(daemon.run, "runs_something", lambda *_: True)
+    monkeypatch.setattr(daemon.run, "workflow_of", lambda *_: SimpleNamespace(on_end=lambda: None, tags=None))
+    monkeypatch.setattr(daemon, "journal_class", lambda *_: "ended")
+    monkeypatch.setattr(daemon, "head_in", lambda _: None)
+
+    given.add_begun(SimpleNamespace(state=tmp_path), SimpleNamespace(text=lambda: "r#1"))
+
+    assert problems.open_problems(tmp_path) == []

@@ -119,6 +119,7 @@ class Outcome:
     tokens: int = 1             # how many tokens are active
     retry: bool = True          # a wait with a note: the daemon tries it again at its next poll
     retry_at: float | None = None   # a wait that is due at this time (a busy source): the core steps the task again then
+    own_failure: bool = False   # the step stopped at a failure of the task: it waits for no service, and none has answered it
 
 
 @dataclass(frozen=True)
@@ -3783,7 +3784,8 @@ def ask_unread(engine, journal, entries, flow):
         node = flow.scheme.nodes[name]
         journal.append({"asked": name, "options": list(node.options), "text": node.text, "recommended": node.recommended, "holds": True,
                         "source": "engine"})
-    return Outcome(Ask(name, dict.fromkeys(flow.scheme.nodes[name].options, "")), None, "waiting for the owner", tokens=0, retry=False)
+    return Outcome(Ask(name, dict.fromkeys(flow.scheme.nodes[name].options, "")), None, "waiting for the owner", tokens=0, retry=False,
+                   own_failure=True)
 
 
 def held_for_repair(engine, journal, entries, flow):
@@ -3798,7 +3800,7 @@ def held_for_repair(engine, journal, entries, flow):
     if taken and taken["run"] == TAKEN:
         journal.append({"branch": taken["branch"], "run": RELEASED, "source": "engine"})
     due = now.timestamp() + node.recheck if node.recheck else None
-    return Outcome(Wait(node.id), None, "a step keeps failing: the task is tried again later", retry_at=due)
+    return Outcome(Wait(node.id), None, "a step keeps failing: the task is tried again later", retry_at=due, own_failure=True)
 
 
 def record_repair(engine, journal, entries, flow):
@@ -3985,7 +3987,7 @@ def step_of(engine, ref, cached):
                 if held is not None:
                     return held
             due = engine.now().timestamp() + engine.loaded.value("daemon.poll_interval")
-            return Outcome(Wait("facts cannot be read"), None, f"the facts cannot be read: {error!r}", tokens=0, retry_at=due)
+            return Outcome(Wait("facts cannot be read"), None, f"the facts cannot be read: {error!r}", tokens=0, retry_at=due, own_failure=True)
         read_before, entries = entries, journal.read()
         ctx = Ctx(engine, ref, journal, entries, facts, workflow)
         waits_for_a_read = False
