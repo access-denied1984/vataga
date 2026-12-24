@@ -1,11 +1,13 @@
 """The core of a runner takes, renews and reports its leases with the hub (ADR 0015 decisions 8 and 10)."""
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from tests.dispatch.hub_world import HubWorld
 from tests.dispatch.runner_world import RunnerWorld
 from vataga.dispatch.domain.lease import Executor
+from vataga.engine.fleet.runner import Runner
 
 
 def give_to_alpha(hub):
@@ -184,3 +186,26 @@ def test_a_restarted_runner_without_the_hub_starts_no_step_after_its_lease(hub, 
     beta.turn(2)
     beta.turn(2)
     assert beta.steps == ["app#1"]
+
+
+def published_free(beta, daemon_free=1):
+    """`slots_free` of the poll of the machine, whose daemon holds `queue.parallel - daemon_free` slots of its own."""
+    core = beta.core
+    runner = Runner(core.loaded, core.state, core.machine_file)
+    runner.publish(SimpleNamespace(loaded=core.loaded, served=lambda: [], free_slots=lambda: daemon_free, started_at=None, known={}))
+    return runner.snapshot["slots_free"]
+
+
+def test_a_runner_whose_core_is_full_reports_no_free_slot(hub, beta):
+    assert beta.core.value("queue.parallel") == 1 and published_free(beta) == 1
+    hub.ready(1)
+    beta.starts_run = True
+    beta.turn()
+    beta.turn(1)
+    assert published_free(beta) == 0
+    assert published_free(beta, daemon_free=0) == 0     # never below none
+    beta.agent.running.clear()
+    beta.starts_run = False
+    beta.turn(2)
+    beta.turn(1)
+    assert published_free(beta) == 1

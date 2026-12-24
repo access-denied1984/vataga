@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from vataga import shipped
-from vataga.dispatch.adapters.store import NO_GENERATION, Store
+from vataga.dispatch.adapters.store import HELD_SLOTS, NO_GENERATION, Store
 from vataga.dispatch.adapters import hub, remote as hub_link, runs
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
@@ -286,6 +286,7 @@ class Core:
         self.expire(now)
         self.flush_chats(now)
         self.dispatch(now)
+        self.record_held()
 
     async def serve(self, stop):
         """Turn until `stop` (an Event) is set. `work` runs on its own thread; the loop only looks for the steps that hang, so a blocked poll
@@ -493,6 +494,11 @@ class Core:
             if repository is None or ref_repository == repository:
                 total += count
         return total
+
+    def record_held(self):
+        """The slots taken, in the store: the daemon, another process, reports the machine's free slots without them."""
+        if (found := str(self.held_slots())) != self.store.meta(HELD_SLOTS):
+            self.store.set_meta(HELD_SLOTS, found)
 
     def free_for(self, repository):
         cap = self.loaded_of(repository).value(f"repositories.{repository}.parallel", self.value("queue.parallel"))

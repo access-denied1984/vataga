@@ -625,7 +625,7 @@ class Runner:
                  and not runtimes.managed(loaded, name)})
         from .. import api
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
-                 "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots(), 0),
+                 "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots() - front.core_held(self.state, loaded), 0),
                  "slots_total": loaded.value("queue.parallel"),
                  "begun_offsets": self.begun_offsets(daemon),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(NAMES)}}
