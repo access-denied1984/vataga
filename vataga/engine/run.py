@@ -107,6 +107,7 @@ class Engine:
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
     commit: str = ""           # the commit of the code the serving process runs (the fact `engine_commit`); "" outside a daemon or a core
     intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
+    noted: object = None       # `noted(engine, ref, facts)` is told what a read of a reference's facts found; a core keeps it for its task list
 
     def __post_init__(self):
         if self.choose is providers.choose:          # the readings of the providers are noted under the state
@@ -3731,9 +3732,11 @@ def read(engine, ref, entries=None):
     facts = replace(works.facts(engine, ref, entries or []), engine_commit=engine.commit, now=engine.now().isoformat())
     flow = workflow_of(engine, ref)
     used = flow.reads("no_setup")
-    if not used or not setup_command(engine):
-        return facts
-    return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+    if used and setup_command(engine):
+        facts = replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+    if engine.noted is not None:
+        engine.noted(engine, ref, facts)
+    return facts
 
 
 def error_place(error):

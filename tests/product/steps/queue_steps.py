@@ -14,7 +14,7 @@ def rows_of(ctx):
 
 @given(parsers.parse("tasks 1 and 2 are in Now"))
 def _two_tasks_in_now(scene):
-    scene.ctx = serve(scene.tmp, loop=True)
+    scene.ctx = serve(scene.tmp)
     assert {n: row["kind"] for n, row in rows_of(scene.ctx).items()} == {1: "queued", 2: "queued"}
 
 
@@ -54,7 +54,7 @@ def _not_listed(scene, number):
 
 @given("task 1 is in work")
 def _in_work(scene):
-    scene.ctx = serve(scene.tmp, loop=True)
+    scene.ctx = serve(scene.tmp)
     go(scene.ctx.engine, 1, "branch")
     assert rows_of(scene.ctx)[1]["kind"] == "now"
 

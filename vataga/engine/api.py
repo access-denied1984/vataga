@@ -137,7 +137,7 @@ def listed_rows(server):
     pulled, facts, rows = read_rows(server)
     shown = {row.reference for row in rows}
     rows += [row for row in daemon.done_rows(server.loaded, daemon_.state, facts, daemon.week_start()) if row.reference not in shown]
-    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled)
+    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled, facts)
 
 
 def read_rows(server):
@@ -151,7 +151,7 @@ def read_rows(server):
     return pulled, facts, rows
 
 
-def with_holds(daemon_, rows, pulled=None):
+def with_holds(daemon_, rows, pulled=None, facts=None):
     """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`) and the core's hold of a task it serves (`rows.hold`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {**getattr(daemon_, "fleet_waits", {}),
              **{reference: row.hold for reference, row in (pulled or {}).items() if row.hold}}
@@ -160,12 +160,18 @@ def with_holds(daemon_, rows, pulled=None):
     found = []
     for row in rows:
         known = getattr(daemon_, "known", {}).get(row.reference)
+        ref, held = (known.ref, known.held) if known is not None else (None, ())
+        if known is None and row.reference in (pulled or {}):       # the core's task: what blocks it is in the facts the core read
+            entry = (facts or {}).get(row.reference)
+            if entry is not None and entry.facts is not None and entry.facts.blocked:
+                repository = row.reference.rpartition("#")[0]
+                ref, held = refs.parse(daemon_.engine(repository).loaded, row.reference), entry.facts.blocked
         restarted = False
-        if known is not None and known.held and row.kind == "now" and row.state == "waiting":
-            engine = daemon_.engine(known.repository)
-            entries = daemon_.journal(engine, known.ref).read()
-            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, known.ref).on_end())
-        blocked = known.held if known is not None and (row.kind == "queued" or restarted) else ()
+        if held and row.kind == "now" and row.state == "waiting":
+            engine = daemon_.engine(ref.repository)
+            entries = daemon_.journal(engine, ref).read()
+            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, ref).on_end())
+        blocked = held if row.kind == "queued" or restarted else ()
         if blocked:
             row = replace(row, state="waiting", step=blocked_reason(blocked))
         if row.reference in waits:
@@ -258,8 +264,8 @@ def get_inbox(server, query, headers, body):
 
 def get_queue(server, query, headers, body):
     """`GET /api/queue`; `?view=page`: without `tasks`, which the page has from `GET /api/tasks`."""
-    pulled, _, tasks = read_rows(server)
-    rows = with_holds(server.daemon, tasks, pulled)
+    pulled, facts, tasks = read_rows(server)
+    rows = with_holds(server.daemon, tasks, pulled, facts)
     engines = server.daemon.engines()
     found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
                            getattr(server.daemon, "repository_rows", list)())

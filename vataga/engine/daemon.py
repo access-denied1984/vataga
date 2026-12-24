@@ -83,6 +83,7 @@ from urllib.parse import quote, unquote
 from ..common import pathinstall, versions
 from . import (api, api_json, branches, bridge, chat, events, findings, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
+from ..dispatch.adapters import facts as core_facts
 from ..dispatch.adapters import front
 from ..dispatch.adapters import notices as notices_
 from ..dispatch.application import failures as failed_steps
@@ -1218,7 +1219,9 @@ class Daemon:
         for reference, known in sorted(list(self.known.items()), key=lambda one: self.sequence.get(one[0], 0)):
             before = self.stored.references.get(reference)
             found[reference] = before if known.facts is None and before is not None else store.Entry(known.facts, known.pr, known.read_at)
-        return {**found, **{reference: entry for reference, entry in self.stored.references.items() if reference not in found}}
+        found = {**found, **{reference: entry for reference, entry in self.stored.references.items() if reference not in found}}
+        pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}      # the core reads those and keeps them
+        return {**found, **{reference: entry for reference, entry in core_facts.load(self.state).items() if reference.rpartition("#")[0] in pulled}}
 
     def epics_stored(self):
         """`{reference of an epic: store.EpicEntry}`: the snapshots of the epics, derived from the queue trees; an epic the tree does not hold

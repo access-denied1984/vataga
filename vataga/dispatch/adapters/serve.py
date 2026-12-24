@@ -23,11 +23,12 @@ from pathlib import Path
 
 from vataga import shipped
 from vataga.dispatch.adapters.store import HELD_SLOTS, NO_GENERATION, Store
-from vataga.dispatch.adapters import front, hub, jobs, notices, remote as hub_link, runs
+from vataga.dispatch.adapters import facts, front, hub, jobs, notices, remote as hub_link, runs
 from vataga.dispatch.adapters.door import Door
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import inherit_leases, renew_leases, return_expired, take_ready
+from vataga.dispatch.application import failures as failed_steps
 from vataga.dispatch.application import problems as problem_cases
 from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import after, order
@@ -268,6 +269,7 @@ class Core:
                 if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
                     found.intake = self.intake
                 found.commit = self.started_at or ""
+                found.noted = lambda engine, ref, read: facts.note(self.state, engine, ref, read, self.clock())
             except Exception as error:      # a repository that cannot be reached must not stop the others
                 if not isinstance(error, settings.SettingsError) or str(error) != said:     # settings that do not load are logged once
                     self.log(f"core: {repository}: {error}")
@@ -501,6 +503,7 @@ class Core:
         def find(through):
             self.repair_order[through.repository] = findings.repair_tasks(through)
             found = daemon.find(through, create=True, queue=read_queue(through, self.clock()))
+            self.record_facts(through, {ref.text() for ref, _ in found})
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
             return (*find(engine), [])
@@ -509,6 +512,17 @@ class Core:
             return None, None, readied
         items, titles = found
         return items, titles, [*readied, *self.intake.git_pass(engine)]
+
+    def record_facts(self, engine, listed):
+        """The facts of the tasks the core knows that the pass did not list (closed, or taken from the queue), for the task list: no step reads
+        those of a task the sources no longer show. A task whose read failed is its step's to read again."""
+        gone = []
+        for reference, _repository, _workflow, _ended in self.store.refs(engine.repository):
+            if reference in listed or reference in self.flights or (ref := self.parsed(reference)) is None:
+                continue
+            if not failed_steps.unread(Journal(ref.repository, ref.name(), self.state).read()):
+                gone.append(ref)
+        facts.record(self.state, engine, gone, self.clock(), self.log)
 
     def ready_after_read(self, repository, readied, now):
         """A task whose fact a read changed, or that waited for one, is ready: a `changed` or a `read` event."""

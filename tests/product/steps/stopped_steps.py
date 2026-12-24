@@ -310,7 +310,7 @@ def order(scene):
 @given("task 2 was in work and the owner stopped it")
 def stopped(scene):
     if scene.ctx is None:
-        scene.ctx = serve(scene.tmp, loop=True)
+        scene.ctx = serve(scene.tmp)
         scene.ctx.world.queued = [2]
     written = journal(scene.ctx, 2)
     written.append({"step": "take task", "result": "ok", "source": "engine"})

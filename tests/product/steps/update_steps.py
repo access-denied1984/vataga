@@ -15,7 +15,7 @@ from pytest_bdd import given, parsers, then, when
 from vataga.engine import inbox, processes, run
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.chat import hold_sends, outbox
-from vataga.engine.daemon import NOT_UPDATED, RESTART_CODE
+from vataga.engine.daemon import NOT_UPDATED, RESTART_CODE, close_newer
 from vataga.engine.journal import Journal
 from tests.engine import shell_agent
 from tests.product.patience import WAIT
@@ -554,7 +554,7 @@ def _update_goes_through(scene):
 def _newer_runs_end(scene):
     world = world_of(scene)
     (world.agent.home(scene.handle) / "agent.json").write_text(json.dumps({"format": processes.FORMAT}))
-    world.daemon.close_newer(world.engine("alpha"))
+    close_newer(world.engine("alpha"))          # as the core does after a pass (`Core.run_jobs`)
 
 
 @when(parsers.parse("the cause of the notice of {kind} is over"))
