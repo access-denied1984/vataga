@@ -6,7 +6,7 @@ setting `skills.superpowers.<agent>.install`.
 import time
 
 PROMPT = ("Working practices: before you start, load each skill below with your agent's skill mechanism and follow it "
-          "for the whole task:\n{lines}\n")
+          "for the whole task (a skill not found by its name is listed as `superpowers:<name>`):\n{lines}\n")
 
 
 class Superpowers:
