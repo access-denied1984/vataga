@@ -571,6 +571,13 @@ first task that waits: shipped `{ queue = 0, inbox = 600, telegram = 3600 }`; a 
 that joins the cause changes the row and sends no new message, and `seen` puts the row of the inbox away until it is a new problem.
 It closes when the step of each task has a result, or its round ended.
 
+For a step that raised, the engine also enters one finding for the cause (`engine finding add`'s workflow) in the repository
+`repairs.repository` names (shipped: the engine's own; `""`: none). Its location is the innermost line of the engine outside the
+files `repairs.helpers` lists (globs; shipped: the git and code host helpers), and its record holds `repair`, the key. A task that
+joins the cause, and a repair that does not cure it, file nothing more; a failure that comes back after every task stopped waiting
+is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
+one that is served and enables no such workflow is named in the daemon's log when it is loaded.
+
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.

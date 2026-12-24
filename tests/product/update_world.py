@@ -329,7 +329,7 @@ class UpdateWorld:
         names = self.repositories
         (self.tmp / "engine.toml").write_text(
             '[skills]\nadapter = "none"\n'
-            + "".join(f'[repositories.{name}]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n'
+            + "".join(f'[repositories."{name}"]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n'
                       + ('core = "pull"\n' if name in self.pulled else "") + self.repository_extra for name in names)
             + (f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\nruntime_path = "{self.remote.runtime}"\n' if self.code else "[daemon]\n")
             + f'update_wait = {self.update_wait}\n'

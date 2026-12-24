@@ -55,6 +55,7 @@ from pathlib import Path
 from ..adapters.github.git_tools import git as run_git
 from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures
+from ..findings.application import repair as repairs
 from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
@@ -3679,6 +3680,21 @@ def error_place(error):
     return f"{type(error).__name__}:{own[-1][0].stem}.{own[-1][1]}" if own else ""
 
 
+def raised_at(engine, error):
+    """`file:line` (from the root of the code) of the innermost line of the engine that raised `error`, the files of `repairs.helpers` passed
+    over; None when no other line of it is in the traceback."""
+    root = Path(__file__).resolve().parents[2]
+    package = str(root / "vataga")
+    frames = [(Path(f.f_code.co_filename).relative_to(root).as_posix(), line) for f, line in traceback.walk_tb(error.__traceback__)
+              if f.f_code.co_filename.startswith(package)]
+    return repairs.raised_at(frames, engine.loaded.value("repairs.helpers", []))
+
+
+def place_fields(engine, error):
+    """What an `error` entry says of where `error` was raised: its `place` (`error_place`) and `raised_at`."""
+    return {**({"place": place} if (place := error_place(error)) else {}), **({"raised_at": line} if (line := raised_at(engine, error)) else {})}
+
+
 def counts_unread(error):
     """Whether a read of the facts that raised `error` is a failure of the task (`failures.counts_unread`)."""
     from . import machine_check      # it imports modules that import this one
@@ -3697,7 +3713,7 @@ def record_unread(engine, ref, journal, error):
         return
     journal.first = journal.first or first_entry(ref)      # the read may fail before anything began the journal
     journal.append({"error": failures.FACTS, "reason": repr(error), "source": "engine", **({"engine": engine.commit} if engine.commit else {}),
-                    **({"place": place} if (place := error_place(error)) else {})})
+                    **place_fields(engine, error)})
 
 
 def read_counted(engine, ref, journal, entries, cached=False):
@@ -3811,7 +3827,7 @@ def record_repair(engine, journal, entries, flow):
         return
     entry, step, cause = found
     journal.append({"repair": step, "cause": cause, "key": failures.key(entry, step, cause), **({"engine": engine.commit} if engine.commit else {}),
-                    "source": "engine"})
+                    **({"raised_at": entry["raised_at"]} if cause == failures.ERROR and entry.get("raised_at") else {}), "source": "engine"})
 
 
 def setup_command(engine):

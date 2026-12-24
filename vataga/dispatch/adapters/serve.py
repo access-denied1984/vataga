@@ -241,6 +241,7 @@ class Core:
                     daemon.tell_unloaded(repository, self.state, error, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                     raise
                 self.unloaded.pop(repository, None)
+                daemon.report_unrepairable(loaded, repository, self.log)
                 daemon.close_unloaded(repository, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
@@ -775,7 +776,10 @@ class Core:
             return
         stepped, self.stepped = self.stepped, []
         try:
-            self.repairs.sync(engines, stepped, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
+            name = self.loaded.value("repairs.repository")
+            target = self.engine(name) if name in self.loaded.names("repositories") and settings.handed_over(self.loaded, name) else None
+            self.repairs.sync(engines, stepped, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc), target,
+                              lambda text: self.log(text))
         except Exception as error:      # a problem that cannot be written must not stop the core
             self.log(f"core: the problems of the waits for repair were not kept: {error}")
 
@@ -799,7 +803,7 @@ class Core:
         problems.leave(self.state, flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
                         **({"engine": self.started_at} if self.started_at else {}),
-                        **({"place": place} if (place := run.error_place(error)) else {})})
+                        **run.place_fields(flight.engine, error)})
         if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up", own_failure=True)
         return run.Outcome(Step(name), None, repr(error), own_failure=True)

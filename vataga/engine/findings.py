@@ -23,6 +23,7 @@ from pathlib import Path
 from dataclasses import asdict, dataclass
 
 from ..findings import application as intake
+from ..findings.application import repair as repairs
 from ..ports.tracker import TrackerError
 from . import checks, refs, rounds, targets
 from .journal import NOTICES, Journal
@@ -305,14 +306,15 @@ def reentered(engine, ref, journal, finding, source, issue, task, kept):
     return True
 
 
-def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False, by_owner=False, again=False):
+def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False, by_owner=False, again=False, repair=None):
     """`(Ref, entered)`: the finding's journal, made now (`entered`) or there already. The record is written once, under the journal's lock;
     `issue` is the number of the tracker issue it came from, `task` the task whose role's result held it (no part of the marker: the same finding
     seen from two tasks is one, and keeps the first). The record's entry keeps the finding's place (`place` when given, else the place of the location
     in the file at `seen_at`, else on the target of `workflow`, the task's when none) and the digest of the place on the target; `engine_test` marks the
     finding the engine enters for a test. A finding at the place of an open finding or of one with an open task is not entered, unless
     `by_owner`: the owner adds it himself. With `again` a journal whose last round ended, and was not stopped by the owner, gets a `restart` and the
-    record once more (`entered`): the finding is looked into again, whatever covers its place."""
+    record once more (`entered`): the finding is looked into again, whatever covers its place. `repair` is the key of the cause of a finding the
+    engine enters for its own failure, kept in the record's entry."""
     loaded, repository = engine.loaded, engine.repository
     name = workflow_of(loaded, repository, source)
     prefix = loaded.workflow_value(repository, name, "prefix") or ""
@@ -323,7 +325,8 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
     def kept():
         found, target = reading(engine, finding, seen_at, place, workflow)
         digest = intake.digest_of(found.file, target, found, patterns_for(engine, found.file))
-        return found, target, {"place": found.key(), "digest": digest, **({"engine_test": True} if engine_test else {})}
+        return found, target, {"place": found.key(), "digest": digest, **({"engine_test": True} if engine_test else {}),
+                               **({"repair": repair} if repair else {})}
 
     fresh = Journal(repository, ref.name(), engine.state).listed() == []
     keep = {}
@@ -336,6 +339,23 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
         return ref, reentered(engine, ref, journal, finding, source, issue, task, kept)
     entered = journal.append(record_entry(finding, source, issue, task, keep), only_new=True)
     return ref, entered is not None
+
+
+def looks_into_findings(engine, workflow):
+    """Whether `workflow` is one that works on findings."""
+    return engine.loaded.workflow_value(engine.repository, workflow, "works_on") == WORKS_ON
+
+
+def enter_repair(engine, key, location, commit, waits):
+    """Enter the finding of the cause `key` in the repository of `engine` (`repairs.repository`), at `location`, the line of the engine that
+    raised, as `commit` of its code has it. `waits` names the waits of the tasks for the cause: journal 0 keeps those a finding was entered
+    for, so that one cause is entered once, whoever looks and however often. ValueError when the repository runs no workflow for findings."""
+    journal = Journal(engine.repository, NOTICES, engine.state)
+    filed = next((entry["waits"] for entry in reversed(journal.listed()) if entry.get("repair_cause") == key), [])
+    if repairs.is_new(waits, filed):
+        enter(engine, make(location, *repairs.finding_of(key)), seen_at=commit, again=True, repair=key)
+    if set(waits) - set(filed):
+        journal.append({"repair_cause": key, "waits": sorted(waits), "source": "engine"})
 
 
 def of_command(engine, workflow, since):

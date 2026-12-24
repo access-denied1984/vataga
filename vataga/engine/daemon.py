@@ -51,7 +51,8 @@ at, until an interrupt of the workflow's scheme holds the task (the shipped `ste
 round whose scheme says nothing of a failure (an older pin) gets one inbox entry after `daemon.failures` of them in a row
 (`<step>: gave up`, options retry and stop) and no more tries.
 The tasks that wait for repair (their journals' `repair` entries) for one cause are one problem (`repair:<key>`) that names them, shown
-as `repairs.show` says; it closes when none waits (`RepairProblems`).
+as `repairs.show` says; it closes when none waits (`RepairProblems`). Where a step raised, one finding for the cause is entered in the
+repository of `repairs.repository`, when it is served.
 A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5.
 A step that met a failure of a service (the adapter's error says so with its `reason`: no connection, a timeout, a 5xx, a rate limit, a
 refused login) waits and writes no `error`: it is tried again after the rate limit's reset, or after a backoff that doubles from
@@ -80,7 +81,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
+from . import (api, api_json, branches, bridge, chat, events, findings, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
 from ..dispatch.application import failures as failed_steps
@@ -529,6 +530,7 @@ class RepairProblems:
 
     def __init__(self):
         self.waits, self.read = {}, set()       # reference -> (its `Ref`, the key); the repositories whose journals were all read
+        self.raised = {}        # reference -> (name of the wait, line that raised, commit): the waits a finding may be entered for
 
     def due(self, engines):
         return any(repository not in self.read for repository in engines)
@@ -538,14 +540,31 @@ class RepairProblems:
         found = None
         if any("repair" in entry for entry in entries):
             found = failed_steps.waiting(entries, run.retries_of(engine, ref, entries))
+        self.raised.pop(ref.text(), None)
         if found:
             self.waits[ref.text()] = (ref, found["key"])
+            if found.get("raised_at") and not findings.looks_into_findings(engine, ref.workflow):
+                index = next(i for i, entry in enumerate(entries) if entry is found)
+                self.raised[ref.text()] = (f"{ref.text()}@{index}", found["raised_at"], found.get("engine"))
         else:
             self.waits.pop(ref.text(), None)
 
-    def sync(self, engines, stepped, state, source, now):
+    def enter(self, target, log):
+        """One finding for each cause a step raised, in the repository of `target`."""
+        causes = {}
+        for reference, raised in sorted(self.raised.items()):
+            if reference in self.waits:
+                causes.setdefault(self.waits[reference][1], []).append(raised)
+        for key, raised in causes.items():
+            _, line, commit = raised[0]
+            try:
+                findings.enter_repair(target, key, line, commit, [wait for wait, _, _ in raised])
+            except Exception as error:      # one cause that cannot be entered must not keep the others, or the problems, out
+                log(f"engine: {target.repository}: no finding was entered for the repair of {key}: {error}")
+
+    def sync(self, engines, stepped, state, source, now, target=None, log=print):
         """Bring the problems up to what the tasks of `engines`' repositories wait for; `stepped`: the `Ref`s stepped since the last call.
-        Whether a problem or a journal changed."""
+        Whether a problem or a journal changed. `target`: the engine of `repairs.repository`, None when nothing is entered."""
         retired = False
         for repository, engine in sorted(engines.items()):
             if repository not in self.read:
@@ -560,7 +579,19 @@ class RepairProblems:
         for reference, (ref, key) in sorted(self.waits.items()):
             if ref.repository in engines:
                 waits.setdefault(f"{REPAIR}{key}", (key, []))[1].append(reference)
+        if target is not None:
+            self.enter(target, log)
         return problems.held(state, waits, set(engines), now) or retired
+
+
+def report_unrepairable(loaded, repository, log):
+    """Say at the load that `repairs.repository` names a repository no failure of the engine can be entered in."""
+    if repository != loaded.value("repairs.repository"):
+        return
+    try:
+        findings.workflow_of(loaded, repository)
+    except ValueError as error:
+        log(f"engine: repairs.repository is {repository!r}, but no failure of the engine is entered there: {error}")
 
 
 def retire_repair_notices(repository, state, source):
@@ -776,6 +807,7 @@ class Daemon:
                 if settings.handed_over(loaded, repository):
                     close_unloaded(repository, self.state, "daemon", self.moment())
                 self.report_old_keys(loaded)
+                report_unrepairable(loaded, repository, self.log)
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others
@@ -2399,7 +2431,7 @@ class Daemon:
                 problems.leave(engine.state, reference, self.moment())
                 journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
                                 **({"engine": self.started_at} if self.started_at else {}),
-                                **({"place": place} if (place := run.error_place(error)) else {})})
+                                **run.place_fields(engine, error)})
                 self.fail(reference, node, repr(error))
         else:
             self.retry_later(known)     # before any step began (a read failed)
@@ -2520,7 +2552,9 @@ class Daemon:
             return
         self.repairs_due, stepped, self.stepped = False, self.stepped, []
         try:
-            if self.repairs.sync(engines, stepped, self.state, "daemon", self.moment()):
+            name = self.loaded.value("repairs.repository")
+            target = self.engine(name) if name in self.served() else None
+            if self.repairs.sync(engines, stepped, self.state, "daemon", self.moment(), target, self.log):
                 self.inbox_changed = True
         except Exception as error:      # a problem that cannot be written must not stop the queue
             self.log(f"engine: the problems of the waits for repair were not kept: {error}")

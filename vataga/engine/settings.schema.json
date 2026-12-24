@@ -1808,6 +1808,18 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "repository": {
+          "type": "string",
+          "description": "The repository a failure of the engine is entered in as a finding, one for each cause; `\"\"`: none. One that is not served gets none."
+        },
+        "helpers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Globs of files passed over when the line of the engine that raised is looked for."
+        },
         "show": {
           "type": "object",
           "description": "`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
