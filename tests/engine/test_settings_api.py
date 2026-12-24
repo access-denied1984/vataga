@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine import schemes
 from vataga.engine import agents, api, events, machine_file, settings, settings_view
 
 
@@ -456,7 +457,7 @@ def test_a_put_of_a_command_text_through_the_phone_is_applied(server, folder):
         '\n[workflows.cmd]\nworks_on = "task"\nprefix = "c-"\nid_pattern = "[0-9]+"\nstart = "run it"\n'
         '[workflows.cmd.nodes."run it"]\nkind = "command"\nrun = ["true"]\nrepeat = "safe"\n'
         '[workflows.cmd.nodes.done]\nkind = "end"\nreason = "done"\n'
-        '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n'))
+        '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n' + schemes.fails("cmd")))
     status, _ = put(server, folder, {'workflows.cmd.nodes."run it".run': ["false"]}, listener="public")
     assert status == 200 and '["false"]' in engine_text(folder)
 

@@ -46,7 +46,8 @@ def linear(name, steps, passes=None, on=None, per=None, again_when="", starts_wh
         nodes[before]["next"] = after
     nodes["done"] = {"kind": "end", "reason": "done"}
     nodes["stopped"] = {"kind": "end"}
-    edges = {}
+    # a result that neither passes nor has a route of `on` is the owner's: the check wants every result taken
+    edges = {f"{s}: else": {"from": s, "to": "@owner", "order": 1001} for s in steps}
     for n, (key, target) in enumerate(sorted(on.items()), 1):
         step, _, result = key.partition(": ")
         edges[key] = {"from": step, "to": target, "when": f"result == '{result}'", "order": n}
@@ -89,6 +90,15 @@ def cut(shipped, steps, gates=(), nodes=(), edges=(), interrupts=(), **more) -> 
 
 
 MINIMAL = {"works_on": "task", "start": "done", "on_end": ""}
+
+
+def fails(name, end="done", prefix="") -> str:
+    """The TOML text of what the check wants of a workflow `name` that runs steps: it waits when a step keeps failing. `end` is one of its
+    ends; `prefix` is the table path of the workflow in its layer."""
+    path = f'{prefix}workflows."{name}"'
+    return (f'[{path}.nodes."wait for repair"]\nkind = "wait"\nuntil = "false"\nnext = "{end}"\n'
+            f'[{path}.interrupts."step fails"]\nphase = "first"\norder = -1\nto = "wait for repair"\n'
+            'when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"\n')
 
 
 def minimal(name, **overrides) -> str:

@@ -1208,6 +1208,17 @@ workflows = ["task", "pr comments"]
 kind = "role"
 role = "worker"
 next = "done"
+on_limit = "worker: round limit"
+[workflows."pr comments".edges."worker: owner"]
+from = "worker"
+to = "@owner"
+[workflows."pr comments".nodes."worker: round limit"]
+kind = "ask"
+options = ["stop"]
+[workflows."pr comments".edges."worker: round limit: stop"]
+from = "worker: round limit"
+to = "done"
+when = "result == 'stop'"
 """ + trimmed([]) + """
 [workflows."pr comments"]
 works_on = "fake pr"

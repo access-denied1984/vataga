@@ -77,6 +77,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["none"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -109,6 +112,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["none"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -153,6 +159,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
     text += '\n[stands.app]\nup = ""\ndown = ""\n'
@@ -277,6 +286,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 """
     text = PROBE.replace('next = "reviewer"', 'next = "qa gate"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -481,6 +493,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -531,6 +546,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -680,6 +698,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
@@ -811,10 +832,15 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes
     text += '\n[stands.app]\nup = ""\ndown = ""\n[roles.qa]\ncheck = "cards"\n'
+    for flow, node in (("probe", "reviewer"), *((f, n) for f in ("task", "task local", "epic", "epic local", "epic close") for n in ("qa", "qa again"))):      # the check's own word, wherever `qa` runs
+        text += f'[workflows."{flow}".edges."{node}: no cards"]\nfrom = "{node}"\nto = "@owner"\nwhen = "result in [\'no cards\', \'invalid result\']"\n'
     repository = 'live_check = { roles = ["qa"], surfaces = { web = { stand = "app" } } }\n'
     world, agent, engine = probe(tmp_path, text, {'worker': [('done', {})], 'qa': [('pass', {})]}, repository)
     monkeypatch.setattr(tools, 'pick', lambda *args: 'ok')
@@ -987,6 +1013,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
     text += '\n[stands.app]\nup = ""\ndown = ""\n'

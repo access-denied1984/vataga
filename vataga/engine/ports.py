@@ -49,6 +49,10 @@ class PushRefused(Exception):
     write = "none"
 
 
+class PushContentRefused(PushRefused):
+    """The remote refuses the push for what its commits hold, such as a secret: only writing them anew helps."""
+
+
 class PushUnknown(Exception):
     """A push failed with no rejection from the remote (a lost connection or answer): the remote may or may not hold it."""
     write = "unknown"

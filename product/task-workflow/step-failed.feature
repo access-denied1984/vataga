@@ -88,7 +88,7 @@ Feature: A step that keeps failing
         | the engine starts on another commit |
         | an hour passes                      |
 
-    @target @task-1424
+    @task-1424
     Scenario: A workflow that says nothing of a failure is refused
       Given the settings hold a workflow that runs steps and has no interrupt that reads "failures_in_row"
       When the settings are loaded
@@ -164,13 +164,13 @@ Feature: A step that keeps failing
 
   Rule: Every result of a step has an edge
 
-    @target @task-1424
+    @task-1424
     Scenario: A result that no edge takes is refused when the settings load
       Given the settings hold a workflow whose step "merge" has no edge for the result "refused"
       When the settings are loaded
       Then they are refused, and the problem names "merge" and "refused"
 
-    @target @task-1424
+    @task-1424
     Scenario: The answering role gets a merge that was refused first
       Given the orchestrator answers the questions of the repository
       And the code host refuses the merge of task 1

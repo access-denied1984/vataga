@@ -267,3 +267,41 @@ phase = "after"
 when = "stale('fixer')"
 to = "fixer"
 order = 6
+
+# A result no other edge takes is the owner's (#1424).
+[workflows."pr comments".edges."checks: else"]
+from = "checks"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."fixer: else"]
+from = "fixer"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."pr branch: else"]
+from = "pr branch"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."push: else"]
+from = "push"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."reviewer: else"]
+from = "reviewer"
+to = "@owner"
+order = 1001
+
+# A step that keeps failing is tried again later (#1424).
+[workflows."pr comments".nodes."wait for repair"]
+kind = "wait"
+until = "false"
+next = "done"
+
+[workflows."pr comments".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"

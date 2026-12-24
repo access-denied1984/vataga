@@ -39,7 +39,7 @@ Feature: A service that does not answer
         | a read of GitHub               |
         | a push that has no connection  |
 
-    @target @task-1424
+    @task-1424
     Scenario: A push refused for the content of a branch is a failure of its task
       Given GitHub refuses the push of task 1 for what a file holds
       When the engine steps task 1 until it waits

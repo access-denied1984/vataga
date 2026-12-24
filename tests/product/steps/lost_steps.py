@@ -29,7 +29,8 @@ NODE = "run it"
 RUN_LIFE = 3600      # seconds the sleeping process of a real run lives: a left one must not end by itself while a check looks for it
 COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
                 '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "%d"]\nrepeat = "safe"\n'
-                'passes = ["ok"]\nnext = "worker"\n') % RUN_LIFE
+                'passes = ["ok"]\nnext = "worker"\n'
+                '[workflows.task.edges."run it: owner"]\nfrom = "run it"\nto = "@owner"\n') % RUN_LIFE
 
 
 @pytest.fixture(autouse=True)

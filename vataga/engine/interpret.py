@@ -27,12 +27,10 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import FAILURE_COUNTS, RUNS, _names, answers_questions, failure_asks, is_route
+from .scheme_check import FAILURE_COUNTS, JOURNAL_ALONE, RUNS, _names, answers_questions, failure_asks, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
-# what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
-JOURNAL_ALONE = FAILURE_COUNTS | {"failure_cause", "failure_age", "failed_on", "words_in_row", "engine_commit"}
 
 
 class Env:

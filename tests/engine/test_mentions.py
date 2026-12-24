@@ -138,7 +138,10 @@ def test_the_fingerprint_follows_the_edit_and_the_deletion(tmp_path):
 
 
 def test_a_role_added_before_inbox_entry_runs_by_settings_only(tmp_path):
-    world, agent, engine, ref = world_of(tmp_path, '[workflows.mention]\nstart = "worker"\n[workflows.mention.nodes.worker]\nkind = "role"\nrole = "worker"\nnext = "inbox entry"\n')
+    world, agent, engine, ref = world_of(tmp_path, '[workflows.mention]\nstart = "worker"\n[workflows.mention.nodes.worker]\nkind = "role"\nrole = "worker"\nnext = "inbox entry"\non_limit = "worker: round limit"\n'
+                                     '[workflows.mention.edges."worker: owner"]\nfrom = "worker"\nto = "@owner"\n'
+                                     '[workflows.mention.nodes."worker: round limit"]\nkind = "ask"\noptions = ["stop"]\n'
+                                     '[workflows.mention.edges."worker: round limit: stop"]\nfrom = "worker: round limit"\nto = "done"\nwhen = "result == \'stop\'"\n')
     engine.tracker.found[ID] = mention()
     assert label(run.step(engine, ref))[0] == "worker"
     prompt = agent.started[0]["prompt"]

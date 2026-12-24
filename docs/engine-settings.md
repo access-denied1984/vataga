@@ -54,6 +54,10 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
   the shipped one included. The first error stops the load; the others are in `Settings.problems`, the warnings in `Settings.warnings`.
 - A workflow has `steps` or `nodes`, not both: setting both is an error naming both keys (until the old format is gone).
 - A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error. A file edit that breaks only one repository's workflows is taken, and stops that repository (see "Settings that do not load"). A PUT that would break them, or that leaves them broken, is refused.
+- Every result of a step or an ask has an edge that takes it: a default edge (no `when`), or a guard that is true for that result. A node
+  with a result no edge takes is refused, and the error names both; a written edge to `@owner` is enough. A role's results follow its
+  settings: a `verdicts` entry or the words of its `check` (such as `no scenario` of `walk`) need an edge on every node that runs the role,
+  in every workflow. A node with a limit of visits or rounds needs `on_limit`, except the answering role's.
 - `options` of an `ask` node are at most three, each of one to three words.
 - A `command` node runs `run`, a program and its arguments, in the task's worktree; no shell parses them. The words `{folder}`, `{branch}`,
   `{head}`, `{ref}`, `{file:PATH}` (the file's content) and `{env:NAME}` are replaced; another `{word}`, or a `NAME` that `env` does not list,
@@ -734,7 +738,7 @@ A `push` and a `post review` wait only in a workflow that has their ask. `merge_
 ### The role `splitter`
 
 No shipped workflow cuts a task: a task is cut by whoever files it, and the worker's verdicts are `done` and `ask_owner`. A worker that
-answers `split` anyway gives a result no edge routes; it is no question, so it goes on by the implicit `else` edge to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
+answers `split` anyway gives a result that is none of the role's verdicts; it is no question, so it goes on by the written edge of the worker to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
 check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
 (enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
 role's `verdicts`.

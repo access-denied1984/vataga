@@ -218,6 +218,10 @@ to = "owner yes on push target"
 when = "result == 'changed'"
 order = 2
 
+[repositories."owner/name".workflows."task local".edges."push target: owner"]     # every other result is a question
+from = "push target"
+to = "@owner"
+
 [repositories."owner/name".workflows."task local".nodes."push target: round limit"]
 kind = "ask"
 options = ["one more round", "stop"]
@@ -294,13 +298,17 @@ and QA run again, the worker and the review do not. A conflict runs the worker, 
   new commit. A merge with a conflict stays open in the worktree and goes to the worker as the interrupt `conflict` does (its prompt says somebody else pushed to the
   branch); it has the limit of five and its question to the owner. The head the engine pushed last (`data.commit` of the latest `ok` of a step tagged `publishes`, after the
   last restart on a fresh branch) is the mark: a worktree that holds it while the remote does not is `rewritten`, a remote that holds it while the worktree does not is
-  `dropped`. Neither result has an edge, so each is a question that names both heads; the engine changes nothing. The push goes over the head `take_in` read; `moved`,
+  `dropped`. Each leads to the ask of its name (`push: rewritten`, `push: dropped`, options `retry` and `stop`), which names both heads and
+  goes to the orchestrator first where it answers; the engine changes nothing. The push goes over the head `take_in` read; `moved`,
   for a branch that moved in between, leads back to `push` and needs no limit. A push without `take_in` (the epic's) goes over `expected_remote`.
 - A push the remote refuses by a rule of its own (a protected branch, a hook), or while its branch did not move, is `refused`, with or without `take_in`.
   It never goes back to the round: in `task`, `epic` and `pr comments` it is the ask `<step>: refused` with the reason git gave
   (`retry` pushes again, `stop` ends the task). The orchestrator, where it answers, gets the ask at most twice in a round; after that it is the owner's.
-- `push` says `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; no edge leaves
-  it, so the owner is asked. Until then the step waits and the worker does not run.
+- A push the code host refuses for what the commits hold (GitHub's secret protection, a file too large) is `content refused`. In `task` it goes
+  to the worker and in `pr comments` to the fixer, who is told the host's answer and the commits that were never pushed, to write them anew; it
+  spends a round of that role and the review follows. An epic has no role that writes code, so there it is the ask `push: refused`.
+- `push` says `not shown` when the pull request still shows an old head 120 seconds after the engine's last push of it; it leads to the ask
+  `push: not shown`, which the orchestrator gets first where it answers. Until then the step waits and the worker does not run.
 
 **Epic branches.** With `epic_branch = true` (shipped `false`), a task whose epic is in the queue is started from and delivered
 into the epic's branch (`epic_branch_name`, shipped `epic/{number}-{slug}`, rendered once and journalled in the epic's journal

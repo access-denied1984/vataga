@@ -2,6 +2,8 @@
 import re
 import subprocess
 
+# what GitHub writes when it does not take a push for what its commits hold (a secret, a file too large), not for where it goes
+CONTENT_REFUSALS = ("Push cannot contain secrets", "error: GH001:")
 # only what git and ssh say themselves: what a hook or a server prints may quote any of the phrases below
 OWN_LINES = re.compile(r"^(fatal:|error: RPC failed|ssh:|kex_exchange_identification:|client_loop:|Connection (closed|reset) by |Connection timed out during banner|"
                        r"Connection to \S+ port \d+ timed out|Connection to \S+ closed by remote host|Timeout, server \S+ not responding|\S+: Permission denied \(publickey)")
