@@ -3007,7 +3007,9 @@ def role_recover(ctx, step, started):
             verdict, data = "changed", moved
         if cleaned and isinstance(data, dict):
             data = {**data, "cleaned": cleaned}
-    if places:      # the answer is not recorded, only where its words are
+    if places and moved:        # the change is found once, so it is the result; it holds nothing the role said
+        data = moved
+    elif places:      # the answer is not recorded, only where its words are
         given = {"places": places, **({"commit": data["commit"]} if "commit" in data else {})}
         if "plan_step" in info:
             given["committed"] = data.get("commit") != info.get("commit") or committed_before(ctx, step)
@@ -3044,9 +3046,16 @@ def role_recover(ctx, step, started):
 
 
 def committed_before(ctx, step):
-    """Whether the run of the planned `step` that was given back for a forbidden word, the last result of the step, had committed."""
-    last = next((e for e in reversed(ctx.entries) if e.get("step") == step and "result" in e), None)
-    return bool(last and last["result"] == FORBIDDEN_WORD and (last.get("data") or {}).get("committed"))
+    """Whether a run of the planned `step` that was given back for a forbidden word had committed, with nothing since but runs that handed
+    over no work."""
+    for entry in reversed(ctx.entries):
+        if entry.get("step") != step or "result" not in entry:
+            continue
+        if entry["result"] == FORBIDDEN_WORD and (entry.get("data") or {}).get("committed"):
+            return True
+        if entry["result"] not in (FORBIDDEN_WORD, NOT_COMMITTED, FAILED):
+            return False
+    return False
 
 
 def handed_over(ctx, role, verdict):
