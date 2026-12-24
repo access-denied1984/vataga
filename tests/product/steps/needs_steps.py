@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from pytest_bdd import given, parsers, then, when
 
 from tests.engine.test_daemon import Machine
+from tests.product.core_driver import over_machine
 from tests.engine.test_settings_api import FakeDaemon, engine_text, put
 from tests.product.update_world import UpdateWorld
 from vataga.engine import api, application, describe, inbox, isolation, machine_check
@@ -35,14 +36,14 @@ def _starts(scene, tmp_path):
     if scene.feature != "machine-needs.feature":       # the same words in a feature of loading: this module's step is found last
         from tests.product.steps.load_steps import _starts as starts
         return starts(scene, tmp_path)
-    scene.daemon = scene.machine.daemon()
+    scene.daemon = over_machine(scene.machine)
     scene.daemon.tick()
 
 
 @then("no command that installs was run")
 def _none_run(scene):
     assert scene.listed, "the need was not checked"
-    assert scene.daemon.unmet_needs == []
+    assert scene.daemon.core.keeper.unmet == {}
     assert not scene.installed.exists()
 
 
@@ -87,14 +88,11 @@ def build(scene, monkeypatch, installs, count=1, extra=""):
 
 
 def turns(scene, done):
-    """Turns of the daemon, past the poll interval each, until `done()` holds with no step and no pass in flight."""
+    """Turns of the core, past the poll interval each, until `done()` holds with no step and no pass in flight."""
     world = scene.update
     for _ in range(50):
-        world.advance(world.poll_interval + 1)
-        world.tick()
-        world.wait_until(lambda: all(future.done() for future in [*world.daemon.busy.values(), world.daemon.keeping] if future),
-                         what="the steps and the pass over the needs to end")
-        world.tick()
+        world.turn()
+        world.settle()      # the steps and the pass over the needs end
         if done():
             return
     raise AssertionError("the tasks did not settle")
@@ -103,7 +101,7 @@ def turns(scene, done):
 def step_until_the_worker_waits(scene):
     """The worker's run is left running: the task waits for it."""
     world = scene.update
-    turns(scene, lambda: world.agent.starts and not world.daemon.busy)
+    turns(scene, lambda: world.agent.starts)
     for _ in range(3):
         world.advance(world.poll_interval + 1)
         world.tick()
@@ -144,7 +142,7 @@ def _all_wait(scene):
 
     def waiting():
         rows = inbox.problem_items(world.daemon.state, "inbox")
-        return rows and f"{scene.count} tasks wait" in rows[0].step and scene.ran.exists() and not world.daemon.busy
+        return rows and f"{scene.count} tasks wait" in rows[0].step and scene.ran.exists()
     turns(scene, waiting)
     for _ in range(3):
         world.advance(world.poll_interval + 1)
@@ -175,7 +173,7 @@ def _python_outside_only(scene, monkeypatch):
 
 @when("the engine checks what the machine needs")
 def _checks_needs(scene):
-    turns(scene, lambda: inbox.problem_items(scene.update.daemon.state, "inbox") and not scene.update.daemon.busy)
+    turns(scene, lambda: inbox.problem_items(scene.update.daemon.state, "inbox"))
 
 
 @then("the inbox holds 1 notice that names the Python")

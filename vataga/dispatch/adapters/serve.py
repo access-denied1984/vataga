@@ -31,11 +31,13 @@ from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import inherit_leases, renew_leases, return_expired, take_ready
 from vataga.dispatch.application import failures as failed_steps
 from vataga.dispatch.application import problems as problem_cases
+from vataga.dispatch.application import needs as need_cases
 from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import after, order
 from vataga.engine import bridge, chat, daemon, findings, inbox, migrations, orphans, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
+from vataga.engine import machine_check as machines
 from vataga.engine.adapters import github
 from vataga.engine.agent import FAILED
 from vataga.engine.writes import context
@@ -127,8 +129,11 @@ class Core:
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
                  load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), machine=None, checkout=None, remote=None,
-                 door=None):
+                 door=None, machine_check=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
+        self.check_machine_with = machine_check or (lambda *args: machines.causes(*args))     # `(loaded, repository, state, now)` -> the causes
+        self.machine_causes, self.token_causes, self.next_check = {}, {}, {}      # by repository: what stops it from taking a task; when it is next looked at
+        self.keeper = need_cases.Keeper()     # the needs of the machine (`jobs.keep_needs`)
         self.make_door, self.door = door, None     # `door(core)` makes the front door the core opens while it serves alone
         self.clock, self.log, self.load = clock, log, load
         self.loaded = load(None, self.machine_file)
@@ -306,6 +311,7 @@ class Core:
         self.finish_rounds()
         self.look_at_code(now)
         self.watch_runs(now)
+        self.check_machines(now)
         self.run_passes(now)
         self.read_what_is_waited_for(now)
         self.run_jobs(now)
@@ -448,6 +454,37 @@ class Core:
         on = provider is not None and loaded.repository_value(repository, f"webhooks.{provider}")
         return loaded.source_value(trackers.source_name(loaded, repository, "tracker"), "webhook_poll_interval" if on else "poll_interval")
 
+    def check_machines(self, now):
+        """On the pass interval of each pulled repository: what stops it from taking a task as the machine is now, and the notice of each cause.
+        A check that fails itself stops nothing. A token the tracker refused stands until now: the next pass says it again when it is still so."""
+        for repository in sorted(self.pulled):
+            engine = self.engine(repository)
+            if engine is None or now < self.next_check.get(repository, 0.0):
+                continue
+            self.next_check[repository] = now + self.pass_interval(repository)
+            state = engine.state if engine.state is not None else state_root()
+            self.token_causes.pop(repository, None)
+            try:
+                self.machine_causes[repository] = list(self.check_machine_with(engine.loaded, repository, state, datetime.fromtimestamp(now, timezone.utc)))
+            except Exception as error:
+                self.machine_causes[repository] = []
+                self.log(f"core: {repository}: the machine was not checked: {error}")
+            self.tell_machine(repository, state)
+
+    def note_token(self, repository, error):
+        """A failed pass that says the tracker refused the token is a cause (`machine_check.token_cause`): the repository takes nothing."""
+        if (cause := machines.token_cause(error)) is not None:
+            self.token_causes[repository] = cause
+            self.tell_machine(repository, self.state if self.state is not None else state_root())
+
+    def tell_machine(self, repository, state):
+        causes = [*self.machine_causes.get(repository, ()), *filter(None, [self.token_causes.get(repository)])]
+        try:
+            if notices.machine(repository, state, causes, "core", lambda text: self.log(f"core: {text}")) and self.door is not None:
+                self.door.front.inbox_changed = True
+        except OSError as error:
+            self.log(f"core: {repository}: the notices of the machine were not kept: {error}")
+
     def run_passes(self, now):
         """A discovery pass of each pulled repository on its interval, on the pool: `find` through the ports directly. A finished pass makes
         the references it found new or changed ready. A runner makes none: its hub does."""
@@ -464,6 +501,7 @@ class Core:
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
                 self.waits_for_sources(repository, now, error)
+                self.note_token(repository, error)
                 self.failed_pass.add(repository)
                 continue
             if self.intake is not None and (until := self.intake.retry_at.pop(repository, None)) is not None:
@@ -628,6 +666,8 @@ class Core:
         return min(self.value("queue.parallel") - self.held_slots(), cap - self.held_slots(repository))
 
     def may_start(self, repository):
+        if self.machine_causes.get(repository) or repository in self.token_causes:
+            return False
         loaded = self.loaded_of(repository)
         mode = loaded.value(f"repositories.{repository}.mode", self.value("queue.mode"))
         schedule = loaded.value(f"repositories.{repository}.schedule", self.value("queue.schedule"))

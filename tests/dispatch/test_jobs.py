@@ -115,7 +115,7 @@ def test_a_daemon_that_yielded_leaves_the_stands_to_the_core():
              "harvest", "flush_waiting_chats", "watch_repairs", "watch_idle", "watch_holds", "watch_rules_waits", "keep_code_current", "show_problems", "notify_owner")
     found = SimpleNamespace(**{name: (lambda *args, name=name: done.append(name)) for name in names},
                             yields=True, clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,
-                            next_recheck=1.0, dispatch=lambda: 0, state=None, chats_queued=False)
+                            next_recheck=1.0, dispatch=lambda: 0, state=None, chats_queued=False, mended=[])
     daemon.Daemon.tick(found)
     assert "watch_agents" in done and "reconcile_stands" not in done
 

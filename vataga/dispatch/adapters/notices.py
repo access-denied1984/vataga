@@ -21,6 +21,26 @@ def close_hold_notices(repository, state) -> bool:
     return bool(closed)
 
 
+def machine(repository, state, causes, source, log) -> bool:
+    """One inbox notice per cause that stops the repository from taking a task (`machine_check.Cause`), in its journal 0 (token `machine:<key>`):
+    opened once while the cause lasts and closed when it is gone; whether one changed."""
+    wanted = {f"machine:{cause.key}": cause for cause in causes}
+    notices, changed = Journal(repository, 0, state), False
+    entries = notices.read()
+    for token, cause in wanted.items():
+        if inbox.open_ask_of(entries, token) is None:
+            notices.append({"asked": f"the machine is not ready: {cause.text}", "options": {}, "head": None,
+                            "reason": f"{repository} takes no task until it is", "token": token, "source": source})
+            log(f"{repository}: the machine is not ready: {cause.text}")
+            changed = True
+    for ask in inbox.open_asks(entries):
+        token = entries_module.token_of(ask)
+        if token.startswith("machine:") and token not in wanted:
+            notices.append({"step": "daemon", "result": "cleared", "token": token, "source": source})
+            changed = True
+    return changed
+
+
 def waits_for_held(engine, state, journals) -> tuple[list, dict]:
     """`(waits, held)` of the tasks `journals` yields, `(reference, entries)`: the models each waits for and those of them that are held."""
     waits, held = [], {}
