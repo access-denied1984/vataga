@@ -2025,7 +2025,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}{step}
-{inputs}{rules}{no_progress}{not_committed}
+{inputs}{rules}{no_progress}{not_committed}{forbidden}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -2372,7 +2372,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
                          + agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
+                         qa=check_text(ctx, role, selection), rules=rules, forbidden=guard.told_words(loaded, ctx.engine.repository, (getattr(ctx, "model", None) or "").partition(":")[0]), no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
                          **words)
 
 
@@ -2537,6 +2537,9 @@ def resumes(ctx, step):
         return None
     adapter = lambda model: agents.adapter_name(ctx.loaded, model.partition(":")[0])
     if adapter(began["model"]) != adapter(ctx.model):
+        return None
+    words = lambda model: guard.tells(ctx.loaded, getattr(getattr(ctx, "engine", None), "repository", None), model.partition(":")[0])
+    if words(began["model"]) != words(ctx.model):       # the session holds the forbidden words, or lacks them
         return None
     detail = last.get("reason") or kind
     prompt = ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
@@ -2723,7 +2726,7 @@ def role_run(ctx, step):
             prompt = stand_actions.mask(ctx, role)(prompt)
     except inputs.TrackerUnavailable as error:
         return Pending(str(error), wait={"waiting_for": "tracker_read"})
-    except inputs.InputUnavailable as error:
+    except (inputs.InputUnavailable, guard.Forbidden) as error:      # Forbidden: the words the role must be told cannot be read
         return Pending(str(error))
     except (LiveCheckError, includes.IncludeError) as error:        # nothing is started: the role would run without a part of what it needs
         return Done("failed", {"reason": str(error), "failure": CLIENT})

@@ -11,15 +11,42 @@ from ..common import deny_terms
 
 SOURCE = "guard"
 ASK = "forbidden word"
+TOLD = """
+## Forbidden words
+This repository is public: never write any of these words, in any letter case and also not inside another word, in your answer, in a file or in
+a commit message.
+{words}
+"""
 
 
 class Forbidden(Exception):
     """A write was refused because its text holds a forbidden word (or the deny list is unreadable); nothing was written."""
 
 
+def listed():
+    """The terms of the machine's deny list, read now."""
+    return deny_terms.load(deny_terms.path())
+
+
+def tells(loaded, repository, provider):
+    """Whether a role run by `provider` for `repository` is told the words: the repository is public and `providers.<p>.deny_terms` holds."""
+    return bool(loaded.value(f"repositories.{repository}.public", False)) and loaded.provider_value(provider, "deny_terms")
+
+
+def told_words(loaded, repository, provider, terms=listed):
+    """The part of the role's prompt that names the words, `""` when the run is told none. `Forbidden` when the list cannot be read."""
+    if not tells(loaded, repository, provider):
+        return ""
+    try:
+        words = terms()
+    except OSError as error:
+        raise Forbidden(f"the deny list cannot be read ({error.__class__.__name__}), so the role cannot be told its words") from None
+    return TOLD.format(words="\n".join(f"- {word}" for word in words)) if words else ""
+
+
 class Guard:
     def __init__(self, terms=None):
-        self.terms = terms or (lambda: deny_terms.load(deny_terms.path()))
+        self.terms = terms or listed
 
     def check(self, what, *texts):
         try:

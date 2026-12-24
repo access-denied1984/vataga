@@ -1251,6 +1251,13 @@ check|ensure|unload <provider>`.
 
 All are the machine's own keys, so a runner's machine file may set them.
 
+## `providers.<p>.deny_terms`
+
+Bool, shipped `true` (`provider_defaults.deny_terms`, which is the machine's own). A role run for a repository with
+`public = true` by this provider is given the words of the deny list with its task, the reviewer too; `false` leaves them out.
+The check of every outside write stays either way. A session is resumed only on a provider that is told the same. While the
+list cannot be read, a role that is to be told does not start: the task waits and names the reason.
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.

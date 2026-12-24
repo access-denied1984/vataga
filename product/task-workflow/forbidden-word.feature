@@ -4,7 +4,7 @@ Feature: A forbidden word
 
   Rule: A role is told the words before it writes
 
-    @target @task-1431
+    @task-1431
     Scenario Outline: The roles of a public repository are told the words
       Given a public repository and a list with the word "acme"
       When the <role> of task 1 is started
@@ -15,7 +15,7 @@ Feature: A forbidden word
         | worker   |
         | reviewer |
 
-    @target @task-1431
+    @task-1431
     Scenario: A provider can be left out
       Given a public repository and a list with the word "acme"
       And the settings keep the words from the provider of the worker

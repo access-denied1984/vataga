@@ -387,6 +387,7 @@ PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` h
     "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server whose engine process is gone is stopped."),
     "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
     "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
+    "deny_terms": Leaf("bool", description="The roles this provider runs for a `public` repository are given the words of the deny list with their task."),
 }
 PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
 
