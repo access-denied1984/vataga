@@ -109,28 +109,14 @@ def test_rank_default_is_prefer_then_slots(tmp_path):
     assert choose(load(tmp_path, body), "alpha", REF, {}, candidates) == Elsewhere("gamma")
 
 
-def test_rank_models_prefers_laptop_for_worker(tmp_path, monkeypatch):
-    """Through `Hub.place`: the model that comes first in the role's list wins over the machine with more slots."""
-    from vataga.engine.fleet import admission, claims
-    text = ('[placement]\nrank = ["models", "prefer", "slots"]\n'
-            + repo('machines=["hub","laptop"]\non=["hub","laptop"]'))
-    loaded = load(tmp_path, text)
-    found = Hub.__new__(Hub)
-    found.name = "hub"
-    found.state = tmp_path / "state"
-    found.holder = lambda reference: None
-    found.term = lambda: 1
-    found.roles_models = lambda engine, ref, daemon=None: {"worker": ["local:big", "claude:sonnet"]}
-    found.runners = lambda: [cand("laptop", free=1, models=("local:big", "claude:sonnet"))]
-    daemon = SimpleNamespace(known={"owner/app#task-12": SimpleNamespace(ref=REF)}, served=lambda: ["owner/app"],
-                             takes_slot=lambda reference: True, engine=lambda repository: SimpleNamespace(loaded=loaded))
-    monkeypatch.setattr(claims, "admission", lambda state: __import__("contextlib").nullcontext())
-    monkeypatch.setattr(admission, "grant_if_clear", lambda state, reference, machine, term: None)
-    # the hub has no `local` provider: it offers only `claude:sonnet`, the laptop also `local:big`
-    assert found.place(daemon, "owner/app#task-12", False, 3) == Elsewhere("laptop")
-    plain = load(tmp_path, repo('machines=["hub","laptop"]\non=["hub","laptop"]'))
-    daemon.engine = lambda repository: SimpleNamespace(loaded=plain)
-    assert found.place(daemon, "owner/app#task-12", False, 3) == Here()
+def test_rank_models_prefers_laptop_for_worker(tmp_path):
+    """The model that comes first in the role's list wins over the machine with more slots."""
+    loaded = load(tmp_path, '[placement]\nrank = ["models", "prefer", "slots"]\n' + repo('machines=["hub","laptop"]\non=["hub","laptop"]\nengine="new"\ncore="pull"'))
+    roles = {"worker": ["local:big", "claude:sonnet"]}
+    candidates = [cand("hub", free=5, models=("claude:sonnet",)), cand("laptop", free=1, models=("local:big", "claude:sonnet"))]
+    assert choose(loaded, "hub", REF, roles, candidates) == Elsewhere("laptop")
+    plain = load(tmp_path, repo('machines=["hub","laptop"]\non=["hub","laptop"]\nengine="new"\ncore="pull"'))
+    assert choose(plain, "hub", REF, roles, candidates) == Here()
 
 
 def test_rank_unknown_key_refused(tmp_path):

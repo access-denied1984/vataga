@@ -1,7 +1,7 @@
 {
   "route": "GET /api/task",
   "status": 200,
-  "schema": "74db6fab3060f273049662edab2f92711a22090ddeb070bb3833243a13ee2b45",
+  "schema": "7e615dcc1d5f2a601508ac2945e6e93a197782d5a67a2d16fdfd5b25abdd1b30",
   "body": {
     "ref": "demo/app#21",
     "workflow": "task",
@@ -59,10 +59,6 @@
       "restart"
     ],
     "machine": "alpha",
-    "ahead": {
-      "count": 2,
-      "as_of": "2026-12-07T10:00:00Z"
-    },
     "runs": [
       {
         "machine": "alpha",
