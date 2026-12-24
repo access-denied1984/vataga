@@ -1044,3 +1044,35 @@ def test_a_branch_without_a_worktree_is_still_seen_as_unpushed(world):
     commit(folder, "mine.txt")
     git.remove(None, folder)
     assert git.unpushed(BRANCH) and not git.unpushed("no-such-branch")
+
+
+CONTENT = ["remote: error: GH013: Repository rule violations found\nremote: - Push cannot contain secrets\n ! [remote rejected] x -> x (push declined due to repository rule violations)\n",
+           "remote: error: GH001: Large files detected.\n ! [remote rejected] x -> x (pre-receive hook declined)\n"]
+
+
+@pytest.mark.parametrize("text", CONTENT, ids=["secret", "large file"])
+def test_a_push_refused_for_what_a_commit_holds_says_so_and_names_the_commits_never_pushed(world, monkeypatch, text):
+    repo, origin, git = world
+    folder, first = published(world)
+    commit(folder, "more.txt")
+    held = run(folder, "rev-parse", "--short", "HEAD")
+    push_fails_with(monkeypatch, text)
+    with pytest.raises(ports.PushContentRefused) as caught:
+        git.push(folder, first)
+    said = str(caught.value)
+    assert caught.value.write == "none" and text.splitlines()[0] in said
+    assert held in said and first[:7] not in said.split("never pushed")[1]
+
+
+@pytest.mark.parametrize("text", ["remote: error: GH013: Repository rule violations found\n ! [remote rejected] x -> x (push declined due to repository rule violations)\n",
+                                  "! [remote rejected] x -> x (pre-receive hook declined)\n",
+                                  "remote: warning: GH001: Large files detected.\n ! [remote rejected] x -> x (pre-receive hook declined)\n"],
+                         ids=["ruleset", "hook", "large file warning"])
+def test_a_refusal_that_names_no_content_is_a_plain_one(world, monkeypatch, text):
+    repo, origin, git = world
+    folder, first = published(world)
+    commit(folder, "more.txt")
+    push_fails_with(monkeypatch, text)
+    with pytest.raises(ports.PushRefused) as caught:
+        git.push(folder, first)
+    assert not isinstance(caught.value, ports.PushContentRefused)

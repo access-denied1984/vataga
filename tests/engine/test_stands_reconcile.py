@@ -461,6 +461,12 @@ do = "stands down"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."take down: owner"]
+from = "take down"
+to = "@owner"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1) + nodes
     text += f'\n[stands.app]\nup = ""\ndown = {json.dumps(python("pass"))}\n'

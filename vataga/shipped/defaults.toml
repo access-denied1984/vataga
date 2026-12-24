@@ -307,7 +307,7 @@ asks = ["ask_owner"]                # the verdicts that are a question (see [rol
 answers = []
 escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
-passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
+passes = ["done"]                # the verdicts that let the workflow go on; where another leads is the scheme's edge
 rounds = 3
 
 [roles.worker.result_schema.done]
@@ -709,7 +709,7 @@ when = "result == 'answer' && came_from('orchestrator', 'conflict review') && re
 order = 1
 
 # The branch is pushed once its review and rules passed and the target is taken in; what somebody else pushed is taken in first. A pull
-# request that does not show the pushed head for 120 seconds is a question: no edge leaves `not shown`.
+# request that does not show the pushed head for 120 seconds is `not shown`, which leads to the ask `push: not shown`.
 [workflows."task".nodes.push]
 kind = "action"
 do = "push"
@@ -1156,6 +1156,317 @@ do = "retarget"
 passes = ["ok"]
 next = "stopped"
 
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows.task.nodes."branch: no target"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."branch: no target"]
+from = "branch"
+to = "branch: no target"
+when = "result == 'no target'"
+order = 1
+
+[workflows.task.edges."branch: no target: orchestrator"]
+from = "branch: no target"
+to = "orchestrator"
+when = "role_answers('branch: no target') && visits('branch: no target') < 2"
+order = 0
+
+[workflows.task.edges."branch: no target: retry"]
+from = "branch: no target"
+to = "branch"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."branch: no target: stop"]
+from = "branch: no target"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."branch: no target: owner"]
+from = "branch: no target"
+to = "@owner"
+
+[workflows.task.nodes."checks: none"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."checks: none"]
+from = "checks"
+to = "checks: none"
+when = "result == 'none'"
+order = 1
+
+[workflows.task.edges."checks: none: orchestrator"]
+from = "checks: none"
+to = "orchestrator"
+when = "role_answers('checks: none') && visits('checks: none') < 2"
+order = 0
+
+[workflows.task.edges."checks: none: retry"]
+from = "checks: none"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."checks: none: stop"]
+from = "checks: none"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."checks: none: owner"]
+from = "checks: none"
+to = "@owner"
+
+[workflows.task.nodes."push: not shown"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."push: not shown"]
+from = "push"
+to = "push: not shown"
+when = "result == 'not shown'"
+order = 1
+
+[workflows.task.edges."push: not shown: orchestrator"]
+from = "push: not shown"
+to = "orchestrator"
+when = "role_answers('push: not shown') && visits('push: not shown') < 2"
+order = 0
+
+[workflows.task.edges."push: not shown: retry"]
+from = "push: not shown"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."push: not shown: stop"]
+from = "push: not shown"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."push: not shown: owner"]
+from = "push: not shown"
+to = "@owner"
+
+[workflows.task.nodes."push: rewritten"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."push: rewritten"]
+from = "push"
+to = "push: rewritten"
+when = "result == 'rewritten'"
+order = 1
+
+[workflows.task.edges."push: rewritten: orchestrator"]
+from = "push: rewritten"
+to = "orchestrator"
+when = "role_answers('push: rewritten') && visits('push: rewritten') < 2"
+order = 0
+
+[workflows.task.edges."push: rewritten: retry"]
+from = "push: rewritten"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."push: rewritten: stop"]
+from = "push: rewritten"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."push: rewritten: owner"]
+from = "push: rewritten"
+to = "@owner"
+
+[workflows.task.nodes."push: dropped"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."push: dropped"]
+from = "push"
+to = "push: dropped"
+when = "result == 'dropped'"
+order = 1
+
+[workflows.task.edges."push: dropped: orchestrator"]
+from = "push: dropped"
+to = "orchestrator"
+when = "role_answers('push: dropped') && visits('push: dropped') < 2"
+order = 0
+
+[workflows.task.edges."push: dropped: retry"]
+from = "push: dropped"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."push: dropped: stop"]
+from = "push: dropped"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."push: dropped: owner"]
+from = "push: dropped"
+to = "@owner"
+
+[workflows.task.nodes."merge: closed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."merge: closed"]
+from = "merge"
+to = "merge: closed"
+when = "result == 'closed'"
+order = 1
+
+[workflows.task.edges."merge: closed: orchestrator"]
+from = "merge: closed"
+to = "orchestrator"
+when = "role_answers('merge: closed') && visits('merge: closed') < 2"
+order = 0
+
+[workflows.task.edges."merge: closed: retry"]
+from = "merge: closed"
+to = "merge"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."merge: closed: stop"]
+from = "merge: closed"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."merge: closed: owner"]
+from = "merge: closed"
+to = "@owner"
+
+[workflows.task.nodes."merge: refused"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."merge: refused"]
+from = "merge"
+to = "merge: refused"
+when = "result == 'refused'"
+order = 1
+
+[workflows.task.edges."merge: refused: orchestrator"]
+from = "merge: refused"
+to = "orchestrator"
+when = "role_answers('merge: refused') && visits('merge: refused') < 2"
+order = 0
+
+[workflows.task.edges."merge: refused: retry"]
+from = "merge: refused"
+to = "merge"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."merge: refused: stop"]
+from = "merge: refused"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."merge: refused: owner"]
+from = "merge: refused"
+to = "@owner"
+
+[workflows.task.nodes."merge: unchecked"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."merge: unchecked"]
+from = "merge"
+to = "merge: unchecked"
+when = "result == 'unchecked'"
+order = 1
+
+[workflows.task.edges."merge: unchecked: orchestrator"]
+from = "merge: unchecked"
+to = "orchestrator"
+when = "role_answers('merge: unchecked') && visits('merge: unchecked') < 2"
+order = 0
+
+[workflows.task.edges."merge: unchecked: retry"]
+from = "merge: unchecked"
+to = "merge"
+when = "result == 'retry'"
+order = 1
+
+[workflows.task.edges."merge: unchecked: stop"]
+from = "merge: unchecked"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.task.edges."merge: unchecked: owner"]
+from = "merge: unchecked"
+to = "@owner"
+
+# A stand brought up again (without QA) that fails is asked about like the first try.
+[workflows.task.edges."stands up again: no scenario"]
+from = "stands up again"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows.task.edges."stands up again: failed"]
+from = "stands up again"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows.task.edges."stands up again: no tool"]
+from = "stands up again"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+# A role's own question that the answering role does not get (`role_answers` above is false, or its visits are spent) is the owner's.
+[workflows.task.edges."worker: ask_owner owner"]
+from = "worker"
+to = "@owner"
+when = "result == 'ask_owner'"
+order = 1
+
+[workflows.task.edges."reviewer: escalate owner"]
+from = "reviewer"
+to = "@owner"
+when = "result == 'escalate'"
+order = 1
+
+[workflows.task.edges."conflict review: escalate owner"]
+from = "conflict review"
+to = "@owner"
+when = "result == 'escalate'"
+order = 1
+
+# A `stop` answered at one of the asks above ends the round before any other rule of this phase takes the token. An interrupt of its own: the
+# conditions of `setup` and `retarget` have no room for more names.
+[workflows.task.interrupts."stop answered"]
+phase = "before"
+when = "result('branch: no target') == 'stop' || result('checks: none') == 'stop' || result('push: not shown') == 'stop' || result('push: rewritten') == 'stop' || result('push: dropped') == 'stop' || result('merge: closed') == 'stop' || result('merge: refused') == 'stop' || result('merge: unchecked') == 'stop'"
+to = "stop"
+order = -1
+
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
 [workflows."task".nodes."wait for repair"]
@@ -1332,6 +1643,14 @@ order = 2
 [workflows."task".edges."push: refused: owner"]
 from = "push: refused"
 to = "@owner"
+
+# The code host does not take the branch for what its commits hold (a secret): the worker is told its answer and writes them anew.
+[workflows."task".edges."push: content refused"]
+from = "push"
+to = "worker"
+when = "result == 'content refused'"
+order = 1
+limit_of = "worker"
 
 [workflows."task".edges."push: moved"]
 from = "push"
@@ -2087,6 +2406,152 @@ passes = ["ok"]
 tags = ["closes"]
 next = "done"
 
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows."task local".nodes."branch: no target"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."task local".edges."branch: no target"]
+from = "branch"
+to = "branch: no target"
+when = "result == 'no target'"
+order = 1
+
+[workflows."task local".edges."branch: no target: orchestrator"]
+from = "branch: no target"
+to = "orchestrator"
+when = "role_answers('branch: no target') && visits('branch: no target') < 2"
+order = 0
+
+[workflows."task local".edges."branch: no target: retry"]
+from = "branch: no target"
+to = "branch"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task local".edges."branch: no target: stop"]
+from = "branch: no target"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."branch: no target: owner"]
+from = "branch: no target"
+to = "@owner"
+
+[workflows."task local".nodes."checks: none"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."task local".edges."checks: none"]
+from = "checks"
+to = "checks: none"
+when = "result == 'none'"
+order = 1
+
+[workflows."task local".edges."checks: none: orchestrator"]
+from = "checks: none"
+to = "orchestrator"
+when = "role_answers('checks: none') && visits('checks: none') < 2"
+order = 0
+
+[workflows."task local".edges."checks: none: retry"]
+from = "checks: none"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task local".edges."checks: none: stop"]
+from = "checks: none"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."checks: none: owner"]
+from = "checks: none"
+to = "@owner"
+
+[workflows."task local".nodes."merge locally: checkout not updated"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."task local".edges."merge locally: checkout not updated"]
+from = "merge locally"
+to = "merge locally: checkout not updated"
+when = "result == 'checkout not updated'"
+order = 1
+
+[workflows."task local".edges."merge locally: checkout not updated: orchestrator"]
+from = "merge locally: checkout not updated"
+to = "orchestrator"
+when = "role_answers('merge locally: checkout not updated') && visits('merge locally: checkout not updated') < 2"
+order = 0
+
+[workflows."task local".edges."merge locally: checkout not updated: retry"]
+from = "merge locally: checkout not updated"
+to = "merge locally"
+when = "result == 'retry'"
+order = 1
+
+[workflows."task local".edges."merge locally: checkout not updated: stop"]
+from = "merge locally: checkout not updated"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."task local".edges."merge locally: checkout not updated: owner"]
+from = "merge locally: checkout not updated"
+to = "@owner"
+
+# A stand brought up again (without QA) that fails is asked about like the first try.
+[workflows."task local".edges."stands up again: no scenario"]
+from = "stands up again"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."task local".edges."stands up again: failed"]
+from = "stands up again"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."task local".edges."stands up again: no tool"]
+from = "stands up again"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+# A role's own question that the answering role does not get (`role_answers` above is false, or its visits are spent) is the owner's.
+[workflows."task local".edges."worker: ask_owner owner"]
+from = "worker"
+to = "@owner"
+when = "result == 'ask_owner'"
+order = 1
+
+[workflows."task local".edges."reviewer: escalate owner"]
+from = "reviewer"
+to = "@owner"
+when = "result == 'escalate'"
+order = 1
+
+[workflows."task local".edges."conflict review: escalate owner"]
+from = "conflict review"
+to = "@owner"
+when = "result == 'escalate'"
+order = 1
+
+# A `stop` answered at one of the asks above ends the round before any other rule of this phase takes the token. An interrupt of its own: the
+# conditions of `setup` and `retarget` have no room for more names.
+[workflows."task local".interrupts."stop answered"]
+phase = "before"
+when = "result('branch: no target') == 'stop' || result('checks: none') == 'stop' || result('merge locally: checkout not updated') == 'stop'"
+to = "stop"
+order = -1
+
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
 [workflows."task local".nodes."wait for repair"]
@@ -2685,6 +3150,364 @@ do = "retarget"
 passes = ["ok"]
 next = "stopped"
 
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows.epic.nodes."epic branch: no target"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."epic branch: no target"]
+from = "epic branch"
+to = "epic branch: no target"
+when = "result == 'no target'"
+order = 1
+
+[workflows.epic.edges."epic branch: no target: orchestrator"]
+from = "epic branch: no target"
+to = "orchestrator"
+when = "role_answers('epic branch: no target') && visits('epic branch: no target') < 2"
+order = 0
+
+[workflows.epic.edges."epic branch: no target: retry"]
+from = "epic branch: no target"
+to = "epic branch"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."epic branch: no target: stop"]
+from = "epic branch: no target"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."epic branch: no target: owner"]
+from = "epic branch: no target"
+to = "@owner"
+
+[workflows.epic.nodes."checks: base moved"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."checks: base moved"]
+from = "checks"
+to = "checks: base moved"
+when = "result == 'base moved'"
+order = 1
+
+[workflows.epic.edges."checks: base moved: orchestrator"]
+from = "checks: base moved"
+to = "orchestrator"
+when = "role_answers('checks: base moved') && visits('checks: base moved') < 2"
+order = 0
+
+[workflows.epic.edges."checks: base moved: retry"]
+from = "checks: base moved"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."checks: base moved: stop"]
+from = "checks: base moved"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."checks: base moved: owner"]
+from = "checks: base moved"
+to = "@owner"
+
+[workflows.epic.nodes."checks: failed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."checks: failed"]
+from = "checks"
+to = "checks: failed"
+when = "result == 'failed'"
+order = 1
+
+[workflows.epic.edges."checks: failed: orchestrator"]
+from = "checks: failed"
+to = "orchestrator"
+when = "role_answers('checks: failed') && visits('checks: failed') < 2"
+order = 0
+
+[workflows.epic.edges."checks: failed: retry"]
+from = "checks: failed"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."checks: failed: stop"]
+from = "checks: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."checks: failed: owner"]
+from = "checks: failed"
+to = "@owner"
+
+[workflows.epic.nodes."checks: none"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."checks: none"]
+from = "checks"
+to = "checks: none"
+when = "result == 'none'"
+order = 1
+
+[workflows.epic.edges."checks: none: orchestrator"]
+from = "checks: none"
+to = "orchestrator"
+when = "role_answers('checks: none') && visits('checks: none') < 2"
+order = 0
+
+[workflows.epic.edges."checks: none: retry"]
+from = "checks: none"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."checks: none: stop"]
+from = "checks: none"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."checks: none: owner"]
+from = "checks: none"
+to = "@owner"
+
+[workflows.epic.nodes."push: not shown"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."push: not shown"]
+from = "push"
+to = "push: not shown"
+when = "result == 'not shown'"
+order = 1
+
+[workflows.epic.edges."push: not shown: orchestrator"]
+from = "push: not shown"
+to = "orchestrator"
+when = "role_answers('push: not shown') && visits('push: not shown') < 2"
+order = 0
+
+[workflows.epic.edges."push: not shown: retry"]
+from = "push: not shown"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."push: not shown: stop"]
+from = "push: not shown"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."push: not shown: owner"]
+from = "push: not shown"
+to = "@owner"
+
+[workflows.epic.nodes."push: rewritten"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."push: rewritten"]
+from = "push"
+to = "push: rewritten"
+when = "result == 'rewritten'"
+order = 1
+
+[workflows.epic.edges."push: rewritten: orchestrator"]
+from = "push: rewritten"
+to = "orchestrator"
+when = "role_answers('push: rewritten') && visits('push: rewritten') < 2"
+order = 0
+
+[workflows.epic.edges."push: rewritten: retry"]
+from = "push: rewritten"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."push: rewritten: stop"]
+from = "push: rewritten"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."push: rewritten: owner"]
+from = "push: rewritten"
+to = "@owner"
+
+[workflows.epic.nodes."push: dropped"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."push: dropped"]
+from = "push"
+to = "push: dropped"
+when = "result == 'dropped'"
+order = 1
+
+[workflows.epic.edges."push: dropped: orchestrator"]
+from = "push: dropped"
+to = "orchestrator"
+when = "role_answers('push: dropped') && visits('push: dropped') < 2"
+order = 0
+
+[workflows.epic.edges."push: dropped: retry"]
+from = "push: dropped"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."push: dropped: stop"]
+from = "push: dropped"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."push: dropped: owner"]
+from = "push: dropped"
+to = "@owner"
+
+[workflows.epic.nodes."merge: closed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."merge: closed"]
+from = "merge"
+to = "merge: closed"
+when = "result == 'closed'"
+order = 1
+
+[workflows.epic.edges."merge: closed: orchestrator"]
+from = "merge: closed"
+to = "orchestrator"
+when = "role_answers('merge: closed') && visits('merge: closed') < 2"
+order = 0
+
+[workflows.epic.edges."merge: closed: retry"]
+from = "merge: closed"
+to = "merge"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."merge: closed: stop"]
+from = "merge: closed"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."merge: closed: owner"]
+from = "merge: closed"
+to = "@owner"
+
+[workflows.epic.nodes."merge: refused"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."merge: refused"]
+from = "merge"
+to = "merge: refused"
+when = "result == 'refused'"
+order = 1
+
+[workflows.epic.edges."merge: refused: orchestrator"]
+from = "merge: refused"
+to = "orchestrator"
+when = "role_answers('merge: refused') && visits('merge: refused') < 2"
+order = 0
+
+[workflows.epic.edges."merge: refused: retry"]
+from = "merge: refused"
+to = "merge"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."merge: refused: stop"]
+from = "merge: refused"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."merge: refused: owner"]
+from = "merge: refused"
+to = "@owner"
+
+[workflows.epic.nodes."merge: unchecked"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.epic.edges."merge: unchecked"]
+from = "merge"
+to = "merge: unchecked"
+when = "result == 'unchecked'"
+order = 1
+
+[workflows.epic.edges."merge: unchecked: orchestrator"]
+from = "merge: unchecked"
+to = "orchestrator"
+when = "role_answers('merge: unchecked') && visits('merge: unchecked') < 2"
+order = 0
+
+[workflows.epic.edges."merge: unchecked: retry"]
+from = "merge: unchecked"
+to = "merge"
+when = "result == 'retry'"
+order = 1
+
+[workflows.epic.edges."merge: unchecked: stop"]
+from = "merge: unchecked"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows.epic.edges."merge: unchecked: owner"]
+from = "merge: unchecked"
+to = "@owner"
+
+# A stand brought up again (without QA) that fails is asked about like the first try.
+[workflows.epic.edges."stands up again: no scenario"]
+from = "stands up again"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows.epic.edges."stands up again: failed"]
+from = "stands up again"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows.epic.edges."stands up again: no tool"]
+from = "stands up again"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+# A `stop` answered at one of the asks above ends the round before any other rule of this phase takes the token. An interrupt of its own: the
+# conditions of `setup` and `retarget` have no room for more names.
+[workflows.epic.interrupts."stop answered"]
+phase = "before"
+when = "result('epic branch: no target') == 'stop' || result('checks: base moved') == 'stop' || result('checks: failed') == 'stop' || result('checks: none') == 'stop' || result('push: not shown') == 'stop' || result('push: rewritten') == 'stop' || result('push: dropped') == 'stop' || result('merge: closed') == 'stop' || result('merge: refused') == 'stop' || result('merge: unchecked') == 'stop'"
+to = "stop"
+order = -1
+
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
 [workflows."epic".nodes."wait for repair"]
@@ -2991,6 +3814,13 @@ order = 2
 [workflows.epic.edges."push: refused: owner"]
 from = "push: refused"
 to = "@owner"
+
+# The code host does not take the branch for what its commits hold (a secret): no role of an epic writes code, so the task asks.
+[workflows.epic.edges."push: content refused"]
+from = "push"
+to = "push: refused"
+when = "result == 'content refused'"
+order = 1
 
 [workflows.epic.edges."push: moved"]
 from = "push"
@@ -3599,6 +4429,199 @@ do = "close task"
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
+
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows."epic local".nodes."epic branch: no target"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic local".edges."epic branch: no target"]
+from = "epic branch"
+to = "epic branch: no target"
+when = "result == 'no target'"
+order = 1
+
+[workflows."epic local".edges."epic branch: no target: orchestrator"]
+from = "epic branch: no target"
+to = "orchestrator"
+when = "role_answers('epic branch: no target') && visits('epic branch: no target') < 2"
+order = 0
+
+[workflows."epic local".edges."epic branch: no target: retry"]
+from = "epic branch: no target"
+to = "epic branch"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."epic branch: no target: stop"]
+from = "epic branch: no target"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."epic branch: no target: owner"]
+from = "epic branch: no target"
+to = "@owner"
+
+[workflows."epic local".nodes."checks: base moved"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic local".edges."checks: base moved"]
+from = "checks"
+to = "checks: base moved"
+when = "result == 'base moved'"
+order = 1
+
+[workflows."epic local".edges."checks: base moved: orchestrator"]
+from = "checks: base moved"
+to = "orchestrator"
+when = "role_answers('checks: base moved') && visits('checks: base moved') < 2"
+order = 0
+
+[workflows."epic local".edges."checks: base moved: retry"]
+from = "checks: base moved"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."checks: base moved: stop"]
+from = "checks: base moved"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."checks: base moved: owner"]
+from = "checks: base moved"
+to = "@owner"
+
+[workflows."epic local".nodes."checks: failed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic local".edges."checks: failed"]
+from = "checks"
+to = "checks: failed"
+when = "result == 'failed'"
+order = 1
+
+[workflows."epic local".edges."checks: failed: orchestrator"]
+from = "checks: failed"
+to = "orchestrator"
+when = "role_answers('checks: failed') && visits('checks: failed') < 2"
+order = 0
+
+[workflows."epic local".edges."checks: failed: retry"]
+from = "checks: failed"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."checks: failed: stop"]
+from = "checks: failed"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."checks: failed: owner"]
+from = "checks: failed"
+to = "@owner"
+
+[workflows."epic local".nodes."checks: none"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic local".edges."checks: none"]
+from = "checks"
+to = "checks: none"
+when = "result == 'none'"
+order = 1
+
+[workflows."epic local".edges."checks: none: orchestrator"]
+from = "checks: none"
+to = "orchestrator"
+when = "role_answers('checks: none') && visits('checks: none') < 2"
+order = 0
+
+[workflows."epic local".edges."checks: none: retry"]
+from = "checks: none"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."checks: none: stop"]
+from = "checks: none"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."checks: none: owner"]
+from = "checks: none"
+to = "@owner"
+
+[workflows."epic local".nodes."merge locally: checkout not updated"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic local".edges."merge locally: checkout not updated"]
+from = "merge locally"
+to = "merge locally: checkout not updated"
+when = "result == 'checkout not updated'"
+order = 1
+
+[workflows."epic local".edges."merge locally: checkout not updated: orchestrator"]
+from = "merge locally: checkout not updated"
+to = "orchestrator"
+when = "role_answers('merge locally: checkout not updated') && visits('merge locally: checkout not updated') < 2"
+order = 0
+
+[workflows."epic local".edges."merge locally: checkout not updated: retry"]
+from = "merge locally: checkout not updated"
+to = "merge locally"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic local".edges."merge locally: checkout not updated: stop"]
+from = "merge locally: checkout not updated"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic local".edges."merge locally: checkout not updated: owner"]
+from = "merge locally: checkout not updated"
+to = "@owner"
+
+# A stand brought up again (without QA) that fails is asked about like the first try.
+[workflows."epic local".edges."stands up again: no scenario"]
+from = "stands up again"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."epic local".edges."stands up again: failed"]
+from = "stands up again"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."epic local".edges."stands up again: no tool"]
+from = "stands up again"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
+# A `stop` answered at one of the asks above ends the round before any other rule of this phase takes the token. An interrupt of its own: the
+# conditions of `setup` and `retarget` have no room for more names.
+[workflows."epic local".interrupts."stop answered"]
+phase = "before"
+when = "result('epic branch: no target') == 'stop' || result('checks: base moved') == 'stop' || result('checks: failed') == 'stop' || result('checks: none') == 'stop' || result('merge locally: checkout not updated') == 'stop'"
+to = "stop"
+order = -1
 
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
@@ -4559,6 +5582,92 @@ kind = "ask"
 options = ["one more round", "close anyway", "stop"]
 per = ["members"]
 
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows."epic close".nodes."checkout target: no target"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic close".edges."checkout target: no target"]
+from = "checkout target"
+to = "checkout target: no target"
+when = "result == 'no target'"
+order = 1
+
+[workflows."epic close".edges."checkout target: no target: orchestrator"]
+from = "checkout target: no target"
+to = "orchestrator"
+when = "role_answers('checkout target: no target') && visits('checkout target: no target') < 2"
+order = 0
+
+[workflows."epic close".edges."checkout target: no target: retry"]
+from = "checkout target: no target"
+to = "checkout target"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic close".edges."checkout target: no target: stop"]
+from = "checkout target: no target"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic close".edges."checkout target: no target: owner"]
+from = "checkout target: no target"
+to = "@owner"
+
+[workflows."epic close".nodes."add tasks: partial"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."epic close".edges."add tasks: partial"]
+from = "add tasks"
+to = "add tasks: partial"
+when = "result == 'partial'"
+order = 1
+
+[workflows."epic close".edges."add tasks: partial: orchestrator"]
+from = "add tasks: partial"
+to = "orchestrator"
+when = "role_answers('add tasks: partial') && visits('add tasks: partial') < 2"
+order = 0
+
+[workflows."epic close".edges."add tasks: partial: retry"]
+from = "add tasks: partial"
+to = "add tasks"
+when = "result == 'retry'"
+order = 1
+
+[workflows."epic close".edges."add tasks: partial: stop"]
+from = "add tasks: partial"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."epic close".edges."add tasks: partial: owner"]
+from = "add tasks: partial"
+to = "@owner"
+
+# A stand brought up again (without QA) that fails is asked about like the first try.
+[workflows."epic close".edges."stands up again: no scenario"]
+from = "stands up again"
+to = "qa: no scenario"
+when = "result == 'no scenario'"
+order = 1
+
+[workflows."epic close".edges."stands up again: failed"]
+from = "stands up again"
+to = "stands up: failed"
+when = "result == 'failed'"
+order = 2
+
+[workflows."epic close".edges."stands up again: no tool"]
+from = "stands up again"
+to = "stands up: no tool"
+when = "result == 'no tool'"
+order = 3
+
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
 [workflows."epic close".nodes."wait for repair"]
@@ -5124,6 +6233,185 @@ passes = ["ok"]
 per = ["threads"]
 next = "done"
 
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows."pr comments".nodes."pr branch: no target"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."pr comments".edges."pr branch: no target"]
+from = "pr branch"
+to = "pr branch: no target"
+when = "result == 'no target'"
+order = 1
+
+[workflows."pr comments".edges."pr branch: no target: orchestrator"]
+from = "pr branch: no target"
+to = "orchestrator"
+when = "role_answers('pr branch: no target') && visits('pr branch: no target') < 2"
+order = 0
+
+[workflows."pr comments".edges."pr branch: no target: retry"]
+from = "pr branch: no target"
+to = "pr branch"
+when = "result == 'retry'"
+order = 1
+
+[workflows."pr comments".edges."pr branch: no target: stop"]
+from = "pr branch: no target"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."pr branch: no target: owner"]
+from = "pr branch: no target"
+to = "@owner"
+
+[workflows."pr comments".nodes."checks: base moved"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."pr comments".edges."checks: base moved"]
+from = "checks"
+to = "checks: base moved"
+when = "result == 'base moved'"
+order = 1
+
+[workflows."pr comments".edges."checks: base moved: orchestrator"]
+from = "checks: base moved"
+to = "orchestrator"
+when = "role_answers('checks: base moved') && visits('checks: base moved') < 2"
+order = 0
+
+[workflows."pr comments".edges."checks: base moved: retry"]
+from = "checks: base moved"
+to = "checks"
+when = "result == 'retry'"
+order = 1
+
+[workflows."pr comments".edges."checks: base moved: stop"]
+from = "checks: base moved"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."checks: base moved: owner"]
+from = "checks: base moved"
+to = "@owner"
+
+[workflows."pr comments".nodes."push: not shown"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."pr comments".edges."push: not shown"]
+from = "push"
+to = "push: not shown"
+when = "result == 'not shown'"
+order = 1
+
+[workflows."pr comments".edges."push: not shown: orchestrator"]
+from = "push: not shown"
+to = "orchestrator"
+when = "role_answers('push: not shown') && visits('push: not shown') < 2"
+order = 0
+
+[workflows."pr comments".edges."push: not shown: retry"]
+from = "push: not shown"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows."pr comments".edges."push: not shown: stop"]
+from = "push: not shown"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."push: not shown: owner"]
+from = "push: not shown"
+to = "@owner"
+
+[workflows."pr comments".nodes."push: rewritten"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."pr comments".edges."push: rewritten"]
+from = "push"
+to = "push: rewritten"
+when = "result == 'rewritten'"
+order = 1
+
+[workflows."pr comments".edges."push: rewritten: orchestrator"]
+from = "push: rewritten"
+to = "orchestrator"
+when = "role_answers('push: rewritten') && visits('push: rewritten') < 2"
+order = 0
+
+[workflows."pr comments".edges."push: rewritten: retry"]
+from = "push: rewritten"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows."pr comments".edges."push: rewritten: stop"]
+from = "push: rewritten"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."push: rewritten: owner"]
+from = "push: rewritten"
+to = "@owner"
+
+[workflows."pr comments".nodes."push: dropped"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows."pr comments".edges."push: dropped"]
+from = "push"
+to = "push: dropped"
+when = "result == 'dropped'"
+order = 1
+
+[workflows."pr comments".edges."push: dropped: orchestrator"]
+from = "push: dropped"
+to = "orchestrator"
+when = "role_answers('push: dropped') && visits('push: dropped') < 2"
+order = 0
+
+[workflows."pr comments".edges."push: dropped: retry"]
+from = "push: dropped"
+to = "push"
+when = "result == 'retry'"
+order = 1
+
+[workflows."pr comments".edges."push: dropped: stop"]
+from = "push: dropped"
+to = "stop"
+when = "result == 'stop'"
+order = 2
+
+[workflows."pr comments".edges."push: dropped: owner"]
+from = "push: dropped"
+to = "@owner"
+
+# A role's own question that the answering role does not get (`role_answers` above is false, or its visits are spent) is the owner's.
+[workflows."pr comments".edges."fixer: ask_owner owner"]
+from = "fixer"
+to = "@owner"
+when = "result == 'ask_owner'"
+order = 1
+
+[workflows."pr comments".edges."reviewer: escalate owner"]
+from = "reviewer"
+to = "@owner"
+when = "result == 'escalate'"
+order = 1
+
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.
 [workflows."pr comments".nodes."wait for repair"]
@@ -5264,6 +6552,14 @@ order = 2
 [workflows."pr comments".edges."push: refused: owner"]
 from = "push: refused"
 to = "@owner"
+
+# The code host does not take the branch for what its commits hold (a secret): the fixer is told its answer and writes them anew.
+[workflows."pr comments".edges."push: content refused"]
+from = "push"
+to = "fixer"
+when = "result == 'content refused'"
+order = 1
+limit_of = "fixer"
 
 [workflows."pr comments".edges."push: moved"]
 from = "push"
@@ -5577,6 +6873,8 @@ options = ["file standalone", "stop"]
 recommended = "file standalone"
 
 [workflows.finding.nodes."add tasks: standalone"]
+max_visits = 3
+on_limit = "add tasks: standalone: round limit"
 kind = "action"
 do = "add tasks"
 args = { from = "triage", field = "tasks", parent = "none", placed_by = "orchestrator" }
@@ -5584,6 +6882,8 @@ passes = ["ok"]
 next = "close finding: placed"
 
 [workflows.finding.nodes."add tasks: after epic"]
+max_visits = 3
+on_limit = "add tasks: after epic: round limit"
 kind = "action"
 do = "add tasks"
 args = { from = "triage", field = "tasks", parent = "none", blocked_by = "epic", placed_by = "orchestrator" }
@@ -5591,6 +6891,8 @@ passes = ["ok"]
 next = "close finding: placed"
 
 [workflows.finding.nodes."add tasks: attach"]
+max_visits = 3
+on_limit = "add tasks: attach: round limit"
 kind = "action"
 do = "add tasks"
 args = { from = "triage", field = "tasks", parent = "epic", placed_by = "orchestrator" }
@@ -5598,6 +6900,8 @@ passes = ["ok"]
 next = "close finding: placed"
 
 [workflows.finding.nodes."comment on task"]
+max_visits = 3
+on_limit = "comment on task: round limit"
 kind = "action"
 do = "comment on task"
 args = { from = "orchestrator", facts_from = "triage" }
@@ -5627,6 +6931,203 @@ args = { from = "orchestrator" }
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
+
+# A result of a step that no other rule takes is asked about by its name: `<step>: <result>`.
+[workflows.finding.nodes."comment on task: no task"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.finding.edges."comment on task: no task"]
+from = "comment on task"
+to = "comment on task: no task"
+when = "result == 'no task'"
+order = 1
+
+[workflows.finding.edges."comment on task: no task: retry"]
+from = "comment on task: no task"
+to = "comment on task"
+when = "result == 'retry'"
+limit_of = "comment on task"
+order = 1
+
+[workflows.finding.edges."comment on task: no task: stop"]
+from = "comment on task: no task"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."comment on task: no task: owner"]
+from = "comment on task: no task"
+to = "@owner"
+
+[workflows.finding.nodes."add tasks: standalone: unfiled"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.finding.edges."add tasks: standalone: unfiled"]
+from = "add tasks: standalone"
+to = "add tasks: standalone: unfiled"
+when = "result in ['partial', 'none']"
+order = 1
+
+[workflows.finding.edges."add tasks: standalone: unfiled: retry"]
+from = "add tasks: standalone: unfiled"
+to = "add tasks: standalone"
+when = "result == 'retry'"
+limit_of = "add tasks: standalone"
+order = 1
+
+[workflows.finding.edges."add tasks: standalone: unfiled: stop"]
+from = "add tasks: standalone: unfiled"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."add tasks: standalone: unfiled: owner"]
+from = "add tasks: standalone: unfiled"
+to = "@owner"
+
+[workflows.finding.nodes."add tasks: after epic: unfiled"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.finding.edges."add tasks: after epic: unfiled"]
+from = "add tasks: after epic"
+to = "add tasks: after epic: unfiled"
+when = "result in ['partial', 'none']"
+order = 1
+
+[workflows.finding.edges."add tasks: after epic: unfiled: retry"]
+from = "add tasks: after epic: unfiled"
+to = "add tasks: after epic"
+when = "result == 'retry'"
+limit_of = "add tasks: after epic"
+order = 1
+
+[workflows.finding.edges."add tasks: after epic: unfiled: stop"]
+from = "add tasks: after epic: unfiled"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."add tasks: after epic: unfiled: owner"]
+from = "add tasks: after epic: unfiled"
+to = "@owner"
+
+[workflows.finding.nodes."add tasks: attach: unfiled"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.finding.edges."add tasks: attach: unfiled"]
+from = "add tasks: attach"
+to = "add tasks: attach: unfiled"
+when = "result in ['partial', 'none']"
+order = 1
+
+[workflows.finding.edges."add tasks: attach: unfiled: retry"]
+from = "add tasks: attach: unfiled"
+to = "add tasks: attach"
+when = "result == 'retry'"
+limit_of = "add tasks: attach"
+order = 1
+
+[workflows.finding.edges."add tasks: attach: unfiled: stop"]
+from = "add tasks: attach: unfiled"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."add tasks: attach: unfiled: owner"]
+from = "add tasks: attach: unfiled"
+to = "@owner"
+
+[workflows.finding.nodes."comment on task: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+recommended = "one more round"
+
+[workflows.finding.edges."comment on task: round limit: one more round"]
+from = "comment on task: round limit"
+to = "comment on task"
+when = "result == 'one more round'"
+order = 1
+
+[workflows.finding.edges."comment on task: round limit: stop"]
+from = "comment on task: round limit"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."comment on task: round limit: owner"]
+from = "comment on task: round limit"
+to = "@owner"
+
+[workflows.finding.nodes."add tasks: standalone: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+recommended = "one more round"
+
+[workflows.finding.edges."add tasks: standalone: round limit: one more round"]
+from = "add tasks: standalone: round limit"
+to = "add tasks: standalone"
+when = "result == 'one more round'"
+order = 1
+
+[workflows.finding.edges."add tasks: standalone: round limit: stop"]
+from = "add tasks: standalone: round limit"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."add tasks: standalone: round limit: owner"]
+from = "add tasks: standalone: round limit"
+to = "@owner"
+
+[workflows.finding.nodes."add tasks: after epic: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+recommended = "one more round"
+
+[workflows.finding.edges."add tasks: after epic: round limit: one more round"]
+from = "add tasks: after epic: round limit"
+to = "add tasks: after epic"
+when = "result == 'one more round'"
+order = 1
+
+[workflows.finding.edges."add tasks: after epic: round limit: stop"]
+from = "add tasks: after epic: round limit"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."add tasks: after epic: round limit: owner"]
+from = "add tasks: after epic: round limit"
+to = "@owner"
+
+[workflows.finding.nodes."add tasks: attach: round limit"]
+kind = "ask"
+options = ["one more round", "stop"]
+recommended = "one more round"
+
+[workflows.finding.edges."add tasks: attach: round limit: one more round"]
+from = "add tasks: attach: round limit"
+to = "add tasks: attach"
+when = "result == 'one more round'"
+order = 1
+
+[workflows.finding.edges."add tasks: attach: round limit: stop"]
+from = "add tasks: attach: round limit"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."add tasks: attach: round limit: owner"]
+from = "add tasks: attach: round limit"
+to = "@owner"
 
 # A step that keeps failing: the task waits and nobody is asked. It is tried again, once each time, when the engine runs another
 # commit and after an hour. `order` puts it before every other rule, so it covers every step of the workflow.

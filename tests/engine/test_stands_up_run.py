@@ -326,6 +326,9 @@ do = "stands up"
 args = { role = "qa" }
 passes = ["ok"]
 next = "reviewer"
+[workflows."probe".edges."bring up: owner"]
+from = "bring up"
+to = "@owner"
 '''
     text = PROBE.replace('next = "reviewer"', 'next = "bring up"', 1)
     text = text.replace('role = "reviewer"', 'role = "qa"', 1).replace("result == 'no_go'", "result == 'fail'") + nodes

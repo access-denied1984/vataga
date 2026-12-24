@@ -20,21 +20,9 @@ def table(**over):
     return t
 
 
-def test_next_shorthand_expands_to_two_edges():
+def test_next_shorthand_of_a_step_is_one_guarded_edge():
     s = parse("task", table())
-    nxt = next(e for e in s.edges if e.id == "work: next")
-    other = next(e for e in s.edges if e.id == "work: else")
-    assert (nxt.from_, nxt.to, nxt.order, nxt.when) == ("work", "review", 1000, "passed()")
-    assert (other.from_, other.to, other.order, other.when) == ("work", "@owner", 1001, "")
-    assert [e.id for e in s.edges_from("work")] == ["work: next", "work: else"]
-
-
-def test_a_node_with_its_own_default_gets_no_else():
-    t = table()
-    t["edges"]["work: own"] = {"from": "work", "to": "done"}
-    s = parse("task", t)
-    assert "work: else" not in {e.id for e in s.edges}
-    assert "work: next" in {e.id for e in s.edges}
+    assert [(e.id, e.from_, e.to, e.order, e.when) for e in s.edges_from("work")] == [("work: next", "work", "review", 1000, "passed()")]
 
 
 def test_next_on_a_wait_is_a_default_edge():
@@ -43,7 +31,7 @@ def test_next_on_a_wait_is_a_default_edge():
     s = parse("task", t)
     e = next(e for e in s.edges if e.id == "pause: next")
     assert (e.when, e.to, e.from_) == ("", "done", "pause")
-    assert "pause: else" not in {e.id for e in s.edges}
+    assert [e.id for e in s.edges_from("pause")] == ["pause: next"]
 
 
 @pytest.mark.parametrize("kind", ["end", "fork", "join"])

@@ -3,6 +3,7 @@ result recorded then still says its `role`, `via` and `answers`."""
 import pytest
 
 from vataga.engine import daemon, inbox, run
+from vataga.engine.decisions import Wait
 from vataga.engine.entries import keeps_question
 from tests.engine.test_daemon import machine  # noqa: F401  (the fixture)
 from tests.engine.test_scheme_roles import answering, of
@@ -30,21 +31,22 @@ def raised(engine):
 def watching(machine, engine):
     found = machine.daemon()
     found.engine = lambda repository: engine
+    engine.commit = found.started_at or ""      # as the daemon sets it on an engine it builds: the failures carry this commit
     found.known[REF.text()] = daemon.Known(REF)
     return found
 
 
 @pytest.mark.parametrize("preparation", ["workspace", "snapshot_of"])
-def test_a_role_whose_preparation_keeps_raising_ends_in_the_gave_up_ask(machine, tmp_path, monkeypatch, preparation):
+def test_a_role_whose_preparation_keeps_raising_is_counted_and_waits_for_repair(machine, tmp_path, monkeypatch, preparation):
     machine.set("[daemon]\nfailures = 3\n")
     (tmp_path / "probe").mkdir()
     world, agent, engine = probe(tmp_path / "probe")
     monkeypatch.setattr(run, preparation, broken(preparation))
     found = watching(machine, engine)
     for _ in range(3):
-        assert inbox.open_ask(journal(engine)) is None
         found.failed(REF.text(), raised(engine))
-    assert inbox.open_ask(journal(engine))["asked"] == "worker: gave up"
+    assert run.step(engine, REF).decision == Wait("wait for repair")     # the scheme's interrupt reads the count
+    assert inbox.open_ask(journal(engine)) is None                      # so the daemon asks no `gave up`
     assert [e["error"] for e in journal(engine) if "error" in e] == ["worker"] * 3
     assert not of(engine, "worker")[0] and not agent.started
 

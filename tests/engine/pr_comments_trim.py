@@ -5,7 +5,7 @@ from pathlib import Path
 
 from vataga.engine import settings
 
-ENDS = ("done", "task closed")      # the end `stopped` is kept only by a caller that keeps an edge to it
+ENDS = ("done", "task closed", "wait for repair")      # the end `stopped` is kept only by a caller that keeps an edge to it
 
 
 def trimmed(keep=None, extra="", prefix="", drop=()):

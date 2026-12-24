@@ -78,7 +78,7 @@ from .per import PER, entry_value, recorded_value, resolution_name, resolutions
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
-from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
+from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushContentRefused, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
 from .works_on import WORKS_ON
 from ..intake.domain.budget import RateLimited, busy_text
@@ -1047,6 +1047,8 @@ def git_push(ctx, step):
         ctx.git.push(folder, expected)
     except RemoteMoved as error:
         return Done("moved", {"reason": str(error)}, head=ctx.facts.head)
+    except PushContentRefused as error:
+        return Done("content refused", {"reason": str(error)}, head=ctx.facts.head)
     except PushRefused as error:
         return Done("refused", {"reason": str(error)}, head=ctx.facts.head)
     ctx.journal.append({"pushed": commit, "source": "engine", **marks_token(ctx)})
@@ -1055,7 +1057,7 @@ def git_push(ctx, step):
 
 def head_shown(ctx, commit):
     """`ok` once the pull request shows the head the engine pushed (or has none to show it); until `APPEAR_WAIT` seconds after the push the code host is
-    waited for, after that the result is `not shown`, which no edge leaves: a question."""
+    waited for, after that the result is `not shown`."""
     pull = None if ctx.local() else ctx.host.pr_for_branch(ctx.branch)
     if pull is None or pull.state != "open" or pull.head == commit:
         return Done("ok", {"commit": commit}, head=commit)
@@ -3236,7 +3238,7 @@ ACTIONS = {      # the actions a node's `do` names
     "checkout target": action("git", git_checkout_target, "ok", "no target"),
     REVIEW_CHECKOUT: action("git", git_review_checkout, "ok"),
     "merge base": action("git", git_merge_base, "ok"),
-    "push": action("git", git_push, "ok", "changed", "moved", "refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
+    "push": action("git", git_push, "ok", "changed", "moved", "refused", "content refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
     "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", standing=APPROVALS + "push target", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
     "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,

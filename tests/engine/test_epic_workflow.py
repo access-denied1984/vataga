@@ -584,7 +584,7 @@ def test_an_epic_closed_after_a_merge_nobody_vouched_for_still_asks(remote, monk
     remote.w.states[10] = "closed"
     for _ in range(2):
         decision = remote.estep()[1].decision
-        assert isinstance(decision, Ask) and decision.step == "merge"
+        assert isinstance(decision, Ask) and decision.step == f"merge: {result}"
     assert not [e for e in remote.entries() if "ended" in e]
 
 
