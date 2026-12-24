@@ -110,6 +110,9 @@ workflow_order = ["pr comments", "task", "pr review"]   # the workflows in the o
 poll_interval = 60                # seconds between passes of a repository with no webhook; a pending check and a target's head are read again after it
 webhook_poll_interval = 900       # seconds between passes of a repository whose webhook is on
 max_age = 900                     # seconds after which a cached fact that no list read since answered is stale
+show = { queue = 0, inbox = 600, telegram = 3600 }          # seconds from the start of a problem of the service until it is shown in each place; a place left out is not used
+show_login = { queue = 0, inbox = 0, telegram = 0 }         # the same while the reason is a refused login
+settle = 600                      # seconds a service has to answer before its next failure is a new problem
 
 [sources.github.budget]           # per account (host and token): the requests of every repository one token serves share it; none set = no limit but the source's refusals
 requests = 4000                   # requests in one window

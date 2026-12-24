@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
+from ..dispatch.domain.problems import PLACES
 from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
@@ -583,6 +584,9 @@ SPEC = Table({
         "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
         "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
         "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
+        "show": Leaf("table", machine=True, description="`{place: seconds}`: how long after its start a problem of this service is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."),
+        "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login: waiting does not cure it."),
+        "settle": Leaf("int", machine=True, minimum=0, description="Seconds a service has to answer before its next failure is a new problem."),
     })),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
@@ -1642,6 +1646,7 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_shown()
         self.check_no_progress_roles()
         self.check_pulled()
         self.check_budgets()
@@ -1789,6 +1794,15 @@ class Settings:
                             f"sources.{adapter}.budget.writes_reserve")
                 self.fail(path, f"is {reserve} but sources.{adapter}.budget.requests is {requests}: the reserve must be below the requests, "
                                 f"or no read of source {adapter} could be sent")
+
+    def check_shown(self):
+        """`sources.<adapter>.show` and `show_login` name places of `PLACES`, each with whole seconds from 0."""
+        for path in [f"sources.{adapter}.{key}" for adapter in self.names("sources") for key in ("show", "show_login")]:
+            for place, seconds in self.value(path, {}).items():
+                if place not in PLACES:
+                    self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")
+                if type(seconds) is not int or seconds < 0:
+                    self.fail(path, f"gives {place!r} {seconds!r}: seconds are a whole number from 0")
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""

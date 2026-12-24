@@ -36,3 +36,24 @@ def answered(store: Store, key, now):
 def open_problems(store: Store) -> list[Problem]:
     """The open problems, the earliest first."""
     return sorted((problem for problem in store.read().values() if problem.open), key=lambda problem: (problem.since, problem.key))
+
+
+def show(store: Store, table_of, now) -> bool:
+    """Mark the places whose time has come; `table_of(problem)` is its settings' table. Whether any was marked."""
+    marked = False
+    with store.changing() as found:
+        for key, problem in found.items():
+            if problem.open:
+                found[key] = rules.due(problem, table_of(problem), now)
+                marked = marked or found[key] != problem
+    return marked
+
+
+def seen(store: Store, key, since, now):
+    with store.changing() as found:
+        if key in found:
+            found[key] = rules.seen(found[key], since, now)
+
+
+def visible(store: Store, place) -> list[Problem]:
+    return [problem for problem in open_problems(store) if rules.visible(problem, place)]

@@ -8,6 +8,11 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 STANDING = ("settings", "machine")      # a problem of these kinds is one also when no task waits
+PLACES = ("queue", "inbox", "telegram")     # where a problem can be shown
+SEEN = "seen"       # in `shown`: the owner put its row in the inbox away
+LOGIN = "the login is refused"      # how the reason of a refused login begins: waiting does not cure it
+# what the error of a service says of itself (`reason`) -> how the problem's reason begins
+WHAT = {"login": LOGIN, "rate_limited": "rate limited", "transient": "does not answer"}
 
 
 @dataclass(frozen=True)
@@ -20,7 +25,7 @@ class Problem:
     answered_at: datetime | None = None
     waiting: tuple[str, ...] = ()
     repair: str | None = None
-    shown: dict[str, str] = field(default_factory=dict)      # place -> when it was told there
+    shown: dict[str, str] = field(default_factory=dict)      # place (or `SEEN`) -> when it was told there
 
     @property
     def open(self):
@@ -47,3 +52,35 @@ def left(problem: Problem, ref, now: datetime) -> Problem:
     if not waiting and problem.kind not in STANDING:
         return answered(problem, now)
     return replace(problem, waiting=waiting)
+
+
+def reason_of(reason, message):
+    """The reason of the problem a failure opens: what is wrong, then the first line the service or its adapter said."""
+    said = (message.strip().splitlines() or [""])[0][:200]
+    what = WHAT.get(reason, WHAT["transient"])
+    return f"{what}: {said}" if said else what
+
+
+def waited_for(problem: Problem) -> bool:
+    """Whether it is shown at all: it is open, and a task waits for it or it needs none."""
+    return problem.open and (bool(problem.waiting) or problem.kind in STANDING)
+
+
+def due(problem: Problem, table: dict, now: datetime) -> Problem:
+    """The problem with each place of `table` (place -> seconds from its start) marked whose time has come."""
+    if not waited_for(problem):
+        return problem
+    come = {place: now.isoformat() for place in PLACES
+            if place in table and place not in problem.shown and now - problem.since >= timedelta(seconds=table[place])}
+    return replace(problem, shown={**problem.shown, **come}) if come else problem
+
+
+def visible(problem: Problem, place: str) -> bool:
+    return waited_for(problem) and place in problem.shown and not (place == "inbox" and SEEN in problem.shown)
+
+
+def seen(problem: Problem, since: datetime, now: datetime) -> Problem:
+    """`seen` of the problem that began at `since`: of an earlier one it puts nothing away."""
+    if not problem.open or problem.since != since:
+        return problem
+    return replace(problem, shown={**problem.shown, SEEN: now.isoformat()})

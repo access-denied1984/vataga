@@ -11,7 +11,13 @@ from datetime import datetime
 from pathlib import Path
 
 from vataga.dispatch.application import problems as cases
+from vataga.dispatch.domain import problems as rules
 from vataga.dispatch.domain.problems import Problem
+from vataga.intake.adapters.wrapped import GIT, Intake
+from vataga.intake.domain.budget import busy_text
+
+from . import trackers
+from .decisions import Wait
 
 from .journal import state_root
 
@@ -77,3 +83,67 @@ def answered(state, key, now):
 
 def open_problems(state):
     return cases.open_problems(File(state))
+
+
+def reason_of(reason, message):
+    return rules.reason_of(reason, message)
+
+
+def show(state, table_of, now):
+    return cases.show(File(state), table_of, now)
+
+
+def show_by(state, loaded, now):
+    """`show` with the tables of the settings: `sources.<service>.show`, `show_login` while the login is refused."""
+    return show(state, lambda problem: loaded.source_value(problem.name, "show_login" if problem.reason.startswith(rules.LOGIN) else "show"), now)
+
+
+def seen(state, key, since, now):
+    cases.seen(File(state), key, since, now)
+
+
+def visible(state, place):
+    return cases.visible(File(state), place)
+
+
+# ---- the service of an engine a task waits for
+
+def service_of(engine, source):
+    """`(key, name)` of the service behind `source` (the `source` of an adapter's error) for the repository of `engine`; the git
+    remote is the code host's."""
+    tracker, host = (trackers.source_name(engine.loaded, engine.repository, kind) for kind in ("tracker", "host"))
+    name = host if source == GIT else source
+    kind = "tracker" if name == tracker and name != host else "host"
+    return f"service:{Intake.account_name(engine, kind, name)}", name
+
+
+def unanswered(engine, source, reason, ref, now):
+    """`ref` waits for the service of `source`, which does not answer (`reason`: what is wrong)."""
+    key, name = service_of(engine, source)
+    wait(engine.state, key, "service", name, reason, ref, now, engine.loaded.source_value(name, "settle"))
+
+
+def failed_call(engine, error, ref, now):
+    """The same for `error`, a failure of a service an adapter raised (`run.service_error`)."""
+    message = getattr(error, "stderr", None) or str(error)
+    unanswered(engine, getattr(error, "source", "github"), reason_of(error.reason, message), ref, now)
+
+
+def busy_source(engine, intake, source, ref, now):
+    """`ref` waits for `source`: its problem, when the source has refused the account (a window of our own that is full is no
+    failure of the service)."""
+    key, name = service_of(engine, source)
+    found = intake.store.busy(key.removeprefix("service:"))
+    if found is not None and found.until > now.timestamp():
+        unanswered(engine, name, reason_of("rate_limited", busy_text(name, found.until)), ref, now)
+
+
+def stepped(engine, intake, ref, outcome, now):
+    """What the outcome of a step of `ref` that raised nothing says of the service it may wait for: a wait for a busy source joins
+    its problem, a wait for a source changes nothing, and any other outcome means that `ref` waits for no service any more."""
+    decision = outcome.decision
+    waits = decision.step if isinstance(decision, Wait) else ""
+    if waits.startswith("source ") and intake is not None:
+        busy_source(engine, intake, waits.split()[1], ref, now)
+    if not (waits.startswith(("source ", "waits for facts")) or waits.endswith(" does not answer")):
+        leave(engine.state, ref, now)

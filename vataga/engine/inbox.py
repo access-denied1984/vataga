@@ -17,7 +17,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..questions import application as questions
 from ..questions.application import Option, Question
@@ -30,12 +30,25 @@ from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
 from .fleet import asks as fleet_asks, replica, roots, store as fleet_store
 from .writes import held as held_writes, ledger
+from . import problems as problem_store
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
 SEEN = "seen"           # the answer to a notice that lists no options of its own
-ANSWERERS = {fleet_asks.PREFIX: fleet_asks.answer}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
+PROBLEM = "problem"         # the qid of a problem: `problem:<key>@<since>`
+
+
+def answer_problem(daemon, qid, option, text=None):
+    """`ANSWERERS["problem"]`: `seen` puts the row of the problem in the inbox away until it is a new problem."""
+    key, _, since = qid.partition(":")[2].rpartition("@")
+    if option != SEEN:
+        raise BadOption(f"{option!r} is not an option of the question (options: {SEEN})", [SEEN])
+    problem_store.seen(daemon.state, key, datetime.fromisoformat(since), datetime.now(timezone.utc))
+    daemon.inbox_changed = True
+
+
+ANSWERERS = {fleet_asks.PREFIX: fleet_asks.answer, PROBLEM: answer_problem}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
 
 
 class AnswerError(Exception):
@@ -511,6 +524,19 @@ def _fleet_items(state):
             for row in fleet_asks.open(state)]
 
 
+def problem_qid(problem):
+    return f"{PROBLEM}:{problem.key}@{problem.since.isoformat()}"
+
+
+def problem_items(state, place):
+    """The problems shown in `place`, each one row for all the repositories and tasks that wait for it."""
+    return [Item(f"{problem.waiting[0].rpartition('#')[0] if problem.waiting else ''}#{NOTICES}", NOTICES, problem.name,
+                 f"{problem.name}: {len(problem.waiting)} tasks wait", [SEEN], None,
+                 "\n".join([f"{problem.reason} (since {problem.since.astimezone():%H:%M})", *problem.waiting]), None, kind="notice",
+                 qid=problem_qid(problem))
+            for problem in problem_store.visible(state, place)]
+
+
 def listing(state, engine_of, read=None, loaded=None):
     """Every entry of the journals under `state`, then those of the replicas (`_replica_items`); `engine_of(repository)` is the repository's
     engine (None: skip it). `read(reference)` is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is
@@ -551,7 +577,7 @@ def listing(state, engine_of, read=None, loaded=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items + _fleet_items(state) + _replica_items(state, engine_of, read, loaded)
+    return items + problem_items(state, "inbox") + _fleet_items(state) + _replica_items(state, engine_of, read, loaded)
 
 
 def _option_lines(item):
@@ -565,7 +591,7 @@ def render(items):
     asked = Counter(item.reference for item in items if item.qid and not item.machine)
     for item in items:
         # journal 0 has no page of its own: with several notices the command takes the id
-        target = item.qid if item.id == NOTICES and asked[item.reference] > 1 else item.reference
+        target = item.qid if answerer_of(item.qid) is answer_problem or item.id == NOTICES and asked[item.reference] > 1 else item.reference
         lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", *(_option_lines(item) if item.question else [f"  options: {', '.join(item.options) or 'none'}"]),
                   *([f"  not a question: {item.reason}"] if item.reason else []),
                   f"  pr: {item.pr or 'none'}", f"  last output: {item.output or 'none'}",
@@ -629,6 +655,8 @@ def refuse_remote(qid):
 
 def is_open(state, qid):
     """Whether `qid` is an open question in the journal that holds it: this machine's, or the replica of its machine."""
+    if answerer_of(qid) is answer_problem:
+        return qid in {problem_qid(problem) for problem in problem_store.visible(state, "inbox") + problem_store.visible(state, "telegram")}
     if answerer_of(qid):
         return qid.partition(":")[2] in {row["id"] for row in fleet_asks.open(state if state is not None else state_root())}
     try:

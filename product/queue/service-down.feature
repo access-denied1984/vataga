@@ -3,7 +3,7 @@ Feature: A service that does not answer
 
   Rule: One service has one problem
 
-    @target @task-1425
+    @task-1425
     Scenario: Four tasks that wait for GitHub give one row and one message
       Given GitHub does not answer
       And 4 tasks need GitHub
@@ -47,7 +47,7 @@ Feature: A service that does not answer
       And the worker of task 1 is run again and told the answer of GitHub
       And the inbox holds no question of task 1
 
-    @target @task-1425
+    @task-1425
     Scenario: Four pushes cut off by one outage are one message
       Given git has no connection and 4 tasks come to their push
       When an hour passes
@@ -61,7 +61,7 @@ Feature: A service that does not answer
       Then the finding has filed 2 tasks
       And the inbox holds no question of the finding
 
-    @target @task-1425
+    @task-1425
     Scenario: A merge the code host does not allow is no outage
       Given the code host answers 405 to the merge of task 1
       When the engine steps task 1 until it waits
@@ -69,7 +69,7 @@ Feature: A service that does not answer
 
   Rule: The settings say where a problem is shown
 
-    @target @task-1425
+    @task-1425
     Scenario: A problem is shown only where the settings say
       Given the settings show a problem of GitHub in the queue only
       And GitHub does not answer

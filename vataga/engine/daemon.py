@@ -98,6 +98,7 @@ from .fleet import known as fleet_known, roots as fleet_roots
 from .fleet.ports import Elsewhere, Hold
 from .fleet.solo import Solo
 from .fleet import relay
+from . import problems
 from . import works_on
 from .works_on import SOURCES, Found
 from .ports import Epic, NotifyError, QueueEntry, blocked_reason
@@ -642,6 +643,13 @@ def journal_class(entries, on_end, tags):
         if entry.get("result") == "ok" and tags(entry.get("step")) & {"closes", "delivers"}:
             return "ended"
     return "cleaned"
+
+
+def items_to_tell(daemon):
+    """The rows the owner's phone is told of: the inbox's, but a problem goes there at its own time."""
+    rows = api_json.items(daemon.state, daemon.engines().get, daemon.facts().get, daemon.loaded)
+    return [row for row in rows if inbox.answerer_of(row["qid"]) is not inbox.answer_problem] \
+        + [api_json.item(found, found.qid) for found in inbox.problem_items(daemon.state, "telegram")]
 
 
 class Daemon:
@@ -2349,6 +2357,7 @@ class Daemon:
             known.ended = True
             return
         known.tokens = outcome.tokens or known.tokens
+        problems.stepped(engine, engine.intake, reference, outcome, self.moment())
         entries = self.journal(engine, known.ref).read()
         known.head = head_in(entries)
         running = agents_running(engine, handles_of(entries))
@@ -2387,7 +2396,9 @@ class Daemon:
             found = service_wait(journal.read(), error, node, token, self.clock(), self.value("daemon.poll_interval"), self.stats.reset)
             if found:
                 self.wait_out(reference, *found, journal)
+                problems.failed_call(engine, run.service_error(error), reference, self.moment())
             else:
+                problems.leave(engine.state, reference, self.moment())
                 journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
                                 **({"engine": self.started_at} if self.started_at else {}),
                                 **({"place": place} if (place := error_place(error)) else {})})
@@ -2488,7 +2499,20 @@ class Daemon:
         self.watch_holds()
         self.watch_rules_waits(self.clock())
         self.update_code()
+        self.show_problems()
         self.notify_owner()
+
+    def moment(self):
+        """The daemon's clock as a time, the one a problem is dated by."""
+        return datetime.fromtimestamp(self.clock(), timezone.utc)
+
+    def show_problems(self):
+        """Mark the places each open problem has reached (`sources.<service>.show`): the queue, the inbox and Telegram read the marks."""
+        try:
+            if problems.show_by(self.state, self.loaded, self.moment()):
+                self.inbox_changed = True
+        except OSError as error:
+            self.log(f"engine: the problems were not marked: {error}")
 
     def watch_repairs(self):
         """After the steps and after a poll: the notices of the causes tasks wait for repair."""
@@ -2589,7 +2613,7 @@ class Daemon:
 
     def open_item(self, qid):
         """The `ItemJson` of the open question `qid`, or None when it is not open (what a tap is checked against)."""
-        return next((one for one in api_json.items(self.state, self.engines().get, self.facts().get, self.loaded) if one["qid"] == qid), None)
+        return next((one for one in items_to_tell(self) if one["qid"] == qid), None)
 
     def answer_tap(self, qid, option, user, text=None):
         """What an adapter's tap does (C3, C4): `option` is a choice key (`a:<id>`: `inbox.record_choice`; `c:<n>`: `inbox.record_custom`; `e:<option>`: `inbox.answer_qid`) or
@@ -2647,7 +2671,7 @@ class Daemon:
             return              # not connected: inbox_changed stays, the next tick tries again
         self.inbox_changed = False
         try:
-            completed = notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
+            completed = notify.run(self.loaded, self.notifier, self.sent, items_to_tell(self), self.now(),
                        self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told,
                        hold=self.refused_until is not None)
             if completed is False:

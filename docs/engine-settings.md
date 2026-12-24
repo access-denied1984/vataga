@@ -244,6 +244,21 @@ Seconds between two full rebuilds of the queue tree from the tracker (shipped 18
 states, dependency order) is derived from the tree, so this is the only timed read of an epic; a member the engine closes
 shows at once.
 
+## `sources.<service>.show`, `show_login`, `settle`: where a service that does not answer is shown
+
+The tasks that wait for one account of a service (the code host with its git remote, the tracker) share one problem, kept in
+`<state>/problems.json`. It closes by itself when no task waits for the service any more.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `show` | `{ queue = 0, inbox = 600, telegram = 3600 }` | seconds from the start of the problem until it is shown in each place; a place left out is not used, `{}`: nowhere |
+| `show_login` | `{ queue = 0, inbox = 0, telegram = 0 }` | the same while the reason is a refused login |
+| `settle` | `600` | seconds a service has to answer before its next failure is a new problem |
+
+`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's. `GET /api/problems`
+answers the problems `show.queue` shows now. In the inbox `seen` puts a row away until it is a new problem. `telegram.quiet_hours` holds
+for the message; `telegram.notify` does not filter it.
+
 ## `daemon.idle_notice`
 
 Seconds (shipped 900; machine and settings layers; 0 = off). When a repository has a free slot (fewer running agents and

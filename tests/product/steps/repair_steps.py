@@ -215,6 +215,8 @@ def _another_commit(scene):
 
 @when("an hour passes")
 def _an_hour(scene):
+    if passes := getattr(scene, "hour", None):      # an outage of `problem_steps` passes its hour its own way
+        return passes()
     world = scene.update
     world.advance(3601)
     until_it_waits(world, done=lambda: passed(world, "push"))

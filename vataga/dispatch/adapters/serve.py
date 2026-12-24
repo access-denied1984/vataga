@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from vataga import shipped
@@ -27,7 +27,7 @@ from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
-from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
 from vataga.engine.adapters import github
@@ -378,10 +378,12 @@ class Core:
                 items, titles, readied = future.result()
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
+                self.waits_for_sources(repository, now, error)
                 self.failed_pass.add(repository)
                 continue
             if self.intake is not None and (until := self.intake.retry_at.pop(repository, None)) is not None:
                 self.next_pass[repository] = self.busy_until[repository] = until       # a busy source: the pass comes again then
+            self.waits_for_sources(repository, now)
             if items is None:
                 self.ready_after_read(repository, readied, now)
                 continue
@@ -439,8 +441,10 @@ class Core:
             del self.reading[repository]
             try:
                 self.ready_after_read(repository, future.result(), now)
+                self.waits_for_sources(repository, now)
             except Exception as error:
                 self.log(f"core: {repository}: the read failed: {error}")
+                self.waits_for_sources(repository, now, error)
         if self.intake is None:
             return
         for repository in sorted(self.pulled):
@@ -449,6 +453,22 @@ class Core:
                 continue
             if any(reference.partition("#")[0] == repository for key, reference in self.intake.store.wanted()):
                 self.reading[repository] = self.pool.submit(self.intake.read_waited, engine)
+
+    def waits_for_sources(self, repository, now, error=None):
+        """A pass or a read that met a service that does not answer (`error`, or an account its source refused) opens the problem for
+        the tasks that wait for its keys."""
+        engine = self.engine(repository)
+        if engine is None or self.intake is None:
+            return
+        failed, moment = run.service_error(error), datetime.fromtimestamp(now, timezone.utc)
+        for key, reference in self.intake.store.wanted():
+            if reference.partition("#")[0] != repository or key.port not in ("tracker", "host"):
+                continue
+            source = trackers.source_name(engine.loaded, repository, key.port)
+            if failed is None:
+                problems.busy_source(engine, self.intake, source, reference, moment)
+            elif getattr(failed, "source", "github") == source:
+                problems.failed_call(engine, failed, reference, moment)
 
     # ---- the slots
 
@@ -563,6 +583,7 @@ class Core:
                 outcome = self.failed(flight, error, now)
             else:
                 outcome = self.count_refusal(flight, outcome)
+                problems.stepped(flight.engine, self.intake, reference, outcome, datetime.fromtimestamp(now, timezone.utc))
             self.stepped.append(flight.ref)
             self.log(f"core: {reference}: {run.render(outcome)}")
             entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
@@ -604,7 +625,9 @@ class Core:
         if found:
             entry, retry_at = found
             journal.append({**entry, "source": "core"})
+            problems.failed_call(self.engine(flight.ref.repository), run.service_error(error), flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
             return run.Outcome(Wait(entry["reason"]), None, repr(error), retry_at=retry_at)
+        problems.leave(self.state, flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
                         **({"engine": self.started_at} if self.started_at else {}),
                         **({"place": place} if (place := daemon.error_place(error)) else {})})

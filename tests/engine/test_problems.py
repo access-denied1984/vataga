@@ -123,3 +123,198 @@ def test_the_store_is_changed_under_its_lock(tmp_path):
     with problems.File(tmp_path).changing():
         with open(tmp_path / "problems.json.lock") as other, pytest.raises(BlockingIOError):
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+# ---- where a problem is shown
+
+SHOW = {"queue": 0, "inbox": 600, "telegram": 3600}
+
+
+def show(state, seconds, table=SHOW):
+    return problems.show(state, lambda problem: table, at(seconds))
+
+
+def places(state):
+    return sorted(problems.open_problems(state)[0].shown)
+
+
+def test_a_place_is_marked_once_its_seconds_have_passed(tmp_path):
+    wait(tmp_path, "sp-1")
+
+    assert show(tmp_path, 0) and places(tmp_path) == ["queue"]
+    assert not show(tmp_path, 599)
+    assert show(tmp_path, 600) and places(tmp_path) == ["inbox", "queue"]
+    assert show(tmp_path, 3600) and places(tmp_path) == ["inbox", "queue", "telegram"]
+    assert problems.open_problems(tmp_path)[0].shown["inbox"] == at(600).isoformat()
+
+
+def test_a_place_left_out_of_the_table_is_not_used(tmp_path):
+    wait(tmp_path, "sp-1")
+
+    show(tmp_path, 7200, {"queue": 0})
+
+    assert places(tmp_path) == ["queue"]
+
+
+def test_an_answered_problem_is_not_marked(tmp_path):
+    wait(tmp_path, "sp-1")
+    problems.leave(tmp_path, "sp-1", at(1))
+
+    assert not show(tmp_path, 7200)
+
+
+def test_what_was_seen_is_put_away_until_a_new_problem(tmp_path):
+    wait(tmp_path, "sp-1")
+    show(tmp_path, 600)
+    assert [p.key for p in problems.visible(tmp_path, "inbox")] == [GITHUB]
+
+    problems.seen(tmp_path, GITHUB, NOON, at(601))
+
+    assert problems.visible(tmp_path, "inbox") == []
+    assert [p.key for p in problems.visible(tmp_path, "queue")] == [GITHUB]
+
+
+def test_seen_of_an_earlier_problem_puts_nothing_away(tmp_path):
+    wait(tmp_path, "sp-1", 10)
+    show(tmp_path, 700)
+
+    problems.seen(tmp_path, GITHUB, NOON, at(701))
+
+    assert [p.key for p in problems.visible(tmp_path, "inbox")] == [GITHUB]
+
+
+@pytest.mark.parametrize("error, start", [("login", "the login is refused"), ("rate_limited", "rate limited"), ("transient", "does not answer")])
+def test_the_reason_of_a_problem_says_what_is_wrong(error, start):
+    assert problems.reason_of(error, "HTTP 401\nmore") == f"{start}: HTTP 401"
+
+
+@pytest.mark.parametrize("text", ["queue = -1", "phone = 0", 'inbox = "soon"'])
+def test_a_show_table_names_places_and_seconds(tmp_path, text):
+    from vataga import shipped
+    from vataga.engine import settings
+
+    (tmp_path / "machine.toml").write_text("")
+    (tmp_path / "engine.toml").write_text(f"[sources.github]\nshow = {{ {text} }}\n")
+
+    with pytest.raises(settings.SettingsError, match="sources.github.show"):
+        settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
+def test_the_shipped_places(tmp_path):
+    from vataga import shipped
+    from vataga.engine import settings
+
+    (tmp_path / "machine.toml").write_text("")
+    (tmp_path / "engine.toml").write_text("[sources.github]\nshow = { queue = 5 }\n")
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+    assert loaded.source_value("forgejo", "show") == SHOW
+    assert loaded.source_value("github", "show") == {"queue": 5}        # replaces the shipped table whole
+    assert loaded.source_value("github", "show_login") == {"queue": 0, "inbox": 0, "telegram": 0}
+    assert loaded.source_value("github", "settle") == 600
+
+
+# ---- what a task waits for
+
+def intake(busy_until):
+    """An intake whose accounts are refused until `busy_until`, None: none is."""
+    from types import SimpleNamespace
+
+    found = None if busy_until is None else SimpleNamespace(until=busy_until.timestamp())
+    return SimpleNamespace(store=SimpleNamespace(busy=lambda account: found))
+
+
+def engine_at(state):
+    from vataga import shipped
+    from vataga.engine import run, settings
+
+    (state / "machine.toml").write_text("")
+    (state / "engine.toml").write_text('[repositories.demo]\n')
+    loaded = settings.load(None, state / "machine.toml", shipped=shipped.DIR)
+    return run.Engine(loaded, "demo", None, None, None, None, state=state)
+
+
+def outcome(wait_for):
+    from vataga.engine import run
+    from vataga.engine.decisions import Wait
+
+    return run.Outcome(Wait(wait_for), None, "")
+
+
+def test_the_git_remote_is_the_code_hosts_service(tmp_path):
+    engine = engine_at(tmp_path)
+
+    assert problems.service_of(engine, "git") == problems.service_of(engine, "github") == ("service:github:api.github.com:gh", "github")
+
+
+def test_a_refused_account_opens_a_problem_and_a_full_window_of_our_own_does_not(tmp_path):
+    engine = engine_at(tmp_path)
+
+    problems.stepped(engine, intake(None), "demo#1", outcome("source github busy until 14:05"), NOON)
+    assert problems.open_problems(tmp_path) == []
+
+    problems.stepped(engine, intake(at(60)), "demo#1", outcome("source github busy until 14:05"), NOON)
+    [found] = problems.open_problems(tmp_path)
+    assert (found.name, found.waiting) == ("github", ("demo#1",))
+
+
+@pytest.mark.parametrize("step, waits", [("waits for facts: github", True), ("github does not answer", True), ("checks pending", False)])
+def test_only_a_step_that_got_past_the_service_stops_waiting_for_it(tmp_path, step, waits):
+    wait(tmp_path, "demo#1")
+
+    problems.stepped(engine_at(tmp_path), None, "demo#1", outcome(step), at(1))
+
+    assert bool(problems.open_problems(tmp_path)) == waits
+
+
+def test_a_pass_that_meets_a_failure_opens_the_problem_for_the_tasks_that_wait_for_its_keys(tmp_path):
+    from types import SimpleNamespace
+
+    from vataga.adapters.github.issues_transport import GitHubError
+    from vataga.dispatch.adapters.serve import Core
+
+    engine = engine_at(tmp_path)
+    keys = [(SimpleNamespace(port="host"), "demo#1"), (SimpleNamespace(port="tracker"), "other#2"), (SimpleNamespace(port="git"), "demo#3")]
+    core = SimpleNamespace(engine=lambda repository: engine, intake=SimpleNamespace(store=SimpleNamespace(wanted=lambda: keys)))
+
+    Core.waits_for_sources(core, "demo", NOON.timestamp(), GitHubError("GitHub: 502", reason="transient"))
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.waiting, found.reason) == (("demo#1",), "does not answer: GitHub: 502")
+
+
+def test_seen_answers_the_row_and_the_question_stays_open_for_the_phone(tmp_path):
+    from types import SimpleNamespace
+
+    from vataga.engine import inbox
+
+    wait(tmp_path, "demo#1")
+    show(tmp_path, 3600)
+    [item] = inbox.problem_items(tmp_path, "inbox")
+    daemon = SimpleNamespace(state=tmp_path, inbox_changed=False)
+
+    inbox.answerer_of(item.qid)(daemon, item.qid, "seen", None)
+
+    assert inbox.problem_items(tmp_path, "inbox") == [] and daemon.inbox_changed
+    assert inbox.is_open(tmp_path, item.qid)
+    problems.leave(tmp_path, "demo#1", at(3601))
+    assert not inbox.is_open(tmp_path, item.qid)
+
+
+def test_the_api_answers_the_problems_the_queue_shows(tmp_path):
+    from types import SimpleNamespace
+
+    from tests.engine.conftest import validator
+    from vataga.engine import api
+
+    wait(tmp_path, "demo#1")
+    server = SimpleNamespace(daemon=SimpleNamespace(state=tmp_path))
+    get = api.ROUTES[("GET", "/api/problems")]
+    assert get(server, {}, {}, b"") == (200, [])
+
+    show(tmp_path, 0)
+    status, found = get(server, {}, {}, b"")
+
+    validator("routes", "GET /api/problems", "200").validate(found)
+    assert found == [{"key": GITHUB, "kind": "service", "name": "github", "reason": "502", "since": NOON.isoformat(),
+                      "waiting": ["demo#1"], "repair": None}]
