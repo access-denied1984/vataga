@@ -8,7 +8,7 @@ import pytest
 from vataga.adapters.github import git_tools
 from vataga.adapters.github.issues_transport import GitHubError, Transport
 from vataga.engine import daemon, run
-from vataga.engine.adapters.git import rejection
+from vataga.engine.adapters.git import GitAdapter, rejection
 from vataga.engine.ports import PushUnknown
 
 
@@ -94,6 +94,7 @@ def failed_git(monkeypatch, stderr, command="push"):
     ("error: RPC failed; curl 55 Send failure: Broken pipe", "transient", "unknown"),
     ("Timeout, server h not responding.\nfatal: Could not read from remote repository.", "transient", "unknown"),
     ("client_loop: send disconnect: Broken pipe\nfatal: Could not read from remote repository.", "transient", "unknown"),
+    ("Connection to h closed by remote host.\nfatal: the remote end hung up unexpectedly", "transient", "unknown"),
 ])
 def test_a_git_call_says_that_the_remote_failed(monkeypatch, stderr, reason, write):
     error = failed_git(monkeypatch, stderr)
@@ -144,6 +145,23 @@ def test_the_wait_of_a_service_backs_off_and_names_the_source():
 def test_a_rate_limit_is_waited_for_until_its_time():
     entry, at = daemon.service_wait([], GitHubError("limit", 429, "rate_limited"), "push", "", now=1000, poll=10, reset=5000)
     assert at == 5000 and entry["reason"].startswith("source github busy until ")
+
+
+@pytest.mark.parametrize("source", ["git", "forgejo"])
+def test_the_reset_of_github_is_no_time_for_another_service(source):
+    error = GitHubError("limit", 429, "rate_limited")
+    error.source = source
+    entry, at = daemon.service_wait([], error, "push", "", now=1000, poll=10, reset=5000)
+    assert (at, entry["reason"]) == (1010, f"{source} does not answer")
+
+
+def test_a_failed_read_after_a_rejected_push_is_a_failure_of_the_service(monkeypatch):
+    def run_git(args, **kwargs):
+        return subprocess.CompletedProcess(args, 128, "", "fatal: unable to access 'u': Could not resolve host: h")
+    monkeypatch.setattr(git_tools.subprocess, "run", run_git)
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        GitAdapter._rejected(SimpleNamespace(remote="origin"), "/repo", "a", "abc", "! [rejected] a -> a (stale info)")
+    assert (reason_of(raised.value), raised.value.write) == ("transient", "none")
 
 
 def test_an_error_of_the_task_is_no_wait():

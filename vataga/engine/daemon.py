@@ -258,7 +258,7 @@ def transient_in_a_row(entries, step):
 
 
 def transient_retry_at(entries, step, reason, now, poll, reset):
-    """When a step that met a failure of a service is tried again: a rate limit after GitHub's `reset`, anything else after a backoff that
+    """When a step that met a failure of a service is tried again: a rate limit after its `reset` (0: not known), anything else after a backoff that
     doubles with each error in a row, from `poll` up to an hour."""
     if reason == "rate_limited" and reset > now:
         return reset
@@ -267,14 +267,15 @@ def transient_retry_at(entries, step, reason, now, poll, reset):
 
 def service_wait(entries, error, step, token, now, poll, reset):
     """`(entry, retry_at)` for a step that met `error`, a failure of a service: the wait to journal in place of an `error`, and when the step
-    is tried again. `entries`: the journal before it. None when `error` is the task's."""
+    is tried again. `entries`: the journal before it; `reset`: of GitHub's rate limit, no time for another service. None when `error` is the task's."""
     found = run.service_error(error)
     if found is None:
         return None
     entry = {"waiting": step, "transient": True, **({"token": token} if token else {})}
     same = [e for e in entries if entries_module.token_of(e) == token]
-    retry_at = transient_retry_at([*same, entry], step, found.reason, now, poll, reset)
     source = getattr(found, "source", "github")
+    reset = reset if source == "github" else 0
+    retry_at = transient_retry_at([*same, entry], step, found.reason, now, poll, reset)
     entry["reason"] = busy_text(source, retry_at) if found.reason == "rate_limited" and reset > now else f"{source} does not answer"
     return entry, retry_at
 

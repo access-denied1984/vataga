@@ -341,8 +341,8 @@ def run_members(ctx, node):
 
 
 def write_members(ctx, what):
-    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that failed make the result `partial` (written again at the
-    next step: a task already as wanted is skipped)."""
+    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that were refused make the result `partial` (written again at
+    the next step: a task already as wanted is skipped), a failure of the service is raised (`service_error`)."""
     failed = []
     for number in epic_members(ctx):
         try:
@@ -389,8 +389,9 @@ def split_with_sizes(ctx, tasks):
 
 
 def run_split(ctx, node):
-    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
-    again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
+    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that were refused make the result `partial` (written
+    again at the next step: what is already as wanted is skipped), a failure of the service is raised (`service_error`), and the split task stays open
+    until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
         return Aborted("the split lists no tasks: data.tasks of the role's verdict is empty")

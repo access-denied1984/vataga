@@ -510,7 +510,8 @@ The step first stops what is left of the run: SIGTERM, then SIGKILL at its next 
 runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit` (shipped 5)
 runs of one step in a row that ended again for a cause outside the model (lost, `too large`, `no result` or `client`; none of them a
 failure) the task waits for repair (see "A step that keeps failing"); a result of the step, or an answer of the owner, starts the count again. A result of
-another step does not. A transient error of the code host, a run its provider refused (`limit`, `unavailable`, `auth`) and a
+another step does not. A failure of a service (the code host, the tracker or the git remote: no
+connection, a timeout, a 5xx, a rate limit, a refused login), a run its provider refused (`limit`, `unavailable`, `auth`) and a
 merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
 `failures_in_row` and `aborts_in_row`.
 
