@@ -347,7 +347,8 @@ base_date_pattern = "release-(?P<day>\\d{1,2})-(?P<month>\\d{1,2})"
 base_order = [["name date", "commit date"], ["name version", "commit date"]]
 ```
 
-The choice is journalled by the task's step `branch` and kept for the task. A glob that matches no branch stops the task with a
+The choice is journalled by the task's step `branch` and kept until the owner restarts the task: the new round takes the target
+`base` names then, also with `--keep-branch`. A glob that matches no branch stops the task with a
 question naming `base`. With `base` unset, a remote workflow uses the code host's default branch and a local one stops with
 `branch: no target`.
 
