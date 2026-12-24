@@ -270,10 +270,17 @@ def run_engine_answer(args):
     """`engine answer <reference> [option] [text] [--words T]`: the owner's answer to the question of the reference, then one step.
     An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer.
     With nothing asked, `retry` tries a task that waits for repair at once."""
+    from types import SimpleNamespace
     from .engine import inbox, run as engine_run, settings
     from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
     try:
+        if inbox.answerer_of(args.reference) is inbox.answer_problem:      # its id names no repository
+            if args.option is None:
+                raise inbox.AnswerError(f"say which option answers {args.reference}")
+            inbox.answer_problem(SimpleNamespace(state=None, inbox_changed=False), args.reference, args.option)
+            print(f"answered {args.reference}")
+            return 0
         repository, _, name = args.reference.rpartition("#")
         if repository and name.partition("@")[0] == NOTICES:      # journal 0 is no reference: `#0`, or a notice's id
             try:

@@ -7,16 +7,18 @@ from typing import Callable
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Ready, Taken, inherit, renew, take
 
 
-def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None, may: Callable[[str], bool] | None = None) -> list[Lease]:
+def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None,
+               may: Callable[[str, set[str]], bool] | None = None) -> list[Lease]:
     """The ready tasks due by `now`, the earliest first (or in the order `rank` gives the due ones), that the executor may hold: at most
-    `free[repository]` of each repository, and only those `may` allows it. A task another executor holds, or took in the meantime, is left. A hub whose store was made
-    again grants nothing until `grants_after` (decision 4): every runner that holds a lease renews it first."""
+    `free[repository]` of each repository. A task another executor holds, or took in the meantime, is left. A hub whose store was made
+    again grants nothing until `grants_after` (decision 4): every runner that holds a lease renews it first. A task `may(reference,
+    taken)` refuses, `taken` the leases this call has granted, stays ready."""
     taken: list[Lease] = []
     left = dict(free)
     if now < float(store.meta("grants_after") or 0):
         return taken
     for item in (rank or list)(store.ready(now)):
-        if left.get(item.repository, 0) <= 0 or may is not None and not may(item.reference):
+        if left.get(item.repository, 0) <= 0 or may is not None and not may(item.reference, {lease.reference for lease in taken}):
             continue
         with store.transaction() as tx:
             held = tx.lease(item.reference)

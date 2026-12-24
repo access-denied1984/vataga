@@ -8,7 +8,7 @@ import pytest
 from vataga import shipped
 from vataga.dispatch.adapters import serve
 from vataga.dispatch.application import failures
-from vataga.engine import inbox, refs, run, settings
+from vataga.engine import inbox, problems, refs, run, settings
 from vataga.engine.decisions import Ask
 from vataga.engine.journal import Journal, ReadOnly
 from vataga.engine.daemon import Daemon
@@ -298,3 +298,15 @@ def test_the_failed_reads_the_core_gave_lead_to_the_question_before_the_step_rea
 
     assert isinstance(run.step(engine, ref).decision, Ask)
     assert [entry["asked"] for entry in entries_of(engine) if "asked" in entry] == ["step failed"]
+
+
+def test_a_step_that_could_not_read_the_facts_is_no_answer_of_a_service_and_its_task_waits_for_none(tmp_path, monkeypatch):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    moment = engine.now()
+    for waiting in (ref.text(), f"{ref.repository}#2"):
+        problems.wait(engine.state, "service:github", "service", "github", "does not answer", waiting, moment, 0)
+
+    for _ in range(3):      # the third failed read holds the task
+        problems.stepped(engine, None, ref.text(), run.step(engine, ref), moment)
+        [found] = problems.open_problems(engine.state)
+        assert found.waiting == (f"{ref.repository}#2",) and found.answered_at is None

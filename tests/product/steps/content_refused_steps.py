@@ -7,6 +7,7 @@ from pytest_bdd import given, then
 
 from vataga.engine import application
 from tests.product.real_git import commit, git
+from tests.product.steps.problem_steps import rows
 from tests.product.steps.target_taken_in_steps import ALONE, real, reference
 
 SECRET = "SECRET-TOKEN"
@@ -45,7 +46,10 @@ def _refuses_content(scene):
 
 @then("the queue shows no row for GitHub")
 def _no_row(scene):
-    assert "GitHub" not in json.dumps(application.show_queue(scene.ctx))
+    if hasattr(scene, "refused_merges"):         # the merge the code host does not allow, on the world of `problem_steps`
+        assert rows(scene) == []
+    else:
+        assert "GitHub" not in json.dumps(application.show_queue(scene.ctx))
 
 
 @then("the worker of task 1 is run again and told the answer of GitHub")

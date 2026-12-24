@@ -97,6 +97,8 @@ from .fleet import known as fleet_known, roots as fleet_roots
 from .fleet.ports import Hold
 from .fleet.solo import Solo
 from .fleet import relay
+from . import problems
+from ..dispatch.application import problems as problem_cases
 from . import works_on
 from .works_on import SOURCES, Found
 from .ports import Epic, NotifyError, QueueEntry, blocked_reason
@@ -121,7 +123,7 @@ SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a tas
 
 
 REPAIR, REPAIRED = "repair:", "repaired"      # the token of the notice of a cause tasks wait for, and the result that closes it
-UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice of a repository whose settings do not load
+UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # a repository whose settings do not load
 
 
 def without_host(repository, state, loaded):
@@ -129,27 +131,23 @@ def without_host(repository, state, loaded):
     return SimpleNamespace(repository=repository, state=state, loaded=loaded, host=None)
 
 
-def tell_unloaded(repository, state, error, source):
-    """The one notice, in journal 0 of the repository, of settings that do not load. One the owner has seen is not written
-    again; another reason replaces it."""
-    notices = Journal(repository, 0, state)
-    reason = str(error)
-    entries = notices.read()
-    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
-    if last.get("reason") == reason:
-        return
-    if ask := inbox.open_ask_of(entries, UNLOADED_TOKEN, UNLOADED):
-        notices.append(inbox.closing_step(ask, source, "replaced"))
-    notices.append({"asked": UNLOADED, "token": UNLOADED_TOKEN, "options": {}, "head": None, "reason": reason, "source": source})
+def tell_unloaded(repository, state, error, source, now):
+    """The settings of the repository do not load: one problem of the store. Whether it was not shown before."""
+    close_notice(repository, state, source, "replaced")
+    return problems.unloaded(state, repository, error, now)
 
 
-def close_unloaded(repository, state, source):
+def close_unloaded(repository, state, source, now):
     """The settings of the repository load again."""
+    close_notice(repository, state, source, "loaded")
+    problems.loaded_again(state, repository, now)
+
+
+def close_notice(repository, state, source, result):
+    """An earlier engine told it as a notice of journal 0: one still open is closed."""
     notices = Journal(repository, 0, state)
-    entries = notices.read()
-    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
-    if "asked" in last:        # also one the owner saw: the same problem later is a new one
-        notices.append(inbox.closing_step(last, source, "loaded"))
+    if ask := inbox.open_ask_of(notices.read(), UNLOADED_TOKEN, UNLOADED):
+        notices.append(inbox.closing_step(ask, source, result))
 
 
 class AlreadyRunning(Exception):
@@ -633,6 +631,13 @@ def journal_class(entries, on_end, tags):
     return "cleaned"
 
 
+def items_to_tell(daemon):
+    """The rows the owner's phone is told of: the inbox's, but a problem goes there at its own time."""
+    rows = api_json.items(daemon.state, daemon.engines().get, daemon.facts().get, daemon.loaded)
+    return [row for row in rows if inbox.answerer_of(row["qid"]) is not inbox.answer_problem] \
+        + [api_json.item(found, found.qid) for found in inbox.problem_items(daemon.state, "telegram")]
+
+
 class Daemon:
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time,
                  now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), checkout=None, funnel_run=funnel.execute,
@@ -779,11 +784,12 @@ class Daemon:
                 except settings.SettingsError as error:
                     said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
                     if settings.handed_over(self.loaded, repository):
-                        tell_unloaded(repository, self.state, error, "daemon")
+                        if tell_unloaded(repository, self.state, error, "daemon", self.moment()):
+                            self.inbox_changed = True
                     raise
                 self.unloaded.pop(repository, None)
                 if settings.handed_over(loaded, repository):
-                    close_unloaded(repository, self.state, "daemon")
+                    close_unloaded(repository, self.state, "daemon", self.moment())
                 self.report_old_keys(loaded)
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 found.commit = self.started_at or ""
@@ -1636,6 +1642,7 @@ class Daemon:
         if kind == "ended" or kind == "cleaned" and run.read(engine, ref, entries).closed:
             found.ended = True
             self.woken.pop(ref.text(), None)
+            problems.leave(engine.state, ref.text(), self.moment())
 
     def changed(self, engine, known):
         """Whether the facts of the task differ from the last poll's; the first read changes nothing."""
@@ -1978,6 +1985,7 @@ class Daemon:
             if engine is not None:
                 entries[reference] = self.journal(engine, known.ref).read()
         place = rank(self.owner_order(), sorted(self.known, key=self.sequence.get))
+        down = problems.open_problems(self.state)
         started = 0
         for reference in sorted(entries, key=lambda r: self.sort_key(r, entries[r], place)):
             known = self.known[reference]
@@ -1985,8 +1993,8 @@ class Daemon:
                 del self.woken[reference]
                 self.fleet_waits.pop(reference, None)
                 continue
-            if reference in self.busy:
-                continue
+            if reference in self.busy or not hold and self.another_asks(down, reference):
+                continue                    # stays woken
             allowed = not hold and self.may_start(known.repository) and self.moved_to is None and self.update_asked is None
             if not (allowed or to_finish(self.engine(known.repository), entries[reference])):
                 continue                    # stays woken: starting is held
@@ -2017,6 +2025,11 @@ class Daemon:
             started += 1
             self.moving(known.repository)
         return started
+
+    def another_asks(self, down, reference):
+        """Whether the step of `reference` waits its turn: a service it waits for is down and another task's step is asking it
+        (`down`: the open problems)."""
+        return not problem_cases.may_ask(down, reference, self.busy)
 
     def moving(self, repository):
         """A step of the repository started: the idle clock begins again, and an open `IDLE` notice is closed."""
@@ -2353,6 +2366,7 @@ class Daemon:
         decision = outcome.decision
         self.log(f"{reference}: {run.render(outcome)}")
         self.member_settled(reference, outcome, run.workflow_of(engine, known.ref).tags)
+        problems.stepped(engine, engine.intake, reference, outcome, self.moment())      # an ended task waits for no service
         if isinstance(decision, End):
             known.ended = True
             return
@@ -2395,7 +2409,9 @@ class Daemon:
             found = service_wait(journal.read(), error, node, token, self.clock(), self.value("daemon.poll_interval"), self.stats.reset)
             if found:
                 self.wait_out(reference, *found, journal)
+                problems.failed_call(engine, run.service_error(error), reference, self.moment())
             else:
+                problems.leave(engine.state, reference, self.moment())
                 journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
                                 **({"engine": self.started_at} if self.started_at else {}),
                                 **({"place": place} if (place := run.error_place(error)) else {})})
@@ -2496,7 +2512,21 @@ class Daemon:
         self.watch_holds()
         self.watch_rules_waits(self.clock())
         self.update_code()
+        self.show_problems()
         self.notify_owner()
+
+    def moment(self):
+        """The daemon's clock as a time, the one a problem is dated by."""
+        return datetime.fromtimestamp(self.clock(), timezone.utc)
+
+    def show_problems(self):
+        """Mark the places each open problem has reached (`sources.<service>.show`): the queue, the inbox and Telegram read the marks."""
+        try:
+            problems.keep_served(self.state, self.served(), self.moment())
+            if problems.show_by(self.state, self.loaded, self.moment()):
+                self.inbox_changed = True
+        except OSError as error:
+            self.log(f"engine: the problems were not marked: {error}")
 
     def watch_repairs(self):
         """After the steps and after a poll: the notices of the causes tasks wait for repair."""
@@ -2562,7 +2592,9 @@ class Daemon:
         self.sweep_legacy_runs(self.clock())
         for repository in self.looped():
             try:
-                if held.sync(self.state, repository, self.value("writes.notice_after"), self.clock()):
+                engine = self.engine(repository)
+                counted = {"counts_from": problems.writes_count_from(engine)} if engine is not None else {}
+                if held.sync(self.state, repository, self.value("writes.notice_after"), self.clock(), **counted):
                     self.inbox_changed = True
             except (ledger.LedgerError, OSError) as error:
                 self.log(f"engine: {repository}: the notices of the open writes were not written: {error}")
@@ -2597,13 +2629,21 @@ class Daemon:
 
     def open_item(self, qid):
         """The `ItemJson` of the open question `qid`, or None when it is not open (what a tap is checked against)."""
-        return next((one for one in api_json.items(self.state, self.engines().get, self.facts().get, self.loaded) if one["qid"] == qid), None)
+        return next((one for one in items_to_tell(self) if one["qid"] == qid), None)
 
     def answer_tap(self, qid, option, user, text=None):
         """What an adapter's tap does (C3, C4): `option` is a choice key (`a:<id>`: `inbox.record_choice`; `c:<n>`: `inbox.record_custom`; `e:<option>`: `inbox.answer_qid`) or
         an engine option as it is (a bridge adapter), `text` the owner's words with it; `ok`, `already answered`, or `still open` (a
         recheck that proved nothing: the notice stays). The question of another machine is relayed to it:
         also `queued` (it has not answered yet) or its refusal."""
+        if answerer := inbox.answerer_of(qid):
+            try:
+                answerer(self, qid, option[2:] if option.startswith("e:") else option, text)
+            except inbox.AnswerError as error:
+                if str(error) == "already answered":
+                    return str(error)
+                raise
+            return "ok"
         if option.startswith("a:"):
             args = {"choice": option[2:], "text": None}
         elif option.startswith("c:"):
@@ -2647,7 +2687,7 @@ class Daemon:
             return              # not connected: inbox_changed stays, the next tick tries again
         self.inbox_changed = False
         try:
-            completed = notify.run(self.loaded, self.notifier, self.sent, api_json.items(self.state, self.engines().get, self.facts().get, self.loaded), self.now(),
+            completed = notify.run(self.loaded, self.notifier, self.sent, items_to_tell(self), self.now(),
                        self.log, self.still_open, since=lambda qid: inbox.notice_since(self.state, qid), told=self.close_told,
                        hold=self.refused_until is not None)
             if completed is False:

@@ -19,7 +19,8 @@ names the key (and the repository) and nothing is written.
 ## Settings that do not load
 
 A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the daemon
-and the core step the others, and the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
+and the core step the others, and one problem of the kind `settings` says what is wrong, at once in the queue, the inbox and Telegram
+(`GET /api/problems`, `<state>/problems.json`). It closes when the settings load; `seen` puts its row in the inbox away until then.
 What is wrong outside one repository's workflows stops the load as a whole.
 
 ## Keys
@@ -247,6 +248,21 @@ Seconds between two full rebuilds of the queue tree from the tracker (shipped 18
 `daemon.epic_refresh`: the old key is refused with a message naming the new one. The snapshot of an epic (members, their
 states, dependency order) is derived from the tree, so this is the only timed read of an epic; a member the engine closes
 shows at once.
+
+## `sources.<service>.show`, `show_login`, `settle`: where a service that does not answer is shown
+
+The tasks that wait for one account of a service (the code host with its git remote, the tracker) share one problem, kept in
+`<state>/problems.json`. It closes by itself when no task waits for the service any more.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `show` | `{ queue = 0, inbox = 600, telegram = 3600 }` | seconds from the start of the problem until it is shown in each place; a place left out is not used, `{}`: nowhere |
+| `show_login` | `{ queue = 0, inbox = 0, telegram = 0 }` | the same while the reason is a refused login |
+| `settle` | `600` | seconds a service has to answer before its next failure is a new problem |
+
+`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's. `GET /api/problems`
+answers the problems `show.queue` shows now. In the inbox `seen` puts a row away until it is a new problem. `telegram.quiet_hours` holds
+for the message; `telegram.notify` does not filter it.
 
 ## `daemon.idle_notice`
 

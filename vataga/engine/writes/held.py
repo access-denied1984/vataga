@@ -50,9 +50,13 @@ def seen(journal, asked):
     _close(journal, asked, "seen", "owner")
 
 
-def sync(state, repository, after, now) -> bool:
+def written_at(found):
+    return datetime.fromisoformat(found.at)
+
+
+def sync(state, repository, after, now, counts_from=written_at) -> bool:
     """Close the notices of the operations no longer open, and write one for each open longer than `after` seconds that never had one.
-    Whether journal 0 changed."""
+    Whether journal 0 changed. `counts_from(found)` is the time an operation is counted as open from, None: it gets no notice now."""
     with SYNCING:
         journal = Journal(repository, NOTICES, state)
         told, open_notices = _notices(journal.listed())
@@ -64,7 +68,7 @@ def sync(state, repository, after, now) -> bool:
                 _close(journal, asked, "settled", "daemon")
                 changed = True
         for one in found:
-            if one.op.id in told or now - datetime.fromisoformat(one.at).timestamp() <= after:
+            if one.op.id in told or (since := counts_from(one)) is None or now - since.timestamp() <= after:
                 continue
             journal.append({"asked": f"{ASKED}: {one.op.method} of {one.reference or 'no task'} waits for {one.op.id} ({_reason(one)})",
                             "token": one.op.id, "write": one.op.id, "options": {}, "head": None, "reason": SCOPE_NOTE, "source": "daemon"})

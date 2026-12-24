@@ -12,7 +12,7 @@ import pytest
 
 from vataga import cli, shipped
 from vataga.dispatch.adapters.serve import Core
-from vataga.engine import api, daemon, refs, settings, settings_view
+from vataga.engine import api, daemon, inbox, problems, refs, settings, settings_view
 from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
 from vataga.dispatch.adapters.store import Store
@@ -45,6 +45,10 @@ def machine(tmp_path, monkeypatch):
 
         def asks(self, repository="alpha"):
             return [e for e in Journal(repository, 0, self.state).read() if "asked" in e]
+
+        def unloaded(self):
+            """The open problems of settings that do not load."""
+            return problems.open_problems(self.state)
 
     found = Machine()
     found.file.write_text("")
@@ -126,26 +130,26 @@ def test_the_view_refuses_any_other_error_of_a_repository(machine):
         settings_view.view(machine.file, "alpha", "local", state=machine.state)
 
 
-def test_the_notice_is_written_once_and_closed_when_the_settings_load(machine):
+def test_the_problem_is_kept_once_and_closed_when_the_settings_load(machine):
     machine.set(BROKEN)
     found = machine.daemon()
     assert found.engine("alpha") is None and found.engine("alpha") is None
-    assert [ask["token"] for ask in machine.asks()] == [daemon.UNLOADED_TOKEN]
-    assert "nowhere" in machine.asks()[0]["reason"]
-    assert machine.asks("beta") == []
+    [problem] = machine.unloaded()
+    assert problem.name == "alpha" and "nowhere" in problem.reason
     machine.set()
     found.reload(force=True)
     assert found.engine("alpha") is not None
-    assert Journal("alpha", 0, machine.state).read()[-1]["result"] == "loaded"
+    assert machine.unloaded() == []
 
 
-def test_a_notice_the_owner_saw_is_not_written_again(machine):
+def test_a_problem_the_owner_saw_is_not_shown_again(machine):
     machine.set(BROKEN)
     found = machine.daemon()
     found.engine("alpha")
-    assert found.answer_tap("alpha#0@0", "seen", "owner") == "ok"
+    [row] = inbox.problem_items(machine.state, "inbox")
+    assert found.answer_tap(row.qid, "seen", "owner") == "ok"
     found.engine("alpha")
-    assert len(machine.asks()) == 1
+    assert inbox.problem_items(machine.state, "inbox") == []
 
 
 def test_a_repository_that_does_not_load_does_not_hold_the_changes_of_another(machine):
@@ -161,7 +165,7 @@ def test_the_core_tells_of_a_repository_that_does_not_load(machine):
     machine.set(BROKEN)
     core = Core(machine.file, state=machine.state, connect=lambda loaded, repository: SimpleNamespace(loaded=loaded), log=machine.logs.append)
     assert core.engine("alpha") is None and core.engine("beta") is not None
-    assert [ask["token"] for ask in machine.asks()] == [daemon.UNLOADED_TOKEN]
+    assert [problem.name for problem in machine.unloaded()] == ["alpha"]
     core.shutdown()
 
 
@@ -286,7 +290,7 @@ def test_a_workflow_that_breaks_at_work_stops_its_repository_and_is_told(machine
     read_again(found)
     assert found.value("queue.parallel") == 7           # the change is taken: nothing of the others is held
     assert found.engine("alpha") is None and found.engine("beta") is not None
-    assert [ask["token"] for ask in machine.asks()] == [daemon.UNLOADED_TOKEN]
+    assert [problem.name for problem in machine.unloaded()] == ["alpha"]
     if kind == "core":
         found.shutdown()
 
@@ -466,14 +470,14 @@ def test_dispatch_steps_healthy_repository_when_another_workflow_does_not_load(m
 
 
 def answer_of_the_notice(machine, tmp_path, monkeypatch):
-    """`engine answer alpha#0 seen` over an open notice of alpha; the exit code."""
+    """`engine answer alpha#0 seen` over an open notice of journal 0 of alpha; the exit code."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    daemon.tell_unloaded("alpha", None, settings.SettingsError("nowhere"), "daemon")
+    Journal("alpha", 0).append({"asked": "a notice", "token": "notice", "options": {}, "head": None, "reason": "why", "source": "daemon"})
     return cli.run_engine_answer(SimpleNamespace(reference="alpha#0", config=machine.file, option="seen", text=None, words=None))
 
 
 @pytest.mark.parametrize("break_", [of_the_machine, of_the_repository])
-def test_the_cli_answers_the_notice_of_a_repository_that_does_not_load(machine, tmp_path, monkeypatch, break_):
+def test_the_cli_answers_a_notice_of_a_repository_that_does_not_load(machine, tmp_path, monkeypatch, break_):
     break_(machine)
     assert answer_of_the_notice(machine, tmp_path, monkeypatch) == 0
     entries = Journal("alpha", 0).read()

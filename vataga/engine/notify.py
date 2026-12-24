@@ -83,7 +83,9 @@ def recommended_key(item):
 
 
 def wanted(loaded, item):
-    """Whether `telegram.notify` lists this question: `all`, its step's name, or `gave up`."""
+    """Whether `telegram.notify` lists this question: `all`, its step's name, or `gave up`. It filters no problem of a service."""
+    if item["qid"].startswith("problem:"):
+        return True
     listed = loaded.value("telegram.notify", [])
     step = item["step"]
     return ALL in listed or step.partition(": ")[0] in listed or (GAVE_UP in listed and step.endswith(f": {GAVE_UP}"))

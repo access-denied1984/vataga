@@ -290,7 +290,7 @@ def test_a_rate_limited_step_waits_for_the_reset_of_the_limit(world, monkeypatch
     found = world(fake=raises)
     settle_turns(found, 1)
     core, now = found.core, found.clock()
-    flight = SimpleNamespace(ref=refs.of_name(core.loaded, "alpha", "1"), lease=SimpleNamespace(reference="alpha#1"))
+    flight = SimpleNamespace(ref=refs.of_name(core.loaded, "alpha", "1"), lease=SimpleNamespace(reference="alpha#1"), engine=core.engine("alpha"))
     monkeypatch.setattr(github.STATS, "reset", now + 1234)
     error = Limited("403")
     error.failed_step = ("worker", "")

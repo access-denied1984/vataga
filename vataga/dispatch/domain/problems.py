@@ -1,0 +1,109 @@
+"""What one problem is, when tasks share it and when it is over (ADR 0024). Pure.
+
+One key has one problem, however many tasks wait for it. It is open until it is answered; a failure of the same key within `settle`
+seconds of the answer is the same problem still, with its start and what was told of it. A problem of a service is answered also
+when a step of a task that waits for it gets through, and when its last task stops waiting; the kinds of `STANDING` are open with no
+task and are answered only by name.
+"""
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+
+STANDING = ("settings", "machine")      # a problem of these kinds is one also when no task waits
+PLACES = ("queue", "inbox", "telegram")     # where a problem can be shown
+SEEN = "seen"       # in `shown`: the owner put its row in the inbox away
+LOGIN = "the login is refused"      # how the reason of a refused login begins: waiting does not cure it
+# what the error of a service says of itself (`reason`) -> how the problem's reason begins
+WHAT = {"login": LOGIN, "rate_limited": "rate limited", "transient": "does not answer"}
+
+
+@dataclass(frozen=True)
+class Problem:
+    key: str
+    kind: str
+    name: str
+    reason: str
+    since: datetime
+    answered_at: datetime | None = None
+    waiting: tuple[str, ...] = ()
+    repair: str | None = None
+    shown: dict[str, str] = field(default_factory=dict)      # place (or `SEEN`) -> when it was told there
+
+    @property
+    def open(self):
+        return self.answered_at is None
+
+
+def met(before: Problem | None, key, kind, name, reason, ref, now: datetime, settle: int) -> Problem:
+    """The problem of `key` after a failure met at `now` that `ref` waits for (None: no task does)."""
+    if before is None or (not before.open and now - before.answered_at >= timedelta(seconds=settle)):
+        before = Problem(key, kind, name, reason, now)
+    waiting = before.waiting if ref is None or ref in before.waiting else (*before.waiting, ref)
+    return replace(before, kind=kind, name=name, reason=reason, answered_at=None, waiting=waiting)
+
+
+def answered(problem: Problem, now: datetime) -> Problem:
+    return replace(problem, answered_at=now, waiting=()) if problem.open else problem
+
+
+def left(problem: Problem, ref, now: datetime) -> Problem:
+    """The problem once `ref` waits for it no more."""
+    if ref not in problem.waiting:
+        return problem
+    waiting = tuple(other for other in problem.waiting if other != ref)
+    if not waiting and problem.kind not in STANDING:
+        return answered(problem, now)
+    return replace(problem, waiting=waiting)
+
+
+def passed(problem: Problem, ref, now: datetime) -> Problem:
+    """The problem once a step of `ref` has got through: a service it waited for answers, so no task waits for it any more."""
+    if ref in problem.waiting and problem.kind not in STANDING:
+        return answered(problem, now)
+    return left(problem, ref, now)
+
+
+def reason_of(reason, message):
+    """The reason of the problem a failure opens: what is wrong, then the first line the service or its adapter said."""
+    said = (message.strip().splitlines() or [""])[0][:200]
+    what = WHAT.get(reason, WHAT["transient"])
+    return f"{what}: {said}" if said else what
+
+
+def waited_for(problem: Problem) -> bool:
+    """Whether it is shown at all: it is open, and a task waits for it or it needs none."""
+    return problem.open and (bool(problem.waiting) or problem.kind in STANDING)
+
+
+def may_ask(problems, ref, asking) -> bool:
+    """Whether `ref` may call now: a service that is down is asked with one call at a time, so not while another task of `asking`
+    (those whose call is under way) waits for a service `ref` waits for."""
+    return not any(problem.open and problem.kind not in STANDING and ref in problem.waiting
+                   and any(other != ref and other in asking for other in problem.waiting) for problem in problems)
+
+
+def counts_from(problem: Problem | None, written: datetime) -> datetime | None:
+    """From when a write made at `written` is counted as open, `problem` being its service's: from the answer of the service when that
+    came later, and None while it is down, when the write has no notice of its own."""
+    if problem is None:
+        return written
+    return None if problem.open else max(written, problem.answered_at)
+
+
+def due(problem: Problem, table: dict, now: datetime) -> Problem:
+    """The problem with each place of `table` (place -> seconds from its start) marked whose time has come."""
+    if not waited_for(problem):
+        return problem
+    come = {place: now.isoformat() for place in PLACES
+            if place in table and place not in problem.shown and now - problem.since >= timedelta(seconds=table[place])}
+    return replace(problem, shown={**problem.shown, **come}) if come else problem
+
+
+def visible(problem: Problem, place: str) -> bool:
+    return waited_for(problem) and place in problem.shown and not (place == "inbox" and SEEN in problem.shown)
+
+
+def seen(problem: Problem, since: datetime, now: datetime) -> Problem:
+    """`seen` of the problem that began at `since`: of an earlier one it puts nothing away."""
+    if not problem.open or problem.since != since:
+        return problem
+    return replace(problem, shown={**problem.shown, SEEN: now.isoformat()})

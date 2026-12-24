@@ -42,7 +42,8 @@ class Intake:
         return Account(self.store, name, budget=lambda: budget_of(loaded, source), rate_reserve=reserve, clock=self.clock,
                        metered=hasattr(getattr(engine, kind), "set_meter"), log=self.log)
 
-    def account_name(self, engine, kind: str, source: str) -> str:
+    @staticmethod
+    def account_name(engine, kind: str, source: str) -> str:
         loaded, repository = engine.loaded, engine.repository
         if source == GIT:
             return account_of(GIT, "", repository)
