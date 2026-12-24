@@ -1883,14 +1883,36 @@ class Daemon:
 
     def need_in_use(self, need):
         """Whether a step or a run of a task that may need it is under way, here or under a lease of this machine's core."""
-        runs = []
+        return need_cases.in_use(need, self.runs_under_way(), machine_check_.applies)
+
+    def runs_under_way(self):
+        """What is known of each run under way. The steps and the agents first: they are at hand, the journals are read."""
         for reference in {*dict(self.busy), *dict(self.flying)}:
-            known = self.known.get(reference)
-            runs.append({} if known is None else {"repository": known.repository, "workflow": known.ref.workflow})
+            yield self.run_of(reference)
         here = settings.machine_name(self.loaded)
-        runs += [{"repository": reference.rpartition("#")[0]} for reference, row in self.pulled_rows().items()
-                 if row.lease is not None and row.lease.executor.machine == here]
-        return need_cases.in_use(need, runs, machine_check_.applies)
+        for reference, row in self.pulled_rows().items():
+            if row.lease is not None and row.lease.executor.machine == here:
+                yield {"repository": reference.rpartition("#")[0]}
+        yield from map(self.run_of, self.started_processes())
+
+    def run_of(self, reference):
+        known = self.known.get(reference)
+        return {"repository": reference.rpartition("#")[0]} if known is None else {"repository": known.repository, "workflow": known.ref.workflow}
+
+    def started_processes(self):
+        """The references with a started process that still runs, an agent's or a command's (checks, setup, a command node), by the journals:
+        a command holds no step and no slot, and after a restart its task is not known yet."""
+        looped = set(self.looped())     # the pulled ones are told by their leases
+        for repository, name in Journal.all(self.state):
+            if repository not in looped or (engine := self.engine_of_runs(repository)) is None:
+                continue
+            try:
+                going = run.a_run_goes_on(engine, Journal(repository, name, self.state).read())
+            except Exception as error:      # an unreadable journal must not keep a need from being mended for good
+                self.log(f"engine: {repository}#{name}: its runs are not looked at: {error}")
+                continue
+            if going:
+                yield f"{repository}#{name}"
 
     def keep_needs(self):
         """Start a pass over the needs that are due (`vataga.dispatch.application.needs`), when none runs: a command may run for

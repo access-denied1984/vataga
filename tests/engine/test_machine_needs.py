@@ -5,10 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import shipped
-from vataga.engine import describe, isolation, settings, settings_view
+from vataga.engine import describe, isolation, run, settings, settings_view
 from vataga.engine import machine_check
 from vataga.engine.fleet import routes
-from tests.engine.test_daemon import Inline, Machine
+from vataga.engine.journal import Journal
+from vataga.engine.refs import Ref
+from tests.engine.test_daemon import Inline, Machine, REPOSITORY
 
 UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
 SHIPPED_NEEDS = ["skills", "isolation", "disk", "check program", "deny list"]
@@ -266,4 +268,22 @@ def test_a_run_of_the_core_uses_a_need(tmp_path, monkeypatch, holder, used):
     here = settings.machine_name(found.loaded)
     lease = holder and SimpleNamespace(executor=SimpleNamespace(machine=here if holder == "here" else "other"))
     monkeypatch.setattr(found, "pulled_rows", lambda: {"demo#1": SimpleNamespace(lease=lease)})
+    assert found.need_in_use(SimpleNamespace(condition="")) is used
+
+
+@pytest.mark.parametrize("state, known, stopped, used", [
+    (run.RUNNING, True, False, True), (run.FINISHED, True, False, False),
+    (run.RUNNING, False, False, True),       # not discovered yet, as after a restart
+    (run.RUNNING, True, True, True),         # the repository stopped, its command goes on
+])
+def test_a_command_that_runs_uses_a_need(tmp_path, monkeypatch, state, known, stopped, used):
+    machine = Machine(tmp_path)
+    found = machine.daemon()
+    assert found.engine(REPOSITORY) is not None      # connected once
+    if known:
+        found.add(Ref(REPOSITORY, "task", "1"), "test")
+    if stopped:
+        monkeypatch.setattr(found, "engine", lambda repository: None)
+    Journal(REPOSITORY, 1, machine.state).append({"started": "checks", "handle": "c1", "runs": "command"})
+    monkeypatch.setattr(run, "command_runner", lambda engine: SimpleNamespace(poll=lambda handle: state))
     assert found.need_in_use(SimpleNamespace(condition="")) is used
