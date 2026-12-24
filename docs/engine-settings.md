@@ -1274,6 +1274,13 @@ The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
 drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
 
+A chat turn with a session that ran on a managed provider takes an entry in `starting`, whatever `slots` says, starts the model
+(`ensure`) and gives the agent its address and `key_file`. Once the agent runs, the entry becomes one in `using` with the pid of the
+run's leader, removed when the turn ends; the end is the provider's `last_use`. While it is held, the model is not unloaded and the chat
+counts against `slots`. The message fails, and no agent is started, with `<p> is paused by the owner` for a paused provider, with
+`a keyed local model cannot be reached inside the isolation boundary` for a keyed one when the run must be isolated, and with
+`model start failed: <reason>` when the model does not start.
+
 A role that chooses a managed provider takes a place in `starting` (under the model-choice lock, refused when the runs and the
 places taken reach `slots`), starts the model outside that lock (`ensure`, within `start_timeout`), then starts the agent and gives the
 place back. A start that did work leaves a `{"runtime": "start", ...}` entry in the task's journal; a failed one closes the provider
