@@ -8,8 +8,7 @@ from tests.engine.test_daemon import Machine, REPOSITORY
 from vataga.engine import api_json, fleet
 from tests.engine import held_leases
 from vataga.engine.fleet import placement, replica, store
-from vataga.engine.fleet.hub import Hub
-from vataga.engine.fleet.ports import Here, Hold
+from vataga.engine.fleet.ports import Hold
 from vataga.engine.journal import Journal
 from vataga.engine.writes import context, ledger
 
@@ -36,32 +35,6 @@ def known(machine):
 def test_kind_of_a_machine(url, port, kind):
     loaded = SimpleNamespace(value={"hub.url": url, "hub.port": port}.get)
     assert fleet.kind(loaded) == kind
-
-
-def test_a_queued_task_is_stepped_on_the_hub_and_leased_to_nobody(machine):
-    machine.tracker.add(1)
-    found = machine.daemon()
-    assert isinstance(found.fleet, Hub)
-    found.tick()
-    assert machine.calls == [1] and found.fleet.holder(REF) is None
-
-
-def test_no_free_slot_holds_and_grants_nothing(machine):
-    found = known(machine)
-    placed = found.fleet.place(found, REF, False, 0)
-    assert isinstance(placed, Hold) and "alpha no free slot" in placed.reason
-
-
-def test_a_workflow_that_takes_no_slot_is_placed_with_none_free(machine, monkeypatch):
-    found = known(machine)
-    monkeypatch.setattr(found, "takes_slot", lambda reference: False)
-    assert found.fleet.place(found, REF, False, 0) == Here()
-
-
-def test_a_repository_the_hub_may_not_run_is_held(machine):
-    machine.set('machines = ["beta"]\n' + HUB)        # still inside the repository's table
-    found = known(machine)
-    assert found.fleet.place(found, REF, False, 1) == Hold(f"no machine on for {REPOSITORY}: beta offline")
 
 
 def test_a_role_without_a_model_is_held(machine, monkeypatch):

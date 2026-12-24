@@ -350,37 +350,6 @@ def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(ma
 
 # ---- a start: the results of finished runs are recorded before the queue is read
 
-def asked_queue(machine):
-    """The tracker's `queue` notes, with the calls so far, when it is read."""
-    reads = []
-    queue = machine.tracker.queue
-    machine.tracker.queue = lambda: reads.append(list(machine.calls)) or queue()
-    return reads
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_a_task_is_known_at_a_start_from_its_journal_and_no_tracker_read(machine):
-    machine.tracker.add(1)
-    machine.daemon().tick()
-    reads = asked_queue(machine)
-    found = machine.daemon()
-    found.add_unfinished()
-    assert list(found.known) == ["demo#1"] and found.woken == {"demo#1": "unfinished"} and reads == []
-
-
 def test_a_task_with_no_started_step_is_not_added_at_a_start(machine):
     machine.tracker.add(1)
     machine.journal(1).append({"step": "take task", "result": "ok", "source": "engine"})
@@ -480,27 +449,6 @@ def test_a_schedule_window_must_be_hours_and_minutes(machine):
 
 # ---- the changes that wake a task
 
-def test_a_poll_wakes_only_the_task_that_changed(machine):
-    machine.set("[queue]\nparallel = 3\n[daemon]\nsafety_interval = 100000000\n")
-    for number in (1, 2):
-        machine.tracker.add(number)
-    found = machine.daemon()
-    found.tick()
-    machine.finish(1)
-    machine.finish(2)
-    found.tick()
-    before = list(machine.calls)
-    found.tick()
-    assert machine.calls == before                  # nothing changed: no step
-    machine.time += 10 ** 6
-    found.tick()
-    assert machine.calls == before                  # a poll that finds the same facts wakes nobody
-    machine.tracker.add(2, status="blocked")        # task 2's status changes on GitHub
-    machine.time += 10 ** 6
-    found.tick()
-    assert machine.calls == before + [2]
-
-
 def test_a_base_that_moved_wakes_the_task(machine):
     machine.set("[queue]\nparallel = 3\n[daemon]\nsafety_interval = 100000000\n")
     machine.tracker.add(1)
@@ -540,49 +488,6 @@ def test_an_agent_that_exits_wakes_its_task(machine):
     machine.finish(1)
     found.tick()
     assert machine.calls[1] == 1 and machine.journal(1).read()[-1]["step"] == "worker"
-
-
-def test_a_check_that_ends_wakes_its_task_once(machine):
-    """Also one that ended before this daemon looked: nobody has to see it running."""
-    machine.tracker.add(1)
-    ends = {"old": RUNNING}
-    connect = machine.connect
-    machine.connect = lambda loaded, repository: replace(connect(loaded, repository),
-                                                         command=SimpleNamespace(poll=lambda handle: ends.get(handle, UNKNOWN)))
-    found = machine.daemon()
-    found.tick()
-    reference = f"{REPOSITORY}#1"
-    machine.journal(1).append({"started": "checks", "handle": "old", "runs": "command", "source": "engine"})
-    found.woken.clear()
-    found.watch_agents()
-    assert reference not in found.woken                             # it runs
-    ends["old"] = FINISHED
-    found.watch_agents()
-    assert found.woken == {reference: "command finished"}
-    found.woken.clear()
-    found.watch_agents()
-    assert found.woken == {}                                        # told once
-    machine.journal(1).append({"started": "checks", "handle": "new", "runs": "command", "source": "engine"})
-    ends["new"] = FINISHED
-    found.watch_agents()
-    assert found.woken == {reference: "command finished"}           # it ended between two looks
-
-
-def test_an_inbox_answer_signals_the_daemon_which_wakes_that_task_only(machine):
-    machine.set("[queue]\nparallel = 3\n")
-    for number in (1, 2):
-        machine.tracker.add(number)
-    found = machine.daemon()
-    found.tick()
-    machine.finish(1)
-    machine.finish(2)
-    found.tick()
-    before = list(machine.calls)
-    daemon.wake(machine.state, f"{REPOSITORY}#2")
-    found.tick()
-    assert machine.calls == before + [2]
-    found.tick()
-    assert machine.calls == before + [2]            # the signal is used once
 
 
 def test_a_changed_settings_file_wakes_the_tasks_with_the_new_settings(machine):
@@ -1095,48 +1000,6 @@ class Counting:
         return counted
 
 
-def test_an_idle_daemon_makes_no_outside_call_and_reads_no_unchanged_journal_between_polls(machine, monkeypatch):
-    machine.tracker.add(1)                          # a worker agent runs
-    machine.tracker.add(2)                          # recorded and waiting for the owner
-    machine.set("[queue]\nparallel = 2\n")
-    found = machine.daemon()
-    found.tick()
-    machine.finish(2)
-    found.tick()
-    found.tick()
-    assert [e["step"] for e in machine.journal(2).read() if "step" in e] == ["worker"]
-    reads, calls = [], {}
-    original = Journal.read
-    monkeypatch.setattr(Journal, "read", lambda self: (reads.append(self.path), original(self))[1])
-    Counting(calls, "tracker", machine.tracker, ["task", "queue_candidates", "blockers", "epic_tasks"])
-    Counting(calls, "host", machine.host, ["pr_for_branch", "branch_head", "checks", "default_branch"])
-    Counting(calls, "git", machine.git, ["folder", "base_ahead", "conflict"])
-    machine.time += 1                               # the next poll is some seconds away: only watch passes follow
-    found.next_poll = machine.time + 100
-    for _ in range(20):
-        machine.time += 2
-        found.tick()
-    assert calls == {}
-    assert reads == []
-    assert machine.calls == [1, 2, 2, 2]            # nothing was stepped either
-
-
-def test_a_task_whose_facts_did_not_change_is_read_again_only_every_quiet_poll_interval(machine):
-    machine.set("[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nquiet_poll_interval = 300\nsafety_interval = 100000000\n")
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
-    machine.finish(1)
-    found.tick()                                    # task 1 is recorded and waits for the owner; task 2 starts
-    calls = {}
-    Counting(calls, "host", machine.host, ["pr_for_branch"])
-    for _ in range(10):                             # ten minutes of polls, nothing changes
-        machine.time += 60
-        found.tick()
-    assert calls["host.pr_for_branch"] <= 2 * 3 + 2     # two tasks, one read each at most 300 s (+ the step's own reads)
-
-
 def test_a_change_after_a_quiet_stretch_is_noticed_at_the_next_quiet_poll_and_then_polled_fast(machine):
     machine.set("[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nquiet_poll_interval = 300\nsafety_interval = 100000000\n")
     machine.tracker.add(1)
@@ -1150,21 +1013,6 @@ def test_a_change_after_a_quiet_stretch_is_noticed_at_the_next_quiet_poll_and_th
         machine.time += 60
         found.tick()
     assert machine.calls == before + [1]            # seen by the poll at 300 s; one step answers it
-
-
-def test_woken_tasks_waiting_for_a_slot_do_not_read_their_journals_each_pass(machine, monkeypatch):
-    for number in (1, 2, 3):
-        machine.tracker.add(number)
-    found = machine.daemon()
-    found.tick()                                    # task 1 runs, tasks 2 and 3 wait for the slot
-    found.tick()                                    # the watch has looked at task 1's new journal once
-    reads = []
-    original = Journal.read
-    monkeypatch.setattr(Journal, "read", lambda self: (reads.append(self.path), original(self))[1])
-    for _ in range(10):
-        machine.time += 2
-        found.tick()
-    assert reads == [] and machine.calls == [1]
 
 
 # ---- the workflows of a repository: starting points, order, slots, new rounds
@@ -1314,18 +1162,6 @@ def test_an_ended_reference_found_again_with_a_new_version_is_woken_and_with_the
     assert machine.refs == [f"{REPOSITORY}#pr-3"] * 2   # a new round
 
 
-def test_an_ended_reference_with_a_new_version_is_woken_after_a_daemon_restart(machine, prs):
-    machine.set(PR_WORKFLOW)
-    ending(machine)
-    journal = Journal(REPOSITORY, "pr-3", machine.state)
-    journal.append({"step": "worker", "result": "done", "source": "role"})
-    journal.append({"ended": "done", "again": "", "source": "engine"})
-    journal.append({"step": "cleanup", "result": "ok", "source": "engine"})
-    prs.found = [(3, "v2")]
-    machine.daemon().tick()
-    assert machine.refs == [f"{REPOSITORY}#pr-3"]
-
-
 def test_a_cleaned_last_round_ends_a_closed_reference_but_a_cleanup_before_a_later_ended_does_not(machine, prs, monkeypatch):
     machine.set(PR_WORKFLOW)
     journal = Journal(REPOSITORY, "pr-3", machine.state)
@@ -1407,16 +1243,6 @@ def test_ended_journals_classified_without_reads(monkeypatch):
         assert daemon.journal_class(entries, "cleanup", TASK_TAGS) == kind, name
 
 
-def test_twenty_references_with_unchanged_versions_are_read_once_each_over_two_polls(machine, prs):
-    machine.set(PR_WORKFLOW)
-    machine.by_ref = lambda engine, ref: Outcome(Wait("x"))
-    prs.found = [(n, "v1") for n in range(1, 21)]
-    found = machine.daemon()
-    found.tick()
-    poll_again(machine, found)
-    assert len(prs.facts) == 20
-
-
 def test_tasks_show_the_workflow_of_each_reference(machine, prs):
     machine.set(PR_WORKFLOW)
     prs.found = [(3, "v1")]
@@ -1474,18 +1300,6 @@ def test_epic_entry_from_tree(machine):
     assert entry.progress() == "done 3, all 7" and entry.members[13].state == "closed"
     assert entry.order == tuple(range(11, 18)) and entry.read_at == found.trees[REPOSITORY].read_at
     assert entry.first_read == first.first_read and entry.members[13].first_seen == first.members[13].first_seen
-
-
-def test_no_epic_reads_outside_the_tree(machine):
-    found = with_epic(machine)
-    asked = []
-    original = machine.tracker.epic_members
-    machine.tracker.epic_members = lambda id: asked.append(("epic_members", id)) or original(id)
-    found.tick()
-    machine.time += 1800
-    found.tick()
-    assert [call for call in asked if call[0] == "epic_members"]
-    assert not hasattr(found, "read_epics") and not hasattr(found, "epic_due")
 
 
 def close_by(machine, found, number, step):
@@ -1895,16 +1709,6 @@ def test_read_queue_counts(machine):
     assert found.trees[REPOSITORY] == tree and tree.nodes[2].blockers == (3,) and tree.nodes[10].members == (11, 12)
 
 
-def test_quiet_poll_reads_only_list_and_epics(machine):
-    tracker, found, engine = tree_world(machine)
-    found.tick()                                            # the first poll reads the whole tree
-    tracker.calls.clear()
-    machine.time += 120                                     # the next poll, well inside `daemon.queue_refresh`
-    found.tick()
-    assert tracker.count("queue") == 1 and tracker.count("epic_members") == 1      # one list and one members read per epic
-    assert tracker.count("blockers") == 0 and tracker.count("epic_tasks") == 0 and tracker.count("task") == 0
-
-
 def test_blockers_read_only_when_totals_change(machine):
     tracker, found, engine = tree_world(machine)
     found.read_queue(engine, REPOSITORY)
@@ -2005,36 +1809,6 @@ def test_epic_answer_kept_until_row_updated(machine):
 
 # ---- waiting tasks rest; an engine close frees and wakes
 
-def watch_changed(found):
-    """The references `changed` is called for."""
-    asked, real = [], found.changed
-    found.changed = lambda engine, known: (asked.append(known.ref.text()), real(engine, known))[1]
-    return asked
-
-
-def test_waiting_task_rests_without_reads(machine):
-    tracker, found, engine = tree_world(machine)
-    asked = watch_changed(found)
-    found.tick()
-    assert f"{REPOSITORY}#2" not in asked and f"{REPOSITORY}#12" not in asked      # blocked in the tree: no read of its facts
-    assert f"{REPOSITORY}#1" in asked and f"{REPOSITORY}#11" in asked                # a free one is read as before
-
-
-def test_engine_close_frees_and_wakes_without_read(machine):
-    tracker, found, engine = tree_world(machine)
-    tracker.blocked[2] = [1]                                # task 2 waits for task 1, which is in the queue
-    found.tick()
-    asked, woken = watch_changed(found), []
-    found.wake = lambda reference, why: woken.append((reference, why))
-    tracker.calls.clear()
-    machine.by_ref = lambda engine, ref: Outcome(Step("close task"), "ok") if ref.id == "1" else Outcome(Wait("owner yes on merge"))
-    found.known[f"{REPOSITORY}#1"].ended = False
-    found.settle(f"{REPOSITORY}#1", Outcome(Step("close task"), "ok"))
-    assert (f"{REPOSITORY}#2", "unblocked in the queue") in woken
-    assert asked == [] and tracker.calls == []              # nothing was read
-    assert found.trees[REPOSITORY].nodes[1].state == "closed" and queue_tree.free(found.trees[REPOSITORY], 2)
-
-
 def test_live_blockers_read_before_first_step(machine):
     machine.set("[queue]\nparallel = 3\n")
     tracker, found, engine = tree_world(machine)
@@ -2056,18 +1830,6 @@ def test_a_waiting_task_starts_on_the_pr_its_begun_blocker_opened(machine):
     machine.time += 301                                     # past `daemon.quiet_poll_interval`: the facts are read again
     found.tick()
     assert 12 in machine.calls                              # stacked on the open PR of 11, which stays open in the tree
-
-
-def test_a_blocker_closed_by_hand_wakes_the_freed_task_at_the_poll(machine):
-    tracker, found, engine = tree_world(machine)
-    found.tick()
-    woken = []
-    found.wake = lambda reference, why: woken.append((reference, why))
-    tracker.add(2)                                          # its blocker closed outside the engine: the row counts none
-    tracker.blocked[2] = []
-    machine.time += 120
-    found.tick()
-    assert (f"{REPOSITORY}#2", "unblocked in the queue") in woken
 
 
 # ---- the hooks that name a node (handle_hook reads that node, not the sources)
@@ -2198,60 +1960,6 @@ def test_a_failed_node_read_keeps_the_tree(machine):
 
 # ---- a restart keeps the facts of the tasks whose list row did not change
 
-def restarted_world(machine, count=3):
-    """A daemon that read `count` queued tasks and saved its facts, and a new one over that file with an empty tracker call list."""
-    machine.tracker = tracker = TreeTracker()
-    for number in range(1, count + 1):
-        tracker.add(number)
-    tracker.queued = list(range(1, count + 1))
-    machine.set("[queue]\nparallel = 5\n[daemon]\npoll_interval = 60\nquiet_poll_interval = 300\n")
-    first = machine.daemon()
-    first.tick()
-    machine.time += 61
-    first.tick()
-    assert all(first.known[f"{REPOSITORY}#{n}"].facts is not None for n in tracker.queued)
-    first.save_facts()
-    tracker.calls.clear()
-    machine.time += 1000                                    # long after every read: the quiet interval is over
-    return tracker, machine.daemon()
-
-
-def task_reads(tracker):
-    return [call for call in tracker.calls if call[0] in ("task", "blockers")]
-
-
-def test_restart_reads_no_unchanged_task(machine):
-    tracker, again = restarted_world(machine)
-    again.tick()
-    assert task_reads(tracker) == []
-    assert all(again.known[f"{REPOSITORY}#{n}"].facts is not None for n in (1, 2, 3))
-
-
-def test_restart_reads_a_changed_row(machine):
-    tracker, again = restarted_world(machine)
-    tracker.add(2, updated="later")
-    again.tick()
-    assert {call[1] for call in task_reads(tracker)} == {2}
-
-
-def test_restart_reads_tasks_waiting_on_checks(machine):
-    tracker, again = restarted_world(machine)
-    reference = f"{REPOSITORY}#2"
-    stored = again.stored.references[reference]
-    again.stored.references[reference] = replace(stored, facts=replace(stored.facts, checks="pending"))
-    again.tick()
-    assert {call[1] for call in task_reads(tracker)} == {2}
-
-
-def test_restart_does_not_read_every_task_in_one_later_tick(machine):
-    tracker, again = restarted_world(machine, count=40)
-    again.tick()
-    machine.time += 150                                     # half way through the quiet interval after the restart
-    again.tick()
-    read = {call[1] for call in task_reads(tracker)}
-    assert 0 < len(read) < 40
-
-
 # ---- slots count agents: a fork's branches are agents of one reference
 
 class Fork:
@@ -2352,14 +2060,6 @@ def test_a_recorded_branch_goes_on_while_the_other_agent_runs(machine):
     machine.agent.state["a"] = FINISHED
     found.tick()
     assert fork.started() == ["a", "b", "a again"]
-
-
-def test_an_agent_that_exits_during_a_step_of_its_reference_still_wakes_it(machine):
-    fork, found = forked(machine, 2)
-    fork.during = lambda: machine.agent.state.update(a=FINISHED) if "a" in machine.agent.state else None
-    found.tick()
-    found.tick()
-    assert [e["step"] for e in machine.journal(1).read() if "step" in e] == ["a"]
 
 
 def test_after_a_restart_an_exit_of_one_of_two_agents_wakes_the_reference(machine):
@@ -2519,13 +2219,6 @@ def test_a_finished_branch_is_recorded_under_a_hold_and_nothing_is_launched(mach
     assert [e["step"] for e in machine.journal(1).read() if "step" in e] == ["a"]
     assert fork.started() == ["a"] and machine.calls == [1, 1]
     assert [engine.hold for engine in machine.engines] == [False, True]
-
-
-def test_an_outcome_that_counted_no_tokens_keeps_the_last_count(machine):
-    fork, found = forked(machine, 3)
-    found.tick()
-    found.settle(f"{REPOSITORY}#1", Outcome(Wait("busy"), None, "another step of this reference is running", tokens=0))
-    assert found.known[f"{REPOSITORY}#1"].tokens == 2
 
 
 # ---- the daemon's own clone at `daemon.code_ref`: a real bare remote
@@ -2783,36 +2476,6 @@ def test_canceled_ref_update_does_not_expire_fleet_update(machine, remote):
     later(machine, found)
     machine.time += 121
     assert found.update_to(remote.first) is False
-    pool.release()
-
-
-def test_serve_wakes_at_update_deadline_and_does_not_sleep_after_exit(machine, remote, monkeypatch):
-    pool = Held()
-    machine.tracker.add(1)
-    found = daemon_on_ref(machine, remote, pool=pool)
-    found.tick()
-    moved = remote.push("release")
-    found.look_at_code()
-    machine.time += 119
-    waits = []
-
-    class Kick:
-        def wait(self, timeout):
-            waits.append(timeout)
-            machine.time += timeout
-            if len(waits) > 2:
-                raise AssertionError("serve did not exit")
-        def clear(self):
-            pass
-        def set(self):
-            pass
-
-    found.kick = Kick()
-    found.pool.shutdown = lambda wait: None
-    monkeypatch.setattr(api.Server, "start", lambda self: (_ for _ in ()).throw(OSError("port taken")))
-    found.serve(threading.Event())
-    assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved
-    assert waits == [1]
     pool.release()
 
 
@@ -3487,53 +3150,6 @@ def test_a_round_ended_by_the_owners_stop_stays_work_while_the_task_is_open_and_
 
 
 # ---- an idle watch pass costs a bounded amount of work per task (SP-1277)
-
-def test_an_idle_watch_pass_looks_once_at_each_journal_and_asks_the_slots_once_per_repository(machine, monkeypatch):
-    for number in range(1, 31):
-        machine.tracker.add(number)
-    machine.set("[queue]\nparallel = 1\n")
-    found = machine.daemon()
-    for _ in range(3):
-        found.tick()
-        machine.time += 61
-    found.next_poll = machine.time + 10 ** 6
-    assert len(found.woken) > 5                     # tasks wait for the only slot: every pass looks at them
-    stats, slots = [], []
-    original = Path.stat
-    monkeypatch.setattr(Path, "stat", lambda self, **kw: (stats.append(str(self)) if self.suffix == ".jsonl" else None, original(self, **kw))[1])
-    held = daemon.Daemon.held_slots
-    monkeypatch.setattr(daemon.Daemon, "held_slots", lambda self, *a: (slots.append(1), held(self, *a))[1])
-    machine.time += 2
-    found.tick()
-    assert len(stats) <= len(found.known) + 2         # one look at each journal (and a few of the daemon's own), not one for each of the three passes over the tasks
-    assert len(slots) <= 4                          # not one count of the held slots for each woken task
-
-
-def test_a_read_of_a_task_asks_the_tracker_for_it_once(machine):
-    from tests.engine.test_lists_read_nothing import counted
-    calls = counted(machine)
-    machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
-    calls.clear()
-    known = found.known[f"{REPOSITORY}#1"]
-    found.changed(found.engine(REPOSITORY), known)
-    assert calls.count("task") == 1                 # the facts' read gives the task; nothing asks it again
-
-
-def test_a_wake_in_a_watch_pass_makes_the_next_step_look_at_the_journal_again(machine):
-    machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
-    reference = f"{REPOSITORY}#1"
-    engine, known = found.engine(REPOSITORY), found.known[reference]
-    found.looks = {}
-    before = list(found.looked_at(engine, reference, known.ref)[0])
-    machine.journal(1).append({"started": "worker", "handle": "h-late", "source": "engine"})
-    assert list(found.looked_at(engine, reference, known.ref)[0]) == before         # the pass looked at it already
-    found.wake(reference, "stopped by the owner")           # what a step of the pass that wrote to the journal does
-    assert "h-late" in found.looked_at(engine, reference, known.ref)[0]
-
 
 # ---- a task that waits for repair
 

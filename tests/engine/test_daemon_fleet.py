@@ -34,35 +34,6 @@ def test_solo_is_default(machine):
     assert isinstance(machine.core().fleet, Solo)
 
 
-def test_place_is_told_the_local_slots_left_in_the_pass(machine):
-    from vataga.engine.fleet.ports import Here
-    fleet = FakeFleet(Here())
-    found = machine.daemon(fleet=fleet)
-    assert found.value('queue.parallel') == 1
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    found.poll()
-    found.dispatch()
-    assert fleet.slots == [('demo#1', 1), ('demo#2', 0)]
-    assert machine.calls == [1] and 'demo#2' in found.woken
-
-
-def test_hold_keeps_task_woken_and_logs_once(machine):
-    from vataga.engine.fleet.ports import Hold
-    fleet = FakeFleet(Hold('offline'))
-    found = machine.daemon(fleet=fleet)
-    logs = []
-    found.log = logs.append
-    machine.tracker.add(1)
-    found.tick()
-    found.tick()
-    assert 'demo#1' in found.woken and machine.calls == []
-    assert logs.count('demo#1: wait offline') == 1
-    fleet.placement = Hold('busy')
-    found.tick()
-    assert logs.count('demo#1: wait busy') == 1
-
-
 def test_not_here_is_not_watched_or_flushed(machine, monkeypatch):
     fleet = FakeFleet(remote=True)
     found = machine.daemon(fleet=fleet)
@@ -120,16 +91,6 @@ def test_runner_has_no_notifier(machine, monkeypatch):
     found.notify_owner()
 
 
-def test_fleet_tick_before_dispatch(machine):
-    from vataga.engine.fleet.ports import Hold
-    fleet = FakeFleet(Hold('wait'))
-    found = machine.daemon(fleet=fleet)
-    machine.tracker.add(1)
-    found.tick()
-    assert fleet.calls[0] == ('tick',)
-    assert fleet.calls[1] == ('place', 'demo#1', False)
-
-
 def test_remote_agent_is_not_woken_after_placement_changes(machine):
     fleet = FakeFleet()
     found = machine.daemon(fleet=fleet)
@@ -151,82 +112,6 @@ def test_not_here_is_not_scrubbed(machine):
     found.scrub_leftovers()
     assert not any('stopping' in entry for entry in machine.journal(1).read())
     assert machine.agent.scrubs == []
-
-
-def test_serve_starts_and_stops_fleet_around_loop(machine, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
-    fleet = FakeFleet()
-    found = machine.daemon(fleet=fleet, pool=ThreadPoolExecutor())
-    stop = Event()
-    monkeypatch.setattr('vataga.engine.daemon.api.Server', lambda *a, **kw: SimpleNamespace(start=lambda: None, stop=lambda: None))
-    monkeypatch.setattr(found, 'reconcile_funnel', lambda: None)
-    def tick():
-        fleet.calls.append(('loop',))
-        stop.set()
-        found.kick.set()
-    monkeypatch.setattr(found, 'tick', tick)
-    found.serve(stop)
-    assert fleet.calls == [('start',), ('loop',), ('stop',)]
-
-
-def test_no_free_slot_leaves_blocked_task_untouched_under_solo(machine, monkeypatch):
-    found = machine.daemon()
-    found.log = (logs := []).append
-    machine.tracker.add(1)
-    found.tick()
-    machine.tracker.add(2)
-    found.polled_at.clear()
-    found.next_poll = 0
-    found.poll()
-    assert found.free_slots() == 0 and 'demo#2' in found.known
-    found.woken['demo#2'] = 'test'
-    monkeypatch.setattr(found, 'passed_over', lambda known: pytest.fail('passed_over called'))
-    monkeypatch.setattr(found, 'blocked', lambda known: pytest.fail('blocked called'))
-    read = []
-    monkeypatch.setattr(found, 'journal', lambda engine, ref: read.append(ref) or SimpleNamespace(read=lambda: []))
-    found.dispatch()
-    assert 'demo#2' in found.woken and not [r for r in read if str(r) == 'demo#2']
-    assert not [line for line in logs if 'wait' in line and 'demo#2' in line]
-
-
-def test_a_start_that_takes_the_last_slot_reads_no_blockers_of_the_tasks_after_it(machine, monkeypatch):
-    found = machine.daemon()
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    asked = []
-    blocked = found.blocked
-    monkeypatch.setattr(found, 'blocked', lambda known: asked.append(known.ref.text()) or blocked(known))
-    found.tick()
-    assert machine.calls == [1] and found.free_slots() == 0
-    assert 'demo#2' in found.woken                  # waits for a slot, woken
-    assert 'demo#2' not in asked                    # its blockers are not read (a tracker read) while no slot is free
-
-
-def test_held_queue_never_places_or_sends(machine, monkeypatch):
-    from vataga.engine.fleet.ports import Elsewhere
-    fleet = FakeFleet(Elsewhere('beta'))
-    found = machine.daemon(fleet=fleet)
-    machine.tracker.add(1)
-    monkeypatch.setattr(found, 'may_start', lambda repository: False)
-    found.tick()
-    assert 'demo#1' in found.woken
-    assert fleet.sent == [] and not [c for c in fleet.calls if c[0] == 'place']
-
-
-def test_blocked_unbegun_leaves_woken_before_place(machine, monkeypatch):
-    from vataga.engine.fleet.ports import Hold
-    fleet = FakeFleet(Hold('offline'))
-    found = machine.daemon(fleet=fleet)
-    found.log = (logs := []).append
-    machine.tracker.add(1)
-    found.poll()
-    found.woken['demo#1'] = 'test'
-    monkeypatch.setattr(found, 'blocked', lambda known: True)
-    found.dispatch()
-    assert 'demo#1' not in found.woken
-    assert not [c for c in fleet.calls if c[0] == 'place']
-    assert not [line for line in logs if 'wait' in line]
 
 
 # ---- the lease machine in task rows

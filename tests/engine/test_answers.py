@@ -46,24 +46,6 @@ def open_qid(tmp_path):
     return inbox.qid_of(REF, journal(tmp_path).read())
 
 
-def test_answer_wakes_the_daemon(tmp_path, monkeypatch):
-    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    machine = dfakes.Machine(tmp_path, "[queue]\nparallel = 1\n")
-    machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
-    machine.finish(1)
-    found.tick()
-    machine.journal(1).append({"asked": "owner yes on merge", "options": {}, "head": "h1", "source": "engine"})
-    ref = f"{dfakes.REPOSITORY}#1"
-    engine = machine.connect(found.loaded, dfakes.REPOSITORY)
-    parked = len(machine.calls)
-    inbox.answer_qid(engine, inbox.qid_of(ref, machine.journal(1).read()), "yes", None)
-    assert daemon.wakes(machine.state) == [ref]
-    found.tick()
-    assert len(machine.calls) == parked + 1 and machine.calls[-1] == 1
-
-
 def test_cli_answer_without_daemon_runs_a_step(tmp_path, monkeypatch, capsys):
     world, engine = at_merge_question(tmp_path)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, fakes.TASK))

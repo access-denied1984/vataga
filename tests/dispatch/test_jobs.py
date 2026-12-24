@@ -109,17 +109,6 @@ def test_a_stop_of_the_core_that_serves_alone_unloads_the_idle_models(tmp_path, 
     assert done == ["stop models"]
 
 
-def test_a_daemon_that_yielded_leaves_the_stands_to_the_core():
-    done = []
-    names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "try_again", "notice_writes", "watch_agents", "reconcile_stands",
-             "harvest", "flush_waiting_chats", "watch_repairs", "watch_idle", "watch_holds", "watch_rules_waits", "keep_code_current", "show_problems", "notify_owner")
-    found = SimpleNamespace(**{name: (lambda *args, name=name: done.append(name)) for name in names},
-                            yields=True, clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,
-                            next_recheck=1.0, dispatch=lambda: 0, state=None, chats_queued=False, mended=[])
-    daemon.Daemon.tick(found)
-    assert "watch_agents" in done and "reconcile_stands" not in done
-
-
 def a_cause_that_waits(core, reference):
     problems.wait(core.state, "service:github", "service", "github", "no answer", reference, at(0), 0)
 

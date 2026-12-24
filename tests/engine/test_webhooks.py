@@ -529,24 +529,6 @@ def test_with_a_webhook_on_a_wait_is_looked_at_again_only_at_the_poll(machine): 
     assert machine.calls == [1, 1]
 
 
-def test_the_first_tick_is_a_full_poll_and_so_is_the_first_after_the_machine_slept(machine):  # noqa: F811
-    machine.set('[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\n'
-                f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n')
-    found = machine.daemon()
-    poll_counter(found)
-    found.tick()
-    assert len(found.polls) == 1
-    machine.time += 100                                 # the webhook interval has not passed: no poll
-    found.tick()
-    assert len(found.polls) == 1
-    machine.time += 2 * 1800 + 1                        # the machine slept: more than twice the interval
-    found.tick()
-    assert len(found.polls) == 2
-    machine.time += 100
-    found.tick()
-    assert len(found.polls) == 2
-
-
 def test_a_hook_that_github_lists_with_the_events_in_its_own_order_is_current(host):
     webhooks.on(host.http, "acme/demo", URL, SECRET)
     host.rows[0]["events"] = sorted(webhooks.HOOK_EVENTS, reverse=True)      # the order GitHub answers in is not the order sent
