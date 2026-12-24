@@ -714,7 +714,7 @@ class Core:
         if self.exit_code is not None or self.holds_for_update() or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
-                if self.engine(repository) is not None and self.may_start(repository)}
+                if self.engine(repository) is not None}
         found = problems.open_problems(self.state)
         self.drop_held(now)
         if self.remote:
@@ -724,7 +724,8 @@ class Core:
         state = self.state if self.state is not None else state_root()
 
         def may(reference, taken):
-            return (problem_cases.may_ask(found, reference, {*self.flights, *taken})
+            return ((self.may_start(reference.rpartition("#")[0]) or (not self.machine_causes.get(reference.rpartition("#")[0]) and reference.rpartition("#")[0] not in self.token_causes and self.class_of(reference) == 0))
+                    and problem_cases.may_ask(found, reference, {*self.flights, *taken})
                     and (not on_hub or hub.may_take(state, self.loaded, self.store, self.machine, reference)))
 
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
@@ -749,6 +750,7 @@ class Core:
             lease = self.store.lease(item.reference)
             if (lease is None or lease.executor != self.executor or lease.until <= now or item.reference in self.flights
                     or item.reference in self.unreported or total <= 0 or free.get(item.repository, 0) <= 0
+                    or (not self.may_start(item.repository) and (self.machine_causes.get(item.repository) or item.repository in self.token_causes or self.class_of(item.reference) != 0))
                     or not problem_cases.may_ask(found, item.reference, self.flights)):
                 continue
             with self.store.transaction() as tx:
@@ -757,7 +759,7 @@ class Core:
             self.start_step(lease, now)
         slots = {}
         for repository, count in sorted(free.items()):
-            if (count := min(count, total)) > 0:
+            if self.may_start(repository) and (count := min(count, total)) > 0:
                 slots[repository], total = count, total - count
         if not slots:
             return

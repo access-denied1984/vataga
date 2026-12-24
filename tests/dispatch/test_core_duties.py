@@ -30,7 +30,7 @@ DUTIES = {
     "watch_agents: finish_stops, release_rounds": (serve.Core, "finish_rounds"),
     "flush_waiting_chats": (serve.Core, "flush_chats"),
     "wake_all (the safety sweep)": (serve.Core, "sweep"),
-    "try_again, dispatch": (serve.Core, "dispatch"),
+    "try_again, dispatch, record finished runs while paused": (serve.Core, "dispatch"),
     "harvest": (serve.Core, "harvest"),
     "watch_repairs": (serve.Core, "watch_repairs"),
     "watch_idle": (serve.Core, "watch_idle_queues"),

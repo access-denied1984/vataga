@@ -521,9 +521,12 @@ def test_pause_starts_nothing_new(machine):
 
 def test_pause_lets_a_running_task_finish_its_step_and_no_more(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()                                    # the worker agent runs
     machine.set('[queue]\nmode = "pause"\n')
+    from tests.product.core_driver import pull
+    pull(machine.root, REPOSITORY)
+    found.reload()
     found.tick()
     assert machine.calls == [1]                     # the settings changed; the agent runs on, nothing is touched
     machine.finish(1)
@@ -533,6 +536,8 @@ def test_pause_lets_a_running_task_finish_its_step_and_no_more(machine):
     found.tick()
     assert machine.calls == [1, 1]                  # ... and the next step is not begun
     machine.set('[queue]\nmode = "always"\n')
+    pull(machine.root, REPOSITORY)
+    found.reload()
     found.tick()
     assert machine.calls == [1, 1, 1]
 
