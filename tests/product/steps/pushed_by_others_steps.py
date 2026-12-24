@@ -69,7 +69,7 @@ def _follows(scene):
 
 @when('the owner says "retry" to the question about the push of task 1')
 def _retries(scene):
-    asked = next(item for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"] == "push")
+    asked = next(item for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"].startswith("push: "))
     application.answer_option(scene.ctx, asked["qid"], "retry", None)
 
 
@@ -98,7 +98,7 @@ def _asked(scene):
 
 @then("the inbox holds a question about the push of task 1")
 def _asked_about_the_push(scene):
-    assert about(scene, "push") == ["push"]
+    assert about(scene, "push") in (["push: rewritten"], ["push: dropped"])
 
 
 @then("the branch of task 1 still ends with the commit of somebody else")

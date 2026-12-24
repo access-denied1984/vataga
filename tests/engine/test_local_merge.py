@@ -962,7 +962,7 @@ def test_the_no_check_question_is_answerable_without_the_code_host(tmp_path, mon
     repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository="")
     drive_until(engine, "stop")
     [item] = inbox.listing(engine.state, lambda repository: engine)
-    assert item.step == "checks" and item.pr is None
+    assert item.step == "checks: none" and item.pr is None
     outcome = answer_of(engine, refs_of(engine, "7"), "stop")
     assert outcome.decision.reason if hasattr(outcome.decision, "reason") else True
 

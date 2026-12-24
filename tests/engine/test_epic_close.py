@@ -160,7 +160,7 @@ def test_a_fail_with_no_findings_asks_before_it_closes_or_walks_again():
 def test_a_partial_write_of_the_tasks_is_a_question_and_a_retry_writes_the_rest():
     created = "11:closed,12:closed,101:open"
     journal = [checkout(), walked("fail", data=FINDINGS), answered("fail", "create tasks"), e("add tasks", "partial", TARGET, data={"tasks": [101]})]
-    assert read(facts(head=TARGET, open_=(101,), members=created), journal) == ("Ask", "add tasks")      # the set changed with the first task: the question stays
+    assert read(facts(head=TARGET, open_=(101,), members=created), journal) == ("Ask", "add tasks: partial")      # the set changed with the first task: the question stays
     assert read(facts(head=TARGET, open_=(101,), members=created), journal + [e("add tasks", "ok", TARGET)]) == ("Wait", "members gate")
 
 

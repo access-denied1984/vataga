@@ -1107,7 +1107,7 @@ def test_a_target_that_moved_during_a_host_merge_is_unchecked_and_the_statuses_w
     entry = [e for e in journal(tmp_path).read() if e.get("step") == "merge"][-1]
     assert entry["data"]["old"] == "m0" and entry["data"]["merged"] == "mc"
     asked = engine_step(engine)
-    assert isinstance(asked.decision, Ask) and asked.decision.step == "merge"
+    assert isinstance(asked.decision, Ask) and asked.decision.step == "merge: unchecked"
     assert world.statuses == ["taken"] and not world.closed
 
 
