@@ -3695,9 +3695,10 @@ def record_unread(engine, ref, journal, error):
                     **({"place": place} if (place := error_place(error)) else {})})
 
 
-def read_counted(engine, ref, journal, entries):
+def read_counted(engine, ref, journal, entries, cached=False):
     """`read`, with what the count of failed reads needs in the journal: a failure of the read is recorded, and so is the first read that
-    works after one. The error of a failed read is raised."""
+    works after one. `cached`: the step reads more after the facts, from a cache; its caller records that once the step is past its reads.
+    The error of a failed read is raised."""
     try:
         facts = read(engine, ref, entries)
     except (gate.WriteHeld, gate.WriteRefused):
@@ -3706,9 +3707,15 @@ def read_counted(engine, ref, journal, entries):
         if counts_unread(error):
             record_unread(engine, ref, journal, error)
         raise
+    if not cached:
+        record_read(journal, entries)
+    return facts
+
+
+def record_read(journal, entries):
+    """The entry of the first read that works after failed ones (`entries`: the journal before it): it ends their count."""
     if failures.unread(entries) and not isinstance(journal, ReadOnly):
         journal.append({"read": failures.FACTS, "source": "engine"})
-    return facts
 
 
 def retries_of(engine, ref, entries):
@@ -3903,17 +3910,18 @@ def journal_target(engine, ref, journal, entries):
 def step(engine, ref):
     """One step of reference `ref`; returns an `Outcome`. Behind a cache (`engine.intake`) a step that needs a fact the cache lacks or holds stale
     waits for the source to read it, wherever the read was made."""
-    if engine.intake is not None:
+    cached = engine.intake is not None
+    if cached:
         engine = engine.intake.wrap(engine, ref)
     try:
-        return step_of(engine, ref)
+        return step_of(engine, ref, cached)
     except NeedsFacts as needs:
         return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
     except RateLimited as busy:     # not a failure: the task is ready again when the source takes requests
         return Outcome(Wait(busy_text(busy.source, busy.until)), None, "", tokens=0, retry=False, retry_at=busy.until)
 
 
-def step_of(engine, ref):
+def step_of(engine, ref, cached):
     journal = Journal(engine.repository, ref.name(), engine.state, first=first_entry(ref))
     with locked(journal.path.with_suffix(".lock")) as free:
         if not free:
@@ -3930,7 +3938,7 @@ def step_of(engine, ref):
             return held
         entries = journal_target(engine, ref, journal, entries)
         try:
-            facts = read_counted(engine, ref, journal, entries)
+            facts = read_counted(engine, ref, journal, entries, cached)
         except (gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:
@@ -3940,10 +3948,14 @@ def step_of(engine, ref):
                 return held
             due = engine.now().timestamp() + engine.loaded.value("daemon.poll_interval")
             return Outcome(Wait("facts cannot be read"), None, f"the facts cannot be read: {error!r}", tokens=0, retry_at=due)
-        entries = journal.read()
+        read_before, entries = entries, journal.read()
         ctx = Ctx(engine, ref, journal, entries, facts, workflow)
+        waits_for_a_read = False
         try:
             return advance(ctx)
+        except (NeedsFacts, RateLimited):
+            waits_for_a_read = True     # what failed may be what the step still waits for: the count goes on
+            raise
         except gate.WriteHeld as error:
             said = f"write held: {error.reason}"
             return Outcome(Wait(said), None, said)      # the note: the daemon retries the step at the next poll, until the open write settles
@@ -3953,6 +3965,9 @@ def step_of(engine, ref):
                 journal.append({"note": said, "source": "engine"})
             moved = error.reason.startswith(ledger.MOVED)     # retried like a held write; another refusal stands
             return Outcome(Wait(said), None, said if moved else "")
+        finally:
+            if cached and not waits_for_a_read:
+                record_read(journal, read_before)
 
 
 def write_step(node, token, entries):

@@ -479,13 +479,17 @@ class Core:
         """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
         while self.intake.unread:
             reference, key, error = self.intake.unread.pop(0)
-            self.intake.store.drop_wanted(key)      # the task asks again if its step still wants it
             repository = reference.rpartition("#")[0]
             engine = self.engine(repository) if repository in self.pulled else None
             lease = self.store.lease(reference)
             if engine is None or lease is not None and lease.executor.machine != self.machine:      # its holder has its journal
                 continue
-            ref = refs.parse(engine.loaded, reference)
+            try:
+                ref = refs.parse(engine.loaded, reference)
+            except ValueError as invalid:       # a workflow gone from the settings
+                self.log(f"core: {reference}: the failed read is given to no task: {invalid}")
+                continue
+            self.intake.store.drop_wanted(key, reference)      # the task asks again if its step still wants it
             run.record_unread(engine, ref, Journal(repository, ref.name(), self.state), error)
             events.record_event(self.store, "read", repository, reference, {}, now)
 

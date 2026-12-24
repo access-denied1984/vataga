@@ -1,4 +1,5 @@
 """A read of the facts that fails is counted like a step that raised (ADR 0021, decision 8)."""
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -10,6 +11,8 @@ from vataga.engine import refs, run
 from vataga.engine.journal import Journal, ReadOnly
 from vataga.engine.daemon import Daemon
 from vataga.engine.writes import gate
+from vataga.intake.adapters.store import FactStore
+from vataga.intake.domain.cache import Key, NeedsFacts
 from tests.engine.test_daemon import REPOSITORY
 from tests.product.world import build
 
@@ -89,7 +92,7 @@ def giving(engine, ref, monkeypatch, holder=None, dropped=None):
     monkeypatch.setattr(serve.events, "record_event", lambda *args: None)
     lease = SimpleNamespace(executor=SimpleNamespace(machine=holder)) if holder else None
     intake = SimpleNamespace(unread=[(ref.text(), object(), LookupError("404"))],
-                             store=SimpleNamespace(drop_wanted=([] if dropped is None else dropped).append))
+                             store=SimpleNamespace(drop_wanted=lambda key, reference: ([] if dropped is None else dropped).append(reference)))
     return SimpleNamespace(intake=intake, pulled={ref.repository}, engine=lambda repository: engine, state=engine.state,
                            store=SimpleNamespace(lease=lambda reference: lease), machine="alpha")
 
@@ -173,3 +176,79 @@ def test_the_poll_wakes_a_task_with_a_failed_read_that_waits_with_no_due_time(mo
     due.retry_at = 2000.0
     d.read_known(REPOSITORY, None, {}, set())
     assert d.woken == {f"{REPOSITORY}#1": "facts not read"}
+
+
+def behind_a_cache(engine):
+    """`engine` as the core steps it: a step that has a cache to wrap its ports with (the ports stay the in-memory ones)."""
+    return replace(engine, intake=SimpleNamespace(wrap=lambda engine, ref: replace(engine, intake=None)))
+
+
+def pass_fails(engine, ref):
+    """What `give_unread` does with a failed read of the core's pass: the entry, then the task is stepped."""
+    run.record_unread(engine, ref, Journal(engine.repository, ref.name(), engine.state), LookupError("404"))
+    return run.step(behind_a_cache(engine), ref)
+
+
+def waits_for_a_later_read(ctx):
+    raise NeedsFacts("tracker", [Key("tracker", "task", (7,))])
+
+
+def test_a_read_after_the_facts_that_the_pass_cannot_make_holds_the_task_on_the_third_failure(tmp_path, monkeypatch):
+    engine, ref, broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    broken.clear()      # the facts are read; the step needs one thing more
+    monkeypatch.setattr(run, "advance", waits_for_a_later_read)
+    run.step(behind_a_cache(engine), ref)
+    outcomes = [pass_fails(engine, ref) for _ in range(3)]
+    assert outcomes[-1].decision.step == "wait for repair", [outcome.decision.step for outcome in outcomes]
+    assert not any("read" in entry for entry in entries_of(engine))
+
+
+@pytest.mark.parametrize("failed_reads", [1, 3])
+def test_the_core_ends_the_count_at_the_first_step_that_gets_past_its_reads(tmp_path, monkeypatch, failed_reads):
+    engine, ref, broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    broken.clear()
+    advance = run.advance
+    monkeypatch.setattr(run, "advance", waits_for_a_later_read)
+    for _ in range(failed_reads):
+        pass_fails(engine, ref)
+    monkeypatch.setattr(run, "advance", advance)
+    start = engine.now()
+    engine.now = lambda: start + timedelta(hours=2)      # the wait for repair is over
+    for _ in range(2):
+        outcome = run.step(behind_a_cache(engine), ref)
+        assert getattr(outcome.decision, "step", None) != "wait for repair"
+    entries = entries_of(engine)
+    assert sum(entry.get("read") == "facts" for entry in entries) == 1 and not failures.unread(entries), entries
+
+
+def test_a_step_that_raises_after_its_reads_ends_the_count_too(tmp_path, monkeypatch):
+    engine, ref, broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    broken.clear()
+
+    def raises(ctx):
+        raise RuntimeError("push failed")
+    monkeypatch.setattr(run, "advance", raises)
+    with pytest.raises(RuntimeError):
+        pass_fails(engine, ref)
+    assert not failures.unread(entries_of(engine))
+
+
+def test_the_failed_read_of_one_repository_leaves_the_row_of_another_that_waits_for_the_key(tmp_path, monkeypatch):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    store, key = FactStore(tmp_path / "core.db"), Key("host", "pr", (1,))
+    for reference in (ref.text(), "o/b#1"):
+        store.add_wanted(key, reference, 1000.0)
+    core = giving(engine, ref, monkeypatch)
+    core.intake = SimpleNamespace(unread=[(ref.text(), key, LookupError("404"))], store=store)
+    serve.Core.give_unread(core, 0.0)
+    assert store.wanted() == [(key, "o/b#1")]
+    store.close()
+
+
+def test_a_wanted_row_of_a_workflow_gone_from_the_settings_does_not_end_the_cores_loop(tmp_path, monkeypatch):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    core = giving(engine, ref, monkeypatch)
+    core.intake.unread.insert(0, (f"{ref.repository}#gone:1", object(), LookupError("404")))
+    core.log = lambda text: None
+    serve.Core.give_unread(core, 0.0)
+    assert failures.unread(entries_of(engine))      # the next failed read is still given
