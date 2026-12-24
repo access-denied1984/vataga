@@ -137,13 +137,18 @@ def _version(client: dict) -> str:
 
 def describe(client: dict) -> dict:
     gateway = hermes_gateway.connect(_profile(client), _binary(client))
+    of_profile = {"profile": _profile(client)} if _profile(client) else {}
     try:
         listed = gateway.call("plugins.list", {}).get("plugins") or []
-        skills = gateway.call("skills.manage", {"action": "list", **({"profile": _profile(client)} if _profile(client) else {})}).get("skills") or {}
+        skills = gateway.call("skills.manage", {"action": "list", **of_profile}).get("skills") or {}
+        catalog = gateway.call("commands.catalog", of_profile)       # `skills.manage` leaves out the skills of plugins: here they are `/<plugin>:<skill>`
     finally:
         gateway.close()
     row = next((p for p in listed if isinstance(p, dict) and p.get("name") == PLUGIN_NAME and p.get("enabled") and not p.get("error")), None)
-    names = sorted({name for group in skills.values() for name in group}) if isinstance(skills, dict) else []
+    if error := catalog.get("plugin_discovery_error"):
+        raise RuntimeError(f"hermes cannot tell the skills of its plugins: {error}")
+    of_plugins = {name.removeprefix("/") for name in catalog.get("skills") or {} if ":" in name}
+    names = sorted({name for group in skills.values() for name in group} | of_plugins) if isinstance(skills, dict) else sorted(of_plugins)
     return {"protocol": protocol.PROTOCOL, "capabilities": dict(CAPABILITIES), "skills": names,
             "plugin": _major(row.get("version")) if row else None, "hook_timeout": _hook_timeout(client), "version": _version(client)}
 

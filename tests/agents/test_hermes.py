@@ -361,6 +361,31 @@ def test_describe_plugin_null_when_not_loaded(short, monkeypatch):
         assert hermes.describe({"binary": FAKE})["plugin"] is None
 
 
+def describe_with_catalog(short, monkeypatch, **changed):
+    """`describe` over the recording, the answer of `commands.catalog` changed by `changed`."""
+    entries = recording("describe")
+    catalog = next(frame["result"] for _, frame in entries if "skill_count" in (frame.get("result") or {}))
+    catalog.update({key: value(catalog[key]) for key, value in changed.items()})
+    monkeypatch.setenv("FAKE_LOG", str(short / "log"))
+    with FakeGateway(entries) as fake:
+        monkeypatch.setenv("FAKE_URL", fake.url)
+        return hermes.describe({"binary": FAKE, "profile": "work"}), fake
+
+
+def test_describe_lists_the_skills_of_plugins_too(short, monkeypatch):
+    row = {"usage": 0, "origin": "local"}
+    found, fake = describe_with_catalog(short, monkeypatch, skills=lambda skills: {**skills, "/superpowers:verification-before-completion": row})
+    assert fake.problem is None
+    assert "superpowers:verification-before-completion" in found["skills"] and "test-driven-development" in found["skills"]
+    assert not [name for name in found["skills"] if name.startswith("/")]
+    assert [frame["params"] for frame in fake.seen if frame["method"] == "commands.catalog"] == [{"profile": "work"}]
+
+
+def test_describe_fails_when_hermes_cannot_tell_the_skills_of_plugins(short, monkeypatch):
+    with pytest.raises(RuntimeError, match="no module named x"):
+        describe_with_catalog(short, monkeypatch, plugin_discovery_error=lambda _: "no module named x")
+
+
 # --- the program ------------------------------------------------------------------------------------------------------------
 
 def test_sigterm_interrupts(short):
