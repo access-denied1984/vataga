@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..findings.application import place_of_test
 from . import checks, findings, targets
-from .run import (Aborted, Done, Pending, boundary_wait, command_check, command_data, isolated, isolation_mark, lost_run, marks_token,
+from .run import (Aborted, Done, Pending, command_check, command_wait, command_data, isolated, isolation_mark, lost_run, marks_token,
                   repository_value)
 
 HEAD, BASE = "rerun head", "rerun base"
@@ -54,7 +54,7 @@ def stacked(ctx):
 
 def start(ctx, step, purpose, folder, command, tests, info, **more):
     """A rerun of `tests` in `folder`: journalled before the process exists, as the check command is."""
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "purpose": purpose, "tests": tests, "folder": str(folder),

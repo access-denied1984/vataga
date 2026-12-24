@@ -3,8 +3,10 @@ import { initialize, mswLoader } from "msw-storybook-addon";
 import { loadStrings } from "../../vataga/web/strings.js";
 import { fixtureOf, handlerOf } from "../mocks/handlers.js";
 
-// /health alone is answered in every story: the router of the Frame story keeps asking it after the story is left.
-initialize({ onUnhandledRequest: "error", serviceWorker: { url: "./mockServiceWorker.js" } }, [handlerOf(fixtureOf("settings/health.json"))]);
+// Two reads are answered in every story: /health, which the router of the Frame story keeps asking after the story is left,
+// and the problems of the Tasks page, of which there are none unless a story's own handler says otherwise.
+initialize({ onUnhandledRequest: "error", serviceWorker: { url: "./mockServiceWorker.js" } },
+  ["settings/health.json", "tasks/no_problems.json"].map((name) => handlerOf(fixtureOf(name))));
 
 // The vendored Ionic, the page's style sheets and the theme, served from `vataga/web` as the page loads them.
 const once = (make) => { const node = make(); document.head.append(node); return node; };

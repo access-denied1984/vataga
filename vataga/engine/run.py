@@ -50,14 +50,16 @@ import types
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, replace, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
 from ..adapters.github.issues_transport import SERVICE_REASONS
-from ..dispatch.application import failures
+from ..dispatch.application import failures, needs as need_cases
+from ..findings.application import repair as repairs
 from ..questions import application as questions
+from . import machine_check, problems as problem_store
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
@@ -425,7 +427,8 @@ def run_split(ctx, node):
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed, **extra}, note=f"{len(failed)} writes of the split were not made")
-    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker), lambda: True)
+    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker,
+            lambda: findings_module.split_repair(ctx.engine, ctx.task.number, parts, ctx.loaded)), lambda: True)
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed, **extra}, note="the split parts were not admitted")
     said = "split into " + ", ".join(f"#{part}" for part in parts)       # for the note and the journal entry: the tracker is sent only the word of the setting
@@ -1452,7 +1455,7 @@ def host_checks(ctx, step):
         return Done("changed", {"reason": f"the worktree is at {commit}, the head to check is {head}", "commit": commit}, head=head)
     if (why := unbound(ctx, folder, commit)) is not None:
         return Done("changed", {"reason": why, "commit": commit}, head=head)
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # the command runs on the commit: what is not in it is not there
     handle = uuid.uuid4().hex
@@ -1540,7 +1543,7 @@ def step_tests_run(ctx, step):
         return Done("passed", {**data, "tests": {}, "note": "no rerun command"})
     if (why := unbound(ctx, folder, commit)) is not None:
         return Done("changed", {**data, "reason": why})
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # as the check command: what is not in the commit is not there
     handle = uuid.uuid4().hex
@@ -2544,7 +2547,7 @@ def role_ready(ctx, step):
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
-    return skills_missing(ctx, step)
+    return need_unmet(ctx, step) or skills_missing(ctx, step)
 
 
 def resumes(ctx, step):
@@ -2620,8 +2623,50 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
                                        **({"held_models": held_models} if held_models else {})})
 
 
+def waits_for_need(ctx, name, reason):
+    """The step waits for the need `name`: its task joins the need's problem, nothing is counted, and the daemon wakes it when the
+    check passes."""
+    state, now = ctx.engine.state, ctx.engine.now()
+    down = next((found for found in problem_store.open_problems(state) if found.key == f"need:{name}"), None)
+    reason = down.reason if down else reason        # the daemon's says what the command that mends said
+    problem_store.wait(state, f"need:{name}", "machine", name, reason, ctx.ref.text(), now.astimezone(timezone.utc), 0)
+    return Pending(f"{problem_store.LACKS}{name}: {reason}", wait={"waiting_for": "machine", "need": name}, retry=False)
+
+
+def need_unmet(ctx, step, agent=True):
+    """The step waits for a need of its run that is known to be unmet or is being mended (ADR 0025; `need_cases.blocking`).
+    `agent`: whether an agent runs the step; a command has no role and no agent."""
+    state = ctx.engine.state
+    down = {found.name: found.reason for found in problem_store.open_problems(state) if found.kind == need_cases.KIND}
+    mending = machine_check.held(state)
+    if not down and not mending:
+        return None
+    role = ctx.flow.role_of_node(step) if agent else ""
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role,
+           "agent": agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0]) if agent else ""}
+    found = need_cases.blocking(machine_check.needs(ctx.loaded), down, mending, lambda need: machine_check.applies(need, env),
+                                bool(agent and role_skills(ctx.loaded, role)), ctx.engine.repository, machine_check.only(state))
+    if found is None:
+        return None
+    name, why = found
+    if why is not None:
+        return waits_for_need(ctx, name, why)
+    return Pending(f"{problem_store.LACKS}{name}: it is being mended", wait={"waiting_for": "machine", "need": name})
+
+
+def command_wait(ctx, step, folder):
+    """The wait of a command before it starts in `folder`: for the boundary it must run in, or for a need of its run."""
+    return boundary_wait(ctx, folder) or need_unmet(ctx, step, agent=False)
+
+
+def asks_owner(stop):
+    """Whether the question of an answering role that waits with `stop` goes to the owner too. A wait for a need of the machine does
+    not: the need is one problem of the machine, and the role answers when it is met."""
+    return stop.wait.get("waiting_for") != "machine"
+
+
 def skills_missing(ctx, step):
-    """The role's skills that the agent adapter of its model has not installed: nothing starts, the owner is told which and how."""
+    """The role's skills that the agent adapter of its model has not installed: nothing starts, and the task waits for the need."""
     role = ctx.flow.role_of_node(step)
     port, names = skills.connect(ctx.loaded), role_skills(ctx.loaded, role)
     adapter = agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])
@@ -2632,10 +2677,13 @@ def skills_missing(ctx, step):
     how = port.install(adapter)
     reason = (f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." if not failed else
               f"{role} needs skills ({', '.join(missing)}) but the {adapter} agent's skill listing failed: {failed}") + (f" Install: {how}" if how else "")
-    if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
-        return Pending(reason)
-    question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
-    return Pending(reason)
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role, "agent": adapter}
+    name = next((need.name for need in machine_check.needs(ctx.loaded)
+                 if need.check == "skills" and machine_check.applies(need, env)), None)
+    if name is None:        # no need checks or mends this run's skills: the step is tried again until they are there
+        notice(ctx, f"{reason} No need of `machine.needs` with `check = \"skills\"` is for this run.")
+        return Pending(reason, wait={"waiting_for": "settings"})
+    return waits_for_need(ctx, name, reason)
 
 
 def replying(ctx):
@@ -3176,7 +3224,7 @@ def setup_run(ctx, step):
     """The repository's `setup` command, run in the worktree as a process of its own (journalled by its handle before it starts, as the `check` command)."""
     command = repository_value(ctx, "setup")
     folder = workspace(ctx)
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": ctx.facts.head, "branch": ctx.branch,
@@ -3638,7 +3686,7 @@ def run_step(ctx, step):
         if isinstance(stop, Done):          # the step ends without a start: every model refused the request
             return settle(ctx, step, stop)
         journal_waiting(ctx, step, stop.note, stop.wait)
-        if ctx.answers:         # the answering role cannot start: the owner is asked too, whoever answers first
+        if ctx.answers and asks_owner(stop):         # the answering role cannot start: the owner is asked too, whoever answers first
             if ctx.flow.node_kind(ctx.answers) == "ask":
                 ask_run(ctx, ctx.answers)
             else:
@@ -3744,6 +3792,21 @@ def error_place(error):
     return f"{type(error).__name__}:{own[-1][0].stem}.{own[-1][1]}" if own else ""
 
 
+def raised_at(engine, error):
+    """`file:line` (from the root of the code) of the innermost line of the engine that raised `error`, the files of `repairs.helpers` passed
+    over; None when no other line of it is in the traceback."""
+    root = Path(__file__).resolve().parents[2]
+    package = str(root / "vataga")
+    frames = [(Path(f.f_code.co_filename).relative_to(root).as_posix(), line) for f, line in traceback.walk_tb(error.__traceback__)
+              if f.f_code.co_filename.startswith(package)]
+    return repairs.raised_at(frames, engine.loaded.value("repairs.helpers", []))
+
+
+def place_fields(engine, error):
+    """What an `error` entry says of where `error` was raised: its `place` (`error_place`) and `raised_at`."""
+    return {**({"place": place} if (place := error_place(error)) else {}), **({"raised_at": line} if (line := raised_at(engine, error)) else {})}
+
+
 def counts_unread(error):
     """Whether a read of the facts that raised `error` is a failure of the task (`failures.counts_unread`)."""
     from . import machine_check      # it imports modules that import this one
@@ -3762,7 +3825,7 @@ def record_unread(engine, ref, journal, error):
         return
     journal.first = journal.first or first_entry(ref)      # the read may fail before anything began the journal
     journal.append({"error": failures.FACTS, "reason": repr(error), "source": "engine", **({"engine": engine.commit} if engine.commit else {}),
-                    **({"place": place} if (place := error_place(error)) else {})})
+                    **place_fields(engine, error)})
 
 
 def read_counted(engine, ref, journal, entries, cached=False):
@@ -3876,7 +3939,7 @@ def record_repair(engine, journal, entries, flow):
         return
     entry, step, cause = found
     journal.append({"repair": step, "cause": cause, "key": failures.key(entry, step, cause), **({"engine": engine.commit} if engine.commit else {}),
-                    "source": "engine"})
+                    **({"raised_at": entry["raised_at"]} if cause == failures.ERROR and entry.get("raised_at") else {}), "source": "engine"})
 
 
 def setup_command(engine):

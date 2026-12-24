@@ -80,9 +80,8 @@ Feature: A task is stepped under a lease
   Rule: The hub and a runner take a lease the same way
 
     @task-1297
-    Scenario: A repository a runner is on for is pulled and its tasks are leased to the runner
+    Scenario: The tasks of a repository a runner is on for are leased to the runner
       Given the hub alpha and the runner beta are on for the repository app
-      And the settings of app say core = "pull"
       When task 1 of app is ready and only beta has a free slot
       Then beta holds the lease of task 1 and steps it
       And the writer of app has raised its fence to the lease's generation

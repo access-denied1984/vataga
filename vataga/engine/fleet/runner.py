@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ...dispatch.adapters import front
-from .. import events, machine_file as machine_files, model_use, providers as provider_checks, refs, runtimes, settings
+from .. import events, machine_file as machine_files, model_use, problems, providers as provider_checks, refs, runtimes, settings
 from ..agents import NAMES
 from ..journal import Journal
 from ..writes import ledger as write_ledger
@@ -388,6 +388,7 @@ class Runner:
         return False
 
     def notifies(self): return False
+    def runner_problems(self): return {}        # a former hub has no runners
     def here(self, reference): return True
     def root_of(self, reference): return None
 
@@ -627,7 +628,7 @@ class Runner:
         found = {"version": api.version(), "commit": daemon.started_at or "", "api_url": loaded.value("web.api_url") or "",
                  "listen_url": loaded.value("hub.listen_url") or "", "slots_free": max(daemon.free_slots() - front.core_held(self.state, loaded), 0),
                  "slots_total": loaded.value("queue.parallel"),
-                 "begun_offsets": self.begun_offsets(daemon),
+                 "begun_offsets": self.begun_offsets(daemon), "problems": problems.report(self.state),
                  "capabilities": {"repositories": daemon.served(), "providers": providers, "local": local, "agents": list(NAMES)}}
         if asks := list(self.asks):       # the hub asks what this machine's journals show unprotected, after the asks it names
             try:

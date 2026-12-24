@@ -73,7 +73,7 @@ def _queued(scene):
     two_repositories(scene)
 
 
-@given(parsers.parse('the settings of alpha say core = "pull"'))
+@given("the core serves alpha")
 def _alpha_pulled(scene, monkeypatch):
     if getattr(scene, "update", None) is None:      # a scenario that has only this: the core serves alpha from the start
         from tests.product.steps.hook_steps import hooked_world
@@ -160,7 +160,7 @@ def _core_holds_nothing(scene):
 
 # ---- the daemon's death
 
-@given("task 1 of the pulled repository alpha is in work and its worker runs")
+@given("task 1 of the repository alpha is in work and its worker runs")
 def _pulled_in_work(scene, request):
     world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"), "the worker of task 1 to run, its step settled")

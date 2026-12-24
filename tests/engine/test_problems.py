@@ -233,6 +233,18 @@ def test_the_shipped_places(tmp_path):
 
 # ---- what a task waits for
 
+@pytest.mark.parametrize("text", ["queue = -1", "phone = 0"])
+def test_the_show_table_of_a_cause_tasks_wait_for_names_places_and_seconds(tmp_path, text):
+    from vataga import shipped
+    from vataga.engine import settings
+
+    (tmp_path / "machine.toml").write_text("")
+    (tmp_path / "engine.toml").write_text(f"[repairs]\nshow = {{ {text} }}\n")
+
+    with pytest.raises(settings.SettingsError, match="repairs.show"):
+        settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
 def intake(busy_until):
     """An intake whose accounts are refused until `busy_until`, None: none is."""
     from types import SimpleNamespace
@@ -885,3 +897,126 @@ def test_the_command_releases_the_holds_of_a_problem(tmp_path, monkeypatch, caps
 
     assert code == 0, capsys.readouterr().err
     assert held_keys(state) == []
+
+
+# ---- the problems runners report
+
+def of_runner(key=GITHUB, kind="service", name="github", reason="502", seconds=0, waiting=("sp-9",)):
+    return cases.Problem(key, kind, name, reason, at(seconds), waiting=tuple(waiting))
+
+
+def reported(state, reports, seconds=0, settle=600):
+    return cases.reported(problems.File(state), reports, lambda problem: settle, at(seconds))
+
+
+def test_a_service_runners_report_is_one_problem_with_the_tasks_of_all_of_them(tmp_path):
+    reported(tmp_path, {"beta": [of_runner(seconds=30)], "gamma": [of_runner(seconds=10, waiting=("sp-7",),
+                                                                                reason="the login is refused: 401")]}, 40)
+
+    [found] = problems.open_problems(tmp_path)
+
+    assert (found.key, found.name, found.since, found.reason) == (GITHUB, "github", at(10), "the login is refused: 401")
+    assert found.waiting == () and found.tasks == ("sp-9", "sp-7")
+
+
+@pytest.mark.parametrize("kind", ["machine", "engine", "settings"])
+def test_a_problem_of_another_kind_is_one_for_each_machine_and_names_it(tmp_path, kind):
+    one = of_runner(key="disk", kind=kind, name="disk")
+
+    reported(tmp_path, {"beta": [one], "gamma": [one]})
+
+    assert [(found.key, found.name) for found in problems.open_problems(tmp_path)] == [("disk:beta", "disk on beta"),
+                                                                                      ("disk:gamma", "disk on gamma")]
+
+
+def test_a_problem_no_runner_reports_any_more_is_answered(tmp_path):
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    assert reported(tmp_path, {}, 10)
+
+    assert problems.open_problems(tmp_path) == []
+    assert stored(tmp_path)[GITHUB]["answered_at"] == at(10).isoformat()
+
+
+def test_what_answers_here_does_not_close_the_problem_a_runner_still_reports(tmp_path):
+    wait(tmp_path, "sp-1")
+    reported(tmp_path, {"beta": [of_runner(seconds=5)]}, 5)
+
+    problems.answered(tmp_path, GITHUB, at(10))
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.waiting, found.tasks) == (NOON, (), ("sp-9",))
+
+
+def test_a_problem_here_stays_when_the_runner_stops_reporting_it(tmp_path):
+    wait(tmp_path, "sp-1", reason="timeout")
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    reported(tmp_path, {}, 10)
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.reason, found.tasks) == ("timeout", ("sp-1",))
+
+
+@pytest.mark.parametrize("after, since, shown", [(599, 0, {"queue": NOON.isoformat()}), (600, 700, {})])
+def test_a_report_within_settle_is_the_same_problem(tmp_path, after, since, shown):
+    reported(tmp_path, {"beta": [of_runner()]})
+    problems.show(tmp_path, lambda problem: {"queue": 0}, NOON)
+    reported(tmp_path, {}, 100)
+
+    reported(tmp_path, {"beta": [of_runner(seconds=700)]}, 100 + after)
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.shown) == (at(since), shown)
+
+
+def test_a_service_only_a_runner_reports_down_holds_no_write_of_the_hub(tmp_path):
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, at(5)) == at(5)
+
+
+def test_the_same_report_again_changes_nothing(tmp_path):
+    assert reported(tmp_path, {"beta": [of_runner()]})
+    assert not reported(tmp_path, {"beta": [of_runner()]}, 10)
+
+
+@pytest.mark.parametrize("still", [{"beta": [of_runner()]}, {}])
+def test_a_write_counts_from_the_answer_the_hub_met_whatever_a_runner_still_reports(tmp_path, still):
+    wait(tmp_path, "sp-1")
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    problems.passed(tmp_path, "sp-1", at(3600))
+    reported(tmp_path, still, 7200)
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, at(5)) == at(3600)
+
+
+def test_the_hub_that_meets_the_service_again_holds_its_writes_again(tmp_path):
+    wait(tmp_path, "sp-1")
+    reported(tmp_path, {"beta": [of_runner()]})
+    problems.answered(tmp_path, GITHUB, at(3600))
+
+    wait(tmp_path, "sp-2", 4000)
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, at(5)) is None
+
+
+def test_a_runner_back_with_the_same_problem_has_it_still(tmp_path):
+    reported(tmp_path, {"beta": [of_runner()]})
+    problems.show(tmp_path, lambda problem: {"queue": 0}, NOON)
+    reported(tmp_path, {}, 100, settle=0)
+
+    reported(tmp_path, {"beta": [of_runner()]}, 5000, settle=0)
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.shown) == (NOON, {"queue": NOON.isoformat()})
+
+
+def test_a_local_task_leaving_records_the_answer_while_a_runner_reports():
+    local = rules.met(None, GITHUB, "service", "github", "502", "sp-1", at(0), 600)
+    combined = rules.reported(local, of_runner(), {"beta": ("sp-9",)}, at(5), 600)
+
+    remaining = rules.left(combined, "sp-1", at(3600))
+
+    assert rules.counts_from(remaining, at(5)) == at(3600)
