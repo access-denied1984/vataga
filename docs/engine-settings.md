@@ -568,9 +568,22 @@ a run that still goes on and the owner's Stop come first.
 
 A task that comes to wait writes one journal entry `repair` with its step, cause and key. For a step that raised, the key is the type
 of the error and the function of the engine that met it (frames of the adapters passed over); for any other failure it is the step and
-the cause. A try that fails again writes no new entry. The inbox holds one notice for each key (token `repair:<key>`, in journal 0 of
-one of the repositories) that names the waiting tasks. A task that joins the cause replaces it, so a notice the owner has seen comes
-back only for a task it did not name. It closes when the step of each task has a result, or its round ended.
+the cause. A try that fails again writes no new entry. The tasks that wait for one key are one problem of `<state>/problems.json`
+(kind `engine`, key `repair:<key>`) that names them. `repairs.show` says where it is shown and after how long, in seconds from the
+first task that waits: shipped `{ queue = 0, inbox = 600, telegram = 3600 }`; a place left out is not used, `{}`: nowhere. A task
+that joins the cause changes the row and sends no new message, and `seen` puts the row of the inbox away until it is a new problem.
+It closes when the step of each task has a result, or its round ended.
+
+For a step that raised, the engine also enters one finding for the cause (`engine finding add`'s workflow) in the repository
+`repairs.repository` names (shipped: the engine's own; `""`: none). Its location is the innermost line of the engine outside the
+files `repairs.helpers` lists (globs; shipped: the git and code host helpers), and its record holds `repair`, the key. A task that
+joins the cause, and a repair that does not cure it, file nothing more; a failure that comes back after every task stopped waiting
+is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
+one that is served and enables no such workflow is named in the daemon's log when it is loaded.
+
+The open tasks of such a finding join the order the queue is read in where that repository takes by order (`queue.take =
+"order"`), as `repairs.queue` says: `first`, `last` (shipped) or `none`, only where `queue.order` names them. A task the order
+names keeps its place there. The parts of a split task of a repair stand where it stood. `queue.order` itself is not rewritten for them.
 
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.

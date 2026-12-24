@@ -43,6 +43,13 @@ def order(ready: list[Ready], class_of: Callable[[str], int], sort_key: Callable
     return sorted(ready, key=lambda item: (class_of(item.reference), sort_key(item.reference), item.due, item.since, item.reference))
 
 
+def with_repairs(order: list[str], repairs: list[str], place: str) -> list[str]:
+    """The order the queue is read in: the owner's `order`, with the tasks of a repair (`repairs`) before it (`place` "first") or after it
+    ("last"), or left out ("none"). A task the owner named keeps his place."""
+    added = [] if place == "none" else [reference for reference in repairs if reference not in order]
+    return [*added, *order] if place == "first" else [*order, *added]
+
+
 def ended(entries: list[dict]) -> bool:
     """Whether the last round of a journal ended and its closing step ran: an `ended` entry that a step with an `ok` or a `kept` result
     followed (`journal_class`'s `ended` without the workflow's own names)."""

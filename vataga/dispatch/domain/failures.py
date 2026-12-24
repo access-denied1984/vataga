@@ -105,13 +105,6 @@ def key(entry, step, cause):
     return (cause == ERROR and entry.get("place")) or f"{step}:{cause}"
 
 
-def untold(waits, told):
-    """What the notices of the causes need. `waits`: `{key: tasks that wait}`; `told`: `{key: tasks the standing notice named}`. Returns
-    `(tell, over)`: the keys whose notice is to be written, for a task it did not name, and the keys no task waits for any more."""
-    return (sorted(k for k, tasks in waits.items() if set(tasks) - set(told.get(k, ()))),
-            sorted(k for k in told if not waits.get(k)))
-
-
 def words_in_row(entries, node):
     """The results `forbidden word` of `node` since its last other result."""
     found = 0

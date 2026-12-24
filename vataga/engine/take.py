@@ -2,7 +2,9 @@
 
 `status`: every card in the repository's queue status. `order`: only the cards `queue.order` names, whatever their status; an epic
 stands for its open tasks. A name is `<repository>#<id>` (a task or an epic), or the reference of an epic workflow (`#epic-<id>`).
+The tasks of a repair (`repairs`: `findings.repair_tasks`) join that order where `repairs.queue` says; the setting is not rewritten.
 """
+from ..dispatch.application.ready import with_repairs
 from . import queue_tree
 from .ports import QueueEntry
 from .refs import Ref, enabled, workflow_names
@@ -15,10 +17,15 @@ def mode(loaded, repository):
     return loaded.value(f"repositories.{repository}.queue_take") or loaded.value("queue.take")
 
 
+def order_of(loaded, repairs=()):
+    """The order the queue is read in: `queue.order`, joined by the tasks of a repair."""
+    return with_repairs(list(loaded.value("queue.order")), list(repairs), loaded.value("repairs.queue"))
+
+
 def selection(loaded, repository):
     """What the cards were picked by: compared to see that the settings changed since."""
     found = mode(loaded, repository)
-    return found, tuple(loaded.value("queue.order")) if found == ORDER else ()
+    return found, (*loaded.value("queue.order"), loaded.value("repairs.queue")) if found == ORDER else ()
 
 
 def _prefixes(loaded, repository):
@@ -40,9 +47,9 @@ def card_of(loaded, repository, reference):
     return name, False
 
 
-def named_ids(loaded, repository):
-    """The ids of the cards `queue.order` names in `repository`, in its order, as texts."""
-    found = [card_of(loaded, repository, reference) for reference in loaded.value("queue.order")]
+def named_ids(loaded, repository, repairs=()):
+    """The ids of the cards the order names in `repository`, in its order, as texts."""
+    found = [card_of(loaded, repository, reference) for reference in order_of(loaded, repairs)]
     return list(dict.fromkeys(card[0] for card in found if card))
 
 
@@ -77,11 +84,11 @@ def _read(read, id):
         return None
 
 
-def named(loaded, repository, tracker):
-    """`(queue entries of the open cards named, [(reference, reason)] of the names that are none)`, in the order of `queue.order`.
+def named(loaded, repository, tracker, repairs=()):
+    """`(queue entries of the open cards named, [(reference, reason)] of the names that are none)`, in the order the queue is read in.
     A read that fails otherwise raises: nothing is decided on it."""
     entries, unresolved, seen = [], [], set()
-    for reference in loaded.value("queue.order"):
+    for reference in order_of(loaded, repairs):
         card = card_of(loaded, repository, reference)
         if card is None or card[0] in seen:
             continue
@@ -102,17 +109,17 @@ def named(loaded, repository, tracker):
     return entries, unresolved
 
 
-def without_tasks(loaded, repository, entries, members):
+def without_tasks(loaded, repository, entries, members, repairs=()):
     """`[(reference, reason)]` of the named epics among `entries` that have no open task (`members`: epic id -> task rows)."""
     empty = {entry.epic.id for entry in entries
              if entry.kind == "epic" and not any(task.state == "open" for task in members.get(entry.epic.id, ()))}
-    return [(reference, NO_TASK) for reference in loaded.value("queue.order")
+    return [(reference, NO_TASK) for reference in order_of(loaded, repairs)
             if (card := card_of(loaded, repository, reference)) and card[0] in empty]
 
 
-def not_named(loaded, repository, rows, members):
+def not_named(loaded, repository, rows, members, repairs=()):
     """`[(reference, title)]` of the cards of the queue status (`rows`) that the order does not name, itself or through its epic."""
-    taken = set(named_ids(loaded, repository)) | {str(task.number) for tasks in members.values() for task in tasks}
+    taken = set(named_ids(loaded, repository, repairs)) | {str(task.number) for tasks in members.values() for task in tasks}
     found = []
     for row in rows:
         id, title = (str(row.task.number), row.task.title) if row.kind == "task" else (row.epic.id, row.epic.title)
@@ -121,9 +128,9 @@ def not_named(loaded, repository, rows, members):
     return found
 
 
-def taken_ids(loaded, repository, tree):
+def taken_ids(loaded, repository, tree, repairs=()):
     """The ids the order takes: those it names, and the tasks of the named epics as the stored `tree` holds them."""
-    found = set(named_ids(loaded, repository))
+    found = set(named_ids(loaded, repository, repairs))
     if tree is not None:
         for id in list(found):
             node = tree.nodes.get(queue_tree.key(id))
@@ -189,12 +196,13 @@ def moved(loaded, engines, trees, rows):
 def report(loaded, engines, trees):
     """What the queue screens show beside the rows: `take` per repository; for those that take by order, the cards of the queue status
     that are `not_in_order` and the names that are `unresolved`. From the settings and the stored trees: nothing is read."""
+    from .findings import repair_tasks       # which imports this module
     take, left, unresolved = {}, [], []
     for repository, engine in engines.items():
         take[repository] = mode(engine.loaded, repository)
         tree = trees.get(repository)
         if take[repository] == ORDER and tree is not None:
-            named_now = named_ids(engine.loaded, repository)
+            named_now = named_ids(engine.loaded, repository, repair_tasks(engine))
             left += [{"ref": ref, "title": title} for ref, title in tree.unnamed
                      if (card_of(engine.loaded, repository, ref) or ("",))[0] not in named_now]
             unresolved += [{"ref": ref, "reason": reason} for ref, reason in tree.unresolved if ref in loaded.value("queue.order")]
@@ -208,11 +216,12 @@ class AdmissionError(Exception):
     """The split cannot be proven to be in the effective queue."""
 
 
-def admit_split(loaded, repository, source, parts, tracker):
+def admit_split(loaded, repository, source, parts, tracker, repair_tasks=lambda: ()):
     """Admit split parts under the current settings and verify them before the source closes."""
     from . import machine_file, settings
 
     path = loaded.files[settings.MACHINE]
+    repairs = repair_tasks()        # the tasks of a repair, the parts among them
 
     def snapshot(text):
         if loaded.machine_file is None:
@@ -221,11 +230,11 @@ def admit_split(loaded, repository, source, parts, tracker):
 
     def eligible(current, entries=None):
         if entries is None:
-            entries, _ = named(current, repository, tracker)
+            entries, _ = named(current, repository, tracker, repairs)
         cards = {str(entry.task.number) if entry.kind == "task" else str(entry.epic.id): entry
                  for entry in entries if (entry.task if entry.kind == "task" else entry.epic).state == "open"}
         parent = None
-        for reference in current.value("queue.order"):
+        for reference in order_of(current, repairs):
             card = card_of(current, repository, reference)
             if card is None or card[0] not in cards:
                 continue
@@ -280,7 +289,8 @@ def admit_split(loaded, repository, source, parts, tracker):
             anchor = eligible(current)
             order = list(current.value("queue.order"))
             existing = {card[0] for ref in order if (card := card_of(current, repository, ref)) and not card[1]}
-            missing = [text_of(current, repository, part) for part in parts if str(part) not in existing]
+            # an anchor only a repair put in the order: the parts stand there as tasks of the repair, and nothing is written
+            missing = [text_of(current, repository, part) for part in parts if str(part) not in existing] if anchor in order else []
             if missing:
                 if current.value("hub.url"):
                     raise AdmissionError("the hub owns queue.order")
@@ -290,7 +300,7 @@ def admit_split(loaded, repository, source, parts, tracker):
                 proposed = snapshot(candidate)
                 if mode(proposed, repository) != ORDER or eligible(proposed) != anchor:
                     raise AdmissionError("the candidate order has no eligible anchor")
-                entries, _ = named(proposed, repository, tracker)
+                entries, _ = named(proposed, repository, tracker, repairs)
                 if not explicitly_selected(entries) or not admitted(entries):
                     raise AdmissionError("the candidate order does not admit every part")
                 try:
@@ -309,11 +319,11 @@ def admit_split(loaded, repository, source, parts, tracker):
             if not admitted(tracker.queue()):
                 raise AdmissionError("the queue status does not admit every part")
         if initial_mode == ORDER:
-            references = {card[0] for ref in final.value("queue.order")
+            references = {card[0] for ref in order_of(final, repairs)
                           if (card := card_of(final, repository, ref)) and not card[1]}
             if any(str(part) not in references for part in parts):
                 raise AdmissionError("the effective order does not name every part")
-            entries, _ = named(final, repository, tracker)
+            entries, _ = named(final, repository, tracker, repairs)
             if eligible(final, entries) != anchor:
                 raise AdmissionError("queue anchor changed during split admission")
             if not explicitly_selected(entries) or not admitted(entries):
