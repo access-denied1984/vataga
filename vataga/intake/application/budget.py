@@ -1,5 +1,5 @@
 """What is spent from an account's budget, and what a refusal makes of the account. Nothing waits: a request with no room is refused with the time it may come again."""
-from vataga.intake.domain.budget import Budget, RateLimited, source_of
+from vataga.intake.domain.budget import Budget, RateLimited, busy_text, source_of
 
 
 def room(store, account: str, budget: Budget | None, kind: str, now: float, rate_reserve: int = 0) -> float:

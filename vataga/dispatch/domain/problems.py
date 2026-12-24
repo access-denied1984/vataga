@@ -66,6 +66,21 @@ def waited_for(problem: Problem) -> bool:
     return problem.open and (bool(problem.waiting) or problem.kind in STANDING)
 
 
+def may_ask(problems, ref, asking) -> bool:
+    """Whether `ref` may call now: a service that is down is asked with one call at a time, so not while another task of `asking`
+    (those whose call is under way) waits for a service `ref` waits for."""
+    return not any(problem.open and problem.kind not in STANDING and ref in problem.waiting
+                   and any(other != ref and other in asking for other in problem.waiting) for problem in problems)
+
+
+def counts_from(problem: Problem | None, written: datetime) -> datetime | None:
+    """From when a write made at `written` is counted as open, `problem` being its service's: from the answer of the service when that
+    came later, and None while it is down, when the write has no notice of its own."""
+    if problem is None:
+        return written
+    return None if problem.open else max(written, problem.answered_at)
+
+
 def due(problem: Problem, table: dict, now: datetime) -> Problem:
     """The problem with each place of `table` (place -> seconds from its start) marked whose time has come."""
     if not waited_for(problem):

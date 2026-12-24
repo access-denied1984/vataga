@@ -11,10 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 from vataga.dispatch.application import problems as cases
-from vataga.dispatch.domain import problems as rules
-from vataga.dispatch.domain.problems import Problem
-from vataga.intake.adapters.wrapped import GIT, Intake
-from vataga.intake.domain.budget import busy_text
+from vataga.intake.application.budget import busy_text
+from vataga.intake.start import GIT, account_name
 
 from . import trackers
 from .decisions import Wait
@@ -23,12 +21,12 @@ from .journal import state_root
 
 PROBLEMS = "problems.json"
 SETTINGS = "settings"      # the kind of the problem of a workflow that does not load
-AT_ONCE = {place: 0 for place in rules.PLACES}      # its places: no setting delays what the owner alone can mend
+AT_ONCE = {place: 0 for place in cases.PLACES}      # its places: no setting delays what the owner alone can mend
 
 
 def _of(row):
     answered_at = row["answered_at"]
-    return Problem(row["key"], row["kind"], row["name"], row["reason"], datetime.fromisoformat(row["since"]),
+    return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], datetime.fromisoformat(row["since"]),
                    datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"])
 
 
@@ -88,7 +86,7 @@ def open_problems(state):
 
 
 def reason_of(reason, message):
-    return rules.reason_of(reason, message)
+    return cases.reason_of(reason, message)
 
 
 def show(state, table_of, now):
@@ -100,7 +98,7 @@ def show_by(state, loaded, now):
     def table_of(problem):
         if problem.kind == SETTINGS:
             return AT_ONCE
-        return loaded.source_value(problem.name, "show_login" if problem.reason.startswith(rules.LOGIN) else "show")
+        return loaded.source_value(problem.name, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
 
     return show(state, table_of, now)
 
@@ -141,7 +139,7 @@ def service_of(engine, source):
     tracker, host = (trackers.source_name(engine.loaded, engine.repository, kind) for kind in ("tracker", "host"))
     name = host if source == GIT else source
     kind = "tracker" if name == tracker and name != host else "host"
-    return f"service:{Intake.account_name(engine, kind, name)}", name
+    return f"service:{account_name(engine, kind, name)}", name
 
 
 def unanswered(engine, source, reason, ref, now):
@@ -154,6 +152,21 @@ def failed_call(engine, error, ref, now):
     """The same for `error`, a failure of a service an adapter raised (`run.service_error`)."""
     message = getattr(error, "stderr", None) or str(error)
     unanswered(engine, getattr(error, "source", "github"), reason_of(error.reason, message), ref, now)
+
+
+def writes_count_from(engine):
+    """For `held.sync`: from when an open write of `engine`'s repository is counted, None while its service is down. A push is the
+    code host's; a write of no service (a legacy run) counts from when it was made."""
+    store = File(engine.state)
+
+    def since(found):
+        written = datetime.fromisoformat(found.at)
+        if found.op.port == "run":
+            return written
+        source = trackers.source_name(engine.loaded, engine.repository, "tracker" if found.op.port == "tracker" else "host")
+        return cases.counts_from(store, service_of(engine, source)[0], written)
+
+    return since
 
 
 def busy_source(engine, intake, source, ref, now):

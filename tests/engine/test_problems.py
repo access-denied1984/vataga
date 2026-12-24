@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from vataga.dispatch.application import problems as cases
 from vataga.engine import problems
 
 NOON = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
@@ -417,3 +418,119 @@ def test_the_cli_answers_a_problem_by_its_id(tmp_path, monkeypatch):
     assert cli.run_engine_answer(args) == 0
     assert problems.visible(None, "inbox") == []
     assert cli.run_engine_answer(SimpleNamespace(**{**vars(args), "option": None})) == 2
+
+
+# ---- one call at a time for a service that is down
+
+@pytest.mark.parametrize("ref, asking, may", [
+    ("demo#2", set(), True),                  # nobody asks: it is the one call
+    ("demo#2", {"demo#1"}, False),            # another task that waits for the account is asking
+    ("demo#1", {"demo#1"}, True),             # its own step does not hold it back
+    ("demo#9", {"demo#1"}, True),             # it waits for no problem
+    ("demo#2", {"demo#9"}, True),             # who asks waits for no problem of this account
+])
+def test_a_service_that_is_down_is_asked_by_one_task_at_a_time(tmp_path, ref, asking, may):
+    wait(tmp_path, "demo#1")
+    wait(tmp_path, "demo#2")
+
+    assert cases.may_ask(problems.open_problems(tmp_path), ref, asking) == may
+
+
+def test_the_next_task_asks_once_the_call_has_ended_and_an_answered_service_holds_nobody(tmp_path):
+    wait(tmp_path, "demo#1")
+    wait(tmp_path, "demo#2")
+    assert cases.may_ask(problems.open_problems(tmp_path), "demo#2", set())
+
+    problems.answered(tmp_path, GITHUB, at(1))
+
+    assert cases.may_ask(problems.open_problems(tmp_path), "demo#2", {"demo#1"})
+
+
+@pytest.mark.parametrize("kind", ["settings", "machine"])
+def test_only_a_service_limits_the_calls(tmp_path, kind):
+    wait(tmp_path, "demo#1", key=f"{kind}:x", kind=kind)
+    wait(tmp_path, "demo#2", key=f"{kind}:x", kind=kind)
+
+    assert cases.may_ask(problems.open_problems(tmp_path), "demo#2", {"demo#1"})
+
+
+def test_the_core_takes_one_of_the_tasks_that_wait_for_a_service(tmp_path):
+    from vataga.dispatch.adapters.store import Store
+    from vataga.dispatch.application import leases, ready
+    from vataga.dispatch.domain.lease import Executor
+
+    store = Store(tmp_path / "core.db", 60)
+    for reference in ("demo#1", "demo#2", "demo#3"):
+        ready.record_event(store, "changed", "demo", reference, {}, 100.0)
+    wait(tmp_path, "demo#1")
+    wait(tmp_path, "demo#2")
+    found = problems.open_problems(tmp_path)
+
+    taken = leases.take_ready(store, Executor("m", "e"), {"demo": 3}, 200.0,
+                              may=lambda reference, before: cases.may_ask(found, reference, before))
+
+    assert sorted(lease.reference for lease in taken) == ["demo#1", "demo#3"]
+    assert [item.reference for item in store.ready(200.0)] == ["demo#2"]      # it stays ready and waits
+    store.close()
+
+
+def test_the_daemon_leaves_a_task_woken_while_another_asks_its_service(tmp_path):
+    from types import SimpleNamespace
+
+    from vataga.engine.daemon import Daemon
+
+    wait(tmp_path, "demo#1")
+    wait(tmp_path, "demo#2")
+    daemon = SimpleNamespace(state=tmp_path, busy={"demo#1": None})
+
+    assert Daemon.another_asks(daemon, problems.open_problems(tmp_path), "demo#2")
+    daemon.busy.clear()
+    assert not Daemon.another_asks(daemon, problems.open_problems(tmp_path), "demo#2")
+
+
+# ---- a held write of a service that is down
+
+def held_op(port, written):
+    from vataga.engine.writes import ledger
+    from vataga.engine.writes.scopes import Op
+
+    return ledger.OpenOp(Op("op-1", "demo", port, "push", ("branch:x",), (0, "", 0), "d", {}), "demo#1", written.isoformat(), False)
+
+
+@pytest.mark.parametrize("port", ["git", "host"])
+def test_a_write_of_a_down_service_has_no_notice_and_counts_from_the_answer(tmp_path, monkeypatch, port):
+    from vataga.engine.writes import held, ledger
+
+    engine = engine_at(tmp_path)
+    monkeypatch.setattr(ledger, "open_ops", lambda state, repository: [held_op(port, NOON)])
+    key, _ = problems.service_of(engine, "github")
+    wait(tmp_path, "demo#1", key=key)
+    sync = lambda seconds: held.sync(tmp_path, "demo", 600, at(seconds).timestamp(), problems.writes_count_from(engine))
+
+    assert not sync(7200)                        # the service is down
+    problems.answered(tmp_path, key, at(7200))
+    assert not sync(7800)                        # 600 seconds after the answer: not longer than them
+    assert sync(7801)
+
+
+def test_a_write_of_another_service_is_noticed_as_ever(tmp_path, monkeypatch):
+    from vataga.engine.writes import held, ledger
+
+    engine = engine_at(tmp_path)
+    monkeypatch.setattr(ledger, "open_ops", lambda state, repository: [held_op("git", NOON)])
+    wait(tmp_path, "demo#1", key="service:tracko:x")
+
+    assert held.sync(tmp_path, "demo", 600, at(601).timestamp(), problems.writes_count_from(engine))
+
+
+@pytest.mark.parametrize("answered, counted", [(None, None), (-5, 0), (50, 50)])      # None: the service is still down
+def test_the_time_of_a_held_write_counts_from_the_later_of_the_write_and_the_answer(tmp_path, answered, counted):
+    wait(tmp_path, "demo#1")
+    if answered is not None:
+        problems.answered(tmp_path, GITHUB, at(answered))
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, NOON) == (None if counted is None else at(counted))
+
+
+def test_a_write_counts_from_when_it_was_made_where_no_problem_is_known(tmp_path):
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, NOON) == NOON

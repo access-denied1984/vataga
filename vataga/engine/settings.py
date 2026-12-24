@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
-from ..dispatch.domain.problems import PLACES
+from ..dispatch.application.problems import PLACES
 from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES

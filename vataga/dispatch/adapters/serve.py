@@ -25,6 +25,7 @@ from vataga.dispatch.adapters import runs
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import renew_leases, take_ready
+from vataga.dispatch.application import problems as problem_cases
 from vataga.dispatch.domain.lease import Executor
 from vataga.dispatch.domain.ready import order
 from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
@@ -542,7 +543,12 @@ class Core:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None and self.may_start(repository)}
-        for lease in take_ready(self.store, self.executor, free, now, rank=self.unheld_rank):
+        found = problems.open_problems(self.state)
+
+        def may(reference, taken):
+            return problem_cases.may_ask(found, reference, {*self.flights, *taken})
+
+        for lease in take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may):
             self.start_step(lease, now)
 
     def start_step(self, lease, now):
@@ -919,7 +925,7 @@ class Core:
     def notice_writes(self, engine):
         """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
         try:
-            held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock())
+            held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock(), problems.writes_count_from(engine))
         except (ledger.LedgerError, OSError) as error:
             self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
 

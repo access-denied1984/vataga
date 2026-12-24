@@ -1,8 +1,11 @@
-"""Changing the problems of the store; the rules are `vataga/dispatch/domain/problems.py`."""
+"""The use cases over the store of problems; the rules are `vataga/dispatch/domain/problems.py`, whose names other code takes from here."""
 from typing import ContextManager, Protocol
 
 from vataga.dispatch.domain import problems as rules
-from vataga.dispatch.domain.problems import Problem
+from vataga.dispatch.domain.problems import LOGIN, PLACES, Problem, may_ask, reason_of
+
+__all__ = ["LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "leave", "may_ask", "open_problems", "reason_of", "seen", "show",
+           "visible", "wait"]
 
 
 class Store(Protocol):
@@ -31,6 +34,11 @@ def answered(store: Store, key, now):
     with store.changing() as found:
         if key in found:
             found[key] = rules.answered(found[key], now)
+
+
+def counts_from(store: Store, key, written):
+    """`rules.counts_from` for a write of the service of `key`."""
+    return rules.counts_from(store.read().get(key), written)
 
 
 def open_problems(store: Store) -> list[Problem]:
