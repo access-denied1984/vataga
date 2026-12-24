@@ -15,7 +15,7 @@ from tests.product.update_world import UpdateWorld
 from vataga.adapters.github.issues_transport import Transport
 from vataga.dispatch.adapters.serve import Core
 from vataga.intake.application.hooks import record_hook
-from vataga.engine import api, daemon, inbox, run
+from vataga.engine import api, inbox, run
 from vataga.engine.journal import Journal
 
 REPOSITORIES = {"alpha": 1, "beta": 2, "gamma": 3, "delta": 4}
@@ -224,7 +224,7 @@ def _tracko_shows(budget_scene, seconds):
 
 
 class Turns:
-    """A core and a daemon over rzd, turned on the test's clock."""
+    """A core over rzd, turned on the test's clock."""
 
     def __init__(self, scene, rzd, clock):
         folder = scene.tmp / "rzd"
@@ -235,11 +235,9 @@ class Turns:
         self.rzd, self.clock = rzd, clock
         self.core = Core(folder / "machine.toml", machine="rzd-machine", **quiet)
         self.core.start()
-        self.daemon = daemon.Daemon(folder / "machine.toml", **quiet)
 
     def turn(self):
         self.core.work()
-        self.daemon.show_problems()
 
     def pass_until(self, moment, every=30):
         while self.clock[0] < moment:
