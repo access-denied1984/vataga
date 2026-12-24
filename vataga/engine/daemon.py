@@ -1630,6 +1630,7 @@ class Daemon:
         if kind == "ended" or kind == "cleaned" and run.read(engine, ref, entries).closed:
             found.ended = True
             self.woken.pop(ref.text(), None)
+            problems.leave(engine.state, ref.text(), self.moment())
 
     def changed(self, engine, known):
         """Whether the facts of the task differ from the last poll's; the first read changes nothing."""
@@ -2357,11 +2358,11 @@ class Daemon:
         decision = outcome.decision
         self.log(f"{reference}: {run.render(outcome)}")
         self.member_settled(reference, outcome, run.workflow_of(engine, known.ref).tags)
+        problems.stepped(engine, engine.intake, reference, outcome, self.moment())      # an ended task waits for no service
         if isinstance(decision, End):
             known.ended = True
             return
         known.tokens = outcome.tokens or known.tokens
-        problems.stepped(engine, engine.intake, reference, outcome, self.moment())
         entries = self.journal(engine, known.ref).read()
         known.head = head_in(entries)
         running = agents_running(engine, handles_of(entries))

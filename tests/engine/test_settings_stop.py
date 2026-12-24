@@ -130,7 +130,7 @@ def test_the_view_refuses_any_other_error_of_a_repository(machine):
         settings_view.view(machine.file, "alpha", "local", state=machine.state)
 
 
-def test_the_notice_is_written_once_and_closed_when_the_settings_load(machine):
+def test_the_problem_is_kept_once_and_closed_when_the_settings_load(machine):
     machine.set(BROKEN)
     found = machine.daemon()
     assert found.engine("alpha") is None and found.engine("alpha") is None
@@ -142,7 +142,7 @@ def test_the_notice_is_written_once_and_closed_when_the_settings_load(machine):
     assert machine.unloaded() == []
 
 
-def test_a_notice_the_owner_saw_is_not_written_again(machine):
+def test_a_problem_the_owner_saw_is_not_shown_again(machine):
     machine.set(BROKEN)
     found = machine.daemon()
     found.engine("alpha")
