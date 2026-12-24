@@ -472,6 +472,7 @@ class Core:
                 self.waits_for_sources(repository, now, error)
         if self.intake is None:
             return
+        self.give_unread(now)
         for repository in sorted(self.pulled):
             engine = self.engine(repository)
             if engine is None or repository in self.reading or repository in self.passing or getattr(engine, "intake", None) is None:
@@ -494,6 +495,24 @@ class Core:
                 problems.busy_source(engine, self.intake, source, reference, moment)
             elif getattr(failed, "source", "github") == source:
                 problems.failed_call(engine, failed, reference, moment)
+
+    def give_unread(self, now):
+        """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
+        while self.intake.unread:
+            reference, key, error = self.intake.unread.pop(0)
+            repository = reference.rpartition("#")[0]
+            engine = self.engine(repository) if repository in self.pulled else None
+            lease = self.store.lease(reference)
+            if engine is None or lease is not None and lease.executor.machine != self.machine:      # its holder has its journal
+                continue
+            try:
+                ref = refs.parse(engine.loaded, reference)
+            except ValueError as invalid:       # a workflow gone from the settings
+                self.log(f"core: {reference}: the failed read is given to no task: {invalid}")
+                continue
+            self.intake.store.drop_wanted(key, reference)      # the task asks again if its step still wants it
+            run.record_unread(engine, ref, Journal(repository, ref.name(), self.state), error)
+            events.record_event(self.store, "read", repository, reference, {}, now)
 
     # ---- the slots
 
@@ -781,7 +800,7 @@ class Core:
         problems.leave(self.state, flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
                         **({"engine": self.started_at} if self.started_at else {}),
-                        **({"place": place} if (place := daemon.error_place(error)) else {})})
+                        **({"place": place} if (place := run.error_place(error)) else {})})
         if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up")
         return run.Outcome(Step(name), None, repr(error))

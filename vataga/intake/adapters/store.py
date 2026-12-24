@@ -116,10 +116,12 @@ class FactStore:
         rows = self.connection().execute("SELECT key, reference FROM wanted ORDER BY since, key, reference")
         return [(Key.of(text), reference) for text, reference in rows]
 
-    def drop_wanted(self, key: Key) -> list[str]:
+    def drop_wanted(self, key: Key, reference: str | None = None) -> list[str]:
+        """The rows of `key` dropped, only that of `reference` when one is given; the references they named."""
         db = self.connection()
-        references = [row[0] for row in db.execute("SELECT reference FROM wanted WHERE key = ? ORDER BY reference", (key.text(),))]
-        db.execute("DELETE FROM wanted WHERE key = ?", (key.text(),))
+        where, args = ("key = ?", (key.text(),)) if reference is None else ("key = ? AND reference = ?", (key.text(), reference))
+        references = [row[0] for row in db.execute(f"SELECT reference FROM wanted WHERE {where} ORDER BY reference", args)]
+        db.execute(f"DELETE FROM wanted WHERE {where}", args)
         return references
 
     # ---- the budgets
