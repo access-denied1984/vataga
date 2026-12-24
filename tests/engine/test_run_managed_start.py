@@ -368,11 +368,16 @@ def test_unkeyed_local_open_when_isolated(tmp_path, fake, monkeypatch):
     assert starts(tmp_path, 7) == ["laptop:q"]
 
 
-def test_key_content_is_in_no_spec_and_no_journal(tmp_path, fake):
+@pytest.mark.parametrize("body", [KEYED_MANAGED, KEYED_EXTERNAL])
+def test_key_content_is_in_no_spec_and_no_journal(tmp_path, fake, body):
     from dataclasses import asdict
     import json
-    loaded, key = keyed(tmp_path, KEYED_MANAGED)
-    engine, _ = worker_step(loaded, tmp_path)
+    loaded, key = keyed(tmp_path, body)
+    to_the_worker(loaded, tmp_path, 7)
+    engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
+    run.step(engine, ref(7))
     spec = engine.agent.started[0]["spec"]
-    assert "synthetic-key" not in json.dumps(asdict(spec)) and spec.endpoint.key_file == str(key)      # the path, never the content
-    assert "synthetic-key" not in json.dumps(journal(tmp_path, 7))
+    assert "synthetic-key" not in json.dumps(asdict(spec)) and spec.endpoint.key_file == str(key)
+    entries = journal(tmp_path, 7)
+    assert any(entry.get("runs") == "agent" and entry.get("model") == "laptop:q" for entry in entries)
+    assert "synthetic-key" not in json.dumps(entries)
