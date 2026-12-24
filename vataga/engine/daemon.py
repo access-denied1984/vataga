@@ -1408,7 +1408,9 @@ class Daemon:
             listed = reference in marked and known.facts is not None and known.facts.checks != "pending" and not known.held
             waits = self.waits_in_tree(repository, engine, known)
             if failed_steps.unread(self.journal(engine, known.ref).read()):
-                if not known.retry:      # its step reads the facts, when it is due: the poll does not count a second read beside it
+                # its step reads the facts, when it is due: the poll does not count a second read beside it. A wait with no due time
+                # (a busy lock) is woken by nothing else
+                if not known.retry or known.retry_at is None and not gave_up(self.journal(engine, known.ref).read()):
                     self.wake(reference, "facts not read")
                 continue
             resting = unchanged and (known.quiet or listed) or waits

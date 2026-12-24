@@ -163,3 +163,13 @@ def test_write_gate_exceptions_are_not_recorded_as_failed_reads(tmp_path, monkey
     with pytest.raises(type(error)):
         run.read_counted(engine, ref, journal, [])
     assert not any(entry.get("error") == "facts" for entry in journal.read())
+
+
+def test_the_poll_wakes_a_task_with_a_failed_read_that_waits_with_no_due_time(monkeypatch):
+    d = polling(LookupError("404"))
+    monkeypatch.setattr("vataga.engine.daemon.failed_steps.unread", lambda entries: True)
+    waiting, due = d.known[f"{REPOSITORY}#1"], d.known[f"{REPOSITORY}#2"]
+    waiting.retry = due.retry = True      # `waiting`: a busy lock, which `try_again` never wakes
+    due.retry_at = 2000.0
+    d.read_known(REPOSITORY, None, {}, set())
+    assert d.woken == {f"{REPOSITORY}#1": "facts not read"}

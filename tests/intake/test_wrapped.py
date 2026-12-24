@@ -1,4 +1,7 @@
 """`Intake.read_wanted`: a failed read of one wanted key does not stop the others, and is not tried again before the poll interval."""
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -133,3 +136,10 @@ def test_a_failed_git_fetch_is_not_tried_again_before_the_poll_interval(scene):
     scene.intake.git_pass(scene.engine)
     scene.intake.git_pass(scene.engine)
     assert scene.engine.git.calls == [()]
+
+
+def test_a_module_of_the_engine_imported_first_meets_no_import_cycle_through_the_intake():
+    # a fresh interpreter: in this one the modules are already imported, so a cycle would not show
+    done = subprocess.run([sys.executable, "-c", "import vataga.engine.choice_facts"], cwd=Path(__file__).resolve().parents[2],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

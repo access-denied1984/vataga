@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from vataga.engine import run, trackers
+from vataga.engine import trackers
 from vataga.engine.writes import context
 from vataga.engine.adapters.git import FETCHED
 from vataga.intake.adapters.account import Account
@@ -148,6 +148,7 @@ class Intake:
                 except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
                     self.failed[key] = now
                     self.log(f"intake: {key.text()}: the read failed: {error}")
+                    from vataga.engine import run      # it imports modules that import this one
                     if run.counts_unread(error):       # the core tells the tasks that wait for it
                         self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
                     continue
