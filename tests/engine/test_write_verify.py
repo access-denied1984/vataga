@@ -474,7 +474,10 @@ def test_the_daemon_with_nothing_open_rechecks_nothing(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = machine_tests.Machine(tmp_path)
     monkeypatch.setattr(verify, "recheck", lambda *args, **kwargs: pytest.fail("nothing is open"))
-    machine.daemon().tick()
+    looked, real = [], ledger.open_ops
+    monkeypatch.setattr(ledger, "open_ops", lambda *args: looked.append(args) or real(*args))
+    machine.core().tick()
+    assert looked, "the core did look at the open writes"
 
 
 def test_recheck_after_has_a_floor_and_a_shipped_value(tmp_path, monkeypatch):

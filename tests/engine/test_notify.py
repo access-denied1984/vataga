@@ -170,7 +170,7 @@ def test_none_adapter_logs_what_it_would_send(machine):
     assert "demo#5@1" in lines[0] and "https://p/#api=x" in lines[0]
     machine.set('[telegram]\nvia = "none"\n')
     ask(machine)
-    found = machine.daemon()
+    found = machine.core()
     logged = []
     found.log = logged.append
     found.tick()
@@ -197,7 +197,7 @@ class Tapped(Recorder):
 def test_the_notifier_connects_at_start_before_any_inbox_change(machine, monkeypatch):
     built = []
     monkeypatch.setattr(notify, "connect", lambda loaded, log=print, **wiring: built.append(Tapped()) or built[-1])
-    found = machine.daemon()
+    found = machine.core()
     found.connect_notifier()                               # what the daemon does when it starts, before the first tick
     assert built[0].calls == ["taps", "set_menu"]
     found.inbox_changed = True
@@ -224,7 +224,7 @@ def test_a_failing_connect_is_logged_and_retried_at_the_next_tick(machine, monke
         return Tapped()
 
     monkeypatch.setattr(notify, "connect", connect)
-    found = machine.daemon()
+    found = machine.core()
     found.log = logged.append
     found.connect_notifier()                               # does not raise
     assert found.notifier is None and any("no network" in text for text in logged)

@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
 
+from vataga.dispatch.adapters.door import Door
 from vataga.dispatch.adapters.serve import Core
 from vataga.dispatch.application.ready import record_event
 from vataga.engine import daemon, run, settings
@@ -29,6 +30,22 @@ class Inline:
 
     def shutdown(self, wait=True):
         pass
+
+
+class QuietDoor(Door):
+    """The core's door without its API server, its watcher thread and its fleet: what a turn does for the owner and for the code."""
+
+    def __init__(self, core):
+        self.core, self.server, self.refused, self.next_look = core, None, None, 0.0
+        front = self.front = daemon.Daemon(core.machine_file, state=core.state, connect=core.connect, load=core.load, clock=core.clock,
+                                           log=core.log, pool=core.pool, checkout=core.checkout)
+        front.awaited, front.started_at = core.flights, core.started_at
+
+    def listen(self):
+        pass
+
+    def close(self):
+        self.front.drop_notifier()
 
 
 def pull(folder, *repositories):
@@ -62,14 +79,18 @@ class CoreDriver:
     #: what a step sets that the core's front reads
     FRONT = ("notifier", "tapped", "inbox_changed", "stats")
 
-    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None, turns=2, cached=False):
+    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None, turns=2, cached=False, checkout=None):
         self.__dict__["_time"] = clock
         connect = _pulled(connect)
         core = Core(machine_file, state=state, connect=connect, step=step, pool=pool or Inline(), log=log, clock=self._now,
-                    load=self._load)
-        front = daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool, load=self._load)
+                    load=self._load, checkout=checkout, door=QuietDoor if checkout else None)
+        front = None if checkout else daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool,
+                                                    load=self._load)
         self.__dict__.update(core=core, front=front, turns=turns)
         core.start()
+        if checkout:        # the checkout the core runs is moved by its door, so the front is the door's
+            core.door = QuietDoor(core)
+            self.__dict__["front"] = front = core.door.front
         # a step definition changes the world and asks at once: the sources are read directly, by engines connected anew
         if not cached:      # `cached`: the case is about what the core's cache of the sources tells it
             core.intake, core.cache = None, {}
@@ -84,11 +105,20 @@ class CoreDriver:
         import time
         return self._time() if self._time else time.time()
 
+    @property
+    def exit_code(self):
+        """What the core exits with, or what its door has asked it to exit with."""
+        return self.core.exit_code or self.front.exit_code
+
     def __getattr__(self, name):
         return getattr(self.front, name)
 
     def __setattr__(self, name, value):
-        if name == "clock":
+        if name == "log":
+            self.core.log = self.front.log = value
+        elif name == "close_refusal":
+            self.front.close_refusal = value
+        elif name == "clock":
             self.__dict__["_time"] = value
         elif name == "now" or name in self.FRONT:
             setattr(self.front, name, value)
@@ -117,9 +147,10 @@ class CoreDriver:
             self.core.run_passes(self._now())      # what is due is read before the turn takes what it found, as the loop's poll was
         for _ in range(self.turns):
             self.core.tick()
-        self.front.connect_notifier()       # as the core's door does at each turn
-        self.front.inbox_changed = True      # its watcher of the journals says so
-        self.front.notify_owner()
+        if self.core.door is None:          # a door of its own does these in the core's turn
+            self.front.connect_notifier()       # as the core's door does at each turn
+            self.front.inbox_changed = True      # its watcher of the journals says so
+            self.front.notify_owner()
 
     def step_once(self, reference):
         """The task is ready: the core takes it, runs one step and applies its outcome, which is returned."""
@@ -147,13 +178,13 @@ class CoreDriver:
         self.core.shutdown()
 
 
-def over_machine(machine, turns=2, cached=False):
+def over_machine(machine, turns=2, cached=False, **options):
     """The core over a `tests.engine.test_daemon.Machine`: its settings, its fakes and its clock; `turns` of the core each `tick`."""
     from tests.engine.test_daemon import REPOSITORY
     pull(machine.root, REPOSITORY)
     machine.agent.home = lambda handle: machine.root / "runs" / handle      # the core marks a run's folder; this fake keeps none
     return CoreDriver(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, clock=lambda: machine.time,
-                      now=lambda: machine.clock_now, turns=turns, cached=cached)
+                      now=lambda: machine.clock_now, turns=turns, cached=cached, **options)
 
 
 def close_all():

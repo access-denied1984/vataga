@@ -58,6 +58,9 @@ class Inline:
 class Held:
     """A pool that keeps each step running until the test lets it end."""
 
+    def shutdown(self, wait=True):
+        pass
+
     def __init__(self):
         self.waiting = []
 
@@ -71,6 +74,15 @@ class Held:
         waiting, self.waiting = self.waiting, []
         for future, function, args in waiting:
             future.set_result(function(*args))
+
+
+class HeldSteps(Held):
+    """`Held` for the core, which runs its passes and its jobs on the pool too: only the steps and the chat flushes are kept running."""
+
+    def submit(self, function, *args):
+        if getattr(function, "__func__", None) is Machine.step or function is chat.flush:
+            return super().submit(function, *args)
+        return Inline().submit(function, *args)
 
 
 class FakeCheckout:
@@ -180,6 +192,7 @@ class Machine:
         self.machine = root / "machine.toml"
         self.machine.write_text("")
         self.engine_file = root / "engine.toml"
+        self.pulled = False
         self.set(engine_toml)
         self.tracker, self.agent, self.host, self.git = FakeTracker(), FakeAgent(), FakeHost(), FakeGit()
         self.calls, self.time = [], 1000.0
@@ -189,7 +202,8 @@ class Machine:
         self.engines = []                       # the engine each step was given
 
     def set(self, text):
-        self.engine_file.write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:acme/demo"\n' + text)
+        core = 'core = "pull"\n' if self.pulled else ""     # a core over the machine keeps the repository through every rewrite
+        self.engine_file.write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\n{core}engine = "new"\ntracker = "github:acme/demo"\n' + text)
         stamp = os.stat(self.engine_file).st_mtime_ns + 10 ** 9      # a rewrite within one clock tick still shows
         os.utime(self.engine_file, ns=(stamp, stamp))
 
@@ -228,10 +242,11 @@ class Machine:
                               clock=lambda: self.time, now=lambda: self.clock_now, log=lambda text: None, **options)
         return found
 
-    def core(self, cached=False):
+    def core(self, cached=False, **options):
         """The core over this machine; one `tick` is one turn of it, as one `tick` of `daemon()` was one of the loop."""
         from tests.product.core_driver import over_machine
-        return over_machine(self, turns=1, cached=cached)
+        self.pulled = True
+        return over_machine(self, turns=1, cached=cached, **options)
 
     def journal(self, number):
         return Journal(REPOSITORY, number, self.state)
@@ -2567,6 +2582,14 @@ def on_ref(machine, remote, ref="release", **options):
     machine.set(remote.settings(ref))
     if not remote.runtime.exists():
         remote.clone()
+    return machine.core(checkout=daemon.Checkout(remote.runtime / "vataga"), **options)
+
+
+def daemon_on_ref(machine, remote, ref="release", **options):
+    """`on_ref` with the daemon's loop, for the cases not yet run on the core."""
+    machine.set(remote.settings(ref))
+    if not remote.runtime.exists():
+        remote.clone()
     return machine.daemon(**options)
 
 
@@ -2580,15 +2603,17 @@ def notices(machine):
 
 
 def test_base_move_does_not_restart_with_code_ref(machine, remote):
+    machine.tracker.add(1)
     found = on_ref(machine, remote)
     found.tick()
     remote.push("main")
     later(machine, found)
+    assert machine.calls == [1]                                     # the core does turn
     assert found.exit_code is None and remote.head() == remote.first and not notices(machine)
 
 
 def test_ref_move_restarts_after_running_steps(machine, remote):
-    pool = Held()
+    pool = HeldSteps()
     found = on_ref(machine, remote, pool=pool)
     machine.tracker.add(1)
     machine.tracker.add(2)
@@ -2597,6 +2622,7 @@ def test_ref_move_restarts_after_running_steps(machine, remote):
     later(machine, found)
     assert found.exit_code is None and remote.head() == remote.first     # the step runs
     pool.release()
+    found.tick()                                                         # the step is recorded
     found.tick()                                                         # the agent it started is not waited for
     assert found.exit_code == daemon.RESTART_CODE and remote.head() == moved and 2 not in machine.calls
 
@@ -2624,7 +2650,7 @@ def test_missing_ref_keeps_commit_with_one_notice(machine, remote):
     assert found.exit_code is None and remote.head() == remote.first and machine.calls == [1]
     assert [e["asked"] for e in notices(machine)] == [daemon.NOT_UPDATED]
     assert "nowhere" in notices(machine)[0]["reason"] and "no branch or tag" in notices(machine)[0]["reason"]
-    again = machine.daemon()                                            # a restart does not repeat the open notice
+    again = on_ref(machine, remote, "nowhere")                            # a restart does not repeat the open notice
     again.tick()
     assert len(notices(machine)) == 1
     machine.set(remote.settings("release"))                             # the ref is right again: the notice is closed
@@ -2698,7 +2724,7 @@ def test_update_ignores_a_surviving_live_check(machine, remote, tmp_path):
 
 
 def test_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
-    pool = Held()
+    pool = HeldSteps()
     machine.tracker.add(1)
     found = on_ref(machine, remote, pool=pool)
     found.tick()
@@ -2715,7 +2741,7 @@ def test_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
 
 
 def test_hub_update_exits_after_update_wait_with_a_step_in_flight(machine, remote):
-    pool = Held()
+    pool = HeldSteps()
     machine.tracker.add(1)
     found = on_ref(machine, remote, pool=pool)
     found.tick()
@@ -2730,7 +2756,7 @@ def test_hub_update_exits_after_update_wait_with_a_step_in_flight(machine, remot
 
 
 def test_update_deadline_stays_at_first_move_when_head_moves_again(machine, remote):
-    pool = Held()
+    pool = HeldSteps()
     machine.tracker.add(1)
     found = on_ref(machine, remote, pool=pool)
     found.tick()
@@ -2747,7 +2773,7 @@ def test_update_deadline_stays_at_first_move_when_head_moves_again(machine, remo
 
 
 def test_canceled_ref_update_does_not_expire_fleet_update(machine, remote):
-    pool = Held()
+    pool = HeldSteps()
     machine.tracker.add(1)
     found = on_ref(machine, remote, pool=pool)
     found.tick()
@@ -2763,7 +2789,7 @@ def test_canceled_ref_update_does_not_expire_fleet_update(machine, remote):
 def test_serve_wakes_at_update_deadline_and_does_not_sleep_after_exit(machine, remote, monkeypatch):
     pool = Held()
     machine.tracker.add(1)
-    found = on_ref(machine, remote, pool=pool)
+    found = daemon_on_ref(machine, remote, pool=pool)
     found.tick()
     moved = remote.push("release")
     found.look_at_code()
@@ -2791,11 +2817,11 @@ def test_serve_wakes_at_update_deadline_and_does_not_sleep_after_exit(machine, r
 
 
 def test_update_wait_is_a_setting(machine, remote):
-    pool = Held()
+    pool = HeldSteps()
     machine.tracker.add(1)
     machine.set(remote.settings().replace("[queue]", "update_wait = 0\n[queue]"))
     remote.clone()
-    found = machine.daemon(pool=pool)
+    found = machine.core(checkout=daemon.Checkout(remote.runtime / "vataga"), pool=pool)
     found.tick()
     moved = remote.push("release")
     later(machine, found)
@@ -2896,7 +2922,7 @@ def test_turning_the_restart_off_releases_a_due_update(machine, remote):
     remote.clone()
     machine.tracker.add(1)
     machine.tracker.add(2)
-    pool = Held()
+    pool = HeldSteps()
     found = on_ref(machine, remote, pool=pool)
     found.tick()                                         # the step of one task is in flight: the update waits for it
     remote.push("release")
@@ -2912,7 +2938,7 @@ def test_turning_the_restart_off_releases_a_due_update(machine, remote):
 def test_a_remote_lost_during_the_update_is_tried_again_at_the_next_poll(machine, remote, tmp_path):
     remote.clone()
     machine.tracker.add(1)
-    pool = Held()
+    pool = HeldSteps()
     found = on_ref(machine, remote, pool=pool)
     found.tick()                                                 # the step in flight keeps the update due
     moved = remote.push("release")
@@ -2960,7 +2986,7 @@ def test_a_failed_fetch_is_one_notice_and_dispatch_goes_on(machine, remote):
 def test_an_error_after_the_update_releases_the_chat_gate(machine, remote, monkeypatch):
     remote.clone()
     moved = remote.push("release")
-    found = on_ref(machine, remote)
+    found = daemon_on_ref(machine, remote)
 
     def broken(*args):
         raise OSError("disk full")
@@ -2978,7 +3004,7 @@ def test_an_error_after_the_update_releases_the_chat_gate(machine, remote, monke
 def test_a_chat_message_queued_during_a_failed_update_is_sent_when_it_ends(machine, remote, monkeypatch, error):
     remote.clone()
     remote.push("release")
-    found = on_ref(machine, remote)
+    found = daemon_on_ref(machine, remote)
     sent, queued = [], []
     monkeypatch.setattr(chat, "turn", lambda *args, **options: sent.append(args) or ("hello", None))
     monkeypatch.setattr(inbox, "chat_target", lambda *args: ("model", "session", None))
@@ -3004,6 +3030,9 @@ def test_a_chat_message_queued_during_a_failed_update_is_sent_when_it_ends(machi
 
 class Deferred:
     """A pool that keeps the work until the test runs it: a chat flush in flight."""
+
+    def shutdown(self, wait=True):
+        pass
 
     def __init__(self):
         self.waiting = []
@@ -3144,7 +3173,7 @@ def test_chat_messages_held_at_start_are_sent_when_the_update_ends_without_a_res
     remote.clone()
     machine.tracker.add(1)
     pool = Held()
-    found = on_ref(machine, remote, pool=pool)
+    found = daemon_on_ref(machine, remote, pool=pool)
     found.tick()                                         # a step in flight: the update is due at start and stays due
     remote.push("release")
     if ending == "failed":

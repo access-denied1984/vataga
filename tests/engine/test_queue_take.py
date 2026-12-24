@@ -185,6 +185,17 @@ def test_back_to_status_a_named_card_without_the_label_is_not_started(machine):
     assert machine.calls == [1]
 
 
+def test_a_task_still_queued_after_a_settings_change_starts_when_a_slot_frees(machine):
+    machine.set(queue_toml("status", parallel=1))
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found = machine.core()
+    found.tick()                                    # task 1 takes the slot, task 2 waits for it
+    machine.set(queue_toml("status", parallel=2))
+    tick(machine, found)
+    assert machine.calls[:1] == [1] and 2 in machine.calls
+
+
 def test_nothing_unnamed_starts_while_the_queue_cannot_be_read_after_a_change(machine):
     machine.set(queue_toml(parallel=1))
     machine.tracker.add(1)

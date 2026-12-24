@@ -89,7 +89,7 @@ def titled_rows(machine, listed=None, node=None):
     tasks = {} if listed is None else {f"{REPOSITORY}#7": store.Listed(listed, (), "", "", "")}
     queues = {} if node is None else {REPOSITORY: store.QueueTree((7,), {7: store.Node(7, node, "open", (), "", 0, 0, ())}, 0)}
     store.save(machine.state, store.Stored(tasks=tasks, queues=queues))
-    found = machine.daemon()
+    found = machine.core()
     return daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())
 
 
@@ -349,7 +349,7 @@ def test_an_owner_stopped_open_task_stays_a_row_that_shows_ended(machine):
 
 def test_a_restarted_owner_stopped_task_is_a_row_again(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     stopped_by_owner(machine, 1)
     machine.journal(1).append({"restart": True, "source": "owner"})

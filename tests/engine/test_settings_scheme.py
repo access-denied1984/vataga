@@ -111,7 +111,7 @@ def test_both_formats_in_one_workflow_are_refused(home):
 def test_a_reload_with_a_broken_scheme_of_the_machine_keeps_the_old_settings(machine):
     machine.set(SCHEME)
     logs = []
-    found = machine.daemon()
+    found = machine.core()
     found.log = logs.append
     before = found.loaded
     machine.set(SCHEME.replace('to = "done"\nwhen = "result == \'go\'"', 'to = "nowhere"\nwhen = "result == \'go\'"'))

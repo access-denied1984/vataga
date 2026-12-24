@@ -25,7 +25,7 @@ def machine(tmp_path, monkeypatch):
 def serve(machine):
     store.save_machine(machine.state, store.Machine("alpha", "synthetic-alpha", store.now_text(), store.now_text(), hub=True))
     store.save_machine(machine.state, store.Machine("beta", "synthetic-beta", store.now_text(), store.now_text()))
-    daemon = machine.daemon()
+    daemon = machine.core()
     daemon.fleet.start(daemon)
     found = api.Server(daemon, daemon.loaded, ports=(0, 0))
     start_hub(found)

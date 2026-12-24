@@ -408,7 +408,21 @@ class Core:
             self.watch_all()
         for repository in sorted(self.pulled - added):
             events.record_event(self.store, "settings", repository, None, {}, now)
+        self.wait_for_the_queue()
         self.log("core: the settings changed: every task is ready")
+
+    def wait_for_the_queue(self):
+        """A task not begun was ready by what the old settings listed: it waits until a pass under the new ones lists it. A runner makes no
+        pass, so its tasks are its hub's to choose."""
+        if self.remote:
+            return
+        for item in self.store.ready():
+            if item.repository not in self.pulled or self.begun(item.reference):
+                continue
+            with self.store.transaction() as tx:
+                tx.drop_ready(item.reference)
+            self.versions[item.reference] = None        # no version of a source equals it: listed again, it counts as changed
+            self.next_pass[item.repository] = self.busy_until.get(item.repository, 0.0)
 
     def take_back(self, repository):
         """The daemon serves the repository again from its journal: no lease of it is held, no run is marked as the core's."""
