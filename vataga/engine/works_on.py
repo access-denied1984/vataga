@@ -15,6 +15,7 @@ from .flow import tagged
 from .journal import Journal, state_root
 from .ports import Facts, IncompleteRead, read_facts
 from .refs import Ref, enabled, of_name
+from .rounds import restart_cut
 from .settings import EVERYONE, machine_name
 from .vocabulary import TOUCHED
 
@@ -63,8 +64,9 @@ class Found(list):
 # ---- the task
 
 def journalled_target(flow, entries):
-    """The target the node tagged `target_journal` journalled for this task (`data.target` of its latest `ok`), else None."""
-    return next(((e.get("data") or {}).get("target") for e in reversed(tagged(flow, entries, "target_journal", "ok"))
+    """The target the node tagged `target_journal` journalled for this task since the owner's last restart (`data.target` of its latest `ok`),
+    else None: a restarted task takes the target the settings name now, also when it keeps its branch."""
+    return next(((e.get("data") or {}).get("target") for e in reversed(tagged(flow, entries[restart_cut(entries):], "target_journal", "ok"))
                  if (e.get("data") or {}).get("target")), None)
 
 
