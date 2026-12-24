@@ -62,10 +62,10 @@ class CoreDriver:
     #: what a step sets that the core's front reads
     FRONT = ("notifier", "tapped", "inbox_changed", "stats")
 
-    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None):
+    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None):
         self.__dict__["_time"] = clock
         connect = _pulled(connect)
-        core = Core(machine_file, state=state, connect=connect, step=step, pool=Inline(), log=log, clock=self._now,
+        core = Core(machine_file, state=state, connect=connect, step=step, pool=pool or Inline(), log=log, clock=self._now,
                     load=self._load)
         front = daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool, load=self._load)
         self.__dict__.update(core=core, front=front)
