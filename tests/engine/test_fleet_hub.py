@@ -174,7 +174,7 @@ def test_the_task_and_queue_rows_show_the_last_hold_reason(machine):
 
 # a runner's managed provider: the hub offers its model by the runner's own verdict (C14)
 
-BOX = '[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n[roles.worker]\nmodels = ["box:q"]\n'
+BOX = '[providers.box]\nagent = "hermes"\nkind = "local"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/m/q.gguf"\nwindow = 4096\n[roles.worker]\nmodels = ["box:q"]\n'
 
 
 def managed_caps(**fields):

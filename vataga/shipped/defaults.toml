@@ -269,6 +269,7 @@ retry_after = 600                # seconds after a failed start before the next 
 orphan_after = 900               # seconds after which a model server whose engine process is gone is stopped
 check_timeout = 5                # seconds a runtime's check may take
 min_memory = 0                   # bytes of available memory a managed runtime needs before it starts the model; 0: not checked
+endpoint = false                 # `external` runtime: the agent reaches the model at `url` through its adapter's own API (a managed one always does)
 
 [models]
 banned = []                      # provider:model never used

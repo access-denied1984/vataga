@@ -10,8 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class FakeResponses:
-    def __init__(self, steps=(), repeat_last_text="done"):
+    def __init__(self, steps=(), repeat_last_text="done", key=None):
         self.steps, self.requests, self.fallback = list(steps), [], repeat_last_text
+        self.key, self.auth = key, []      # with a `key`, a request without `Bearer <key>` is answered 401; `auth` keeps every header seen
         self._count, self._lock = itertools.count(1), threading.Lock()
         outer = self
 
@@ -24,6 +25,14 @@ class FakeResponses:
                 self.end_headers()
 
             def do_POST(self):
+                outer.auth.append(self.headers.get("authorization"))
+                if outer.key is not None and self.headers.get("authorization") != f"Bearer {outer.key}":
+                    self.rfile.read(int(self.headers.get("content-length", 0)))
+                    self.send_response(401)
+                    self.send_header("content-type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error": {"message": "invalid api key", "type": "invalid_request_error"}}')
+                    return
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
                 with outer._lock:
                     outer.requests.append(body)

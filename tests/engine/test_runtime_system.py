@@ -102,7 +102,7 @@ def load(tmp_path, extra="", provider_extra="", command=True):
     program = tmp_path / "server"
     program.write_text("#!/bin/sh\n")
     program.chmod(0o755)
-    text = (f'[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{model}"\nwindow = 1000\nport = 8123\n'
+    text = (f'[providers.box]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{model}"\nwindow = 1000\nport = 8123\n'
             + (f'command = "{program} --port {{port}} --model {{model_path}} --alias {{model_id}} --ctx-size {{context}}"\n' if command else "")
             + provider_extra + '[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n' + extra)
     return settings.load(None, tmp_path / "machine.toml", text, shipped=shipped.DIR)
@@ -225,7 +225,7 @@ def test_guard_off_by_default_for_memory(tmp_path, machine):
 
 def test_port_zero_picks_free_and_records(tmp_path, machine):
     load(tmp_path)                    # makes the model file and the program
-    zero = settings.load(None, tmp_path / "machine.toml", f'[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{tmp_path / "model.gguf"}"\nwindow = 5\n'
+    zero = settings.load(None, tmp_path / "machine.toml", f'[providers.box]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "{tmp_path / "model.gguf"}"\nwindow = 5\n'
                          f'command = "{tmp_path / "server"} {{port}}"\n[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
     result = system.System().ensure(zero, "box", tmp_path / "state", later())
     port = int(result.url.rsplit(":", 1)[1])
@@ -269,7 +269,7 @@ def test_ensure_fails_when_unit_does_not_start(tmp_path, machine):
 
 def test_settings_system_needs_and_refuses(tmp_path):
     with pytest.raises(settings.SettingsError, match="window"):
-        settings.load(None, tmp_path / "m.toml", '[providers.b]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "x"\n[roles.worker]\nmodels = ["b:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
+        settings.load(None, tmp_path / "m.toml", '[providers.b]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "x"\n[roles.worker]\nmodels = ["b:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
     with pytest.raises(settings.SettingsError, match="url"):
         load(tmp_path, provider_extra='url = "http://x/v1"\n')
     with pytest.raises(settings.SettingsError, match="gtt_max"):
@@ -321,7 +321,7 @@ def test_server_argv_expands_home_in_model_path(tmp_path, monkeypatch):
     (tmp_path / "m.gguf").write_text("x")
     loaded = load(tmp_path, provider_extra="")
     text = (tmp_path / "machine.toml")
-    loaded = settings.load(None, text, f'[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "~/m.gguf"\nwindow = 1000\nport = 8123\ncommand = "{tmp_path / "server"} --model {{model_path}}"\n[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
+    loaded = settings.load(None, text, f'[providers.box]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "~/m.gguf"\nwindow = 1000\nport = 8123\ncommand = "{tmp_path / "server"} --model {{model_path}}"\n[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n', shipped=shipped.DIR)
     assert system._server_argv(loaded, "box", 8123)[-1] == str(tmp_path / "m.gguf")
 
 

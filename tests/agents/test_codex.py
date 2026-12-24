@@ -50,7 +50,7 @@ class Run:
         self.home.mkdir(exist_ok=True)
         monkeypatch.setenv("FAKE_CASE", str(tmp_path / "case.jsonl"))
         monkeypatch.setenv("FAKE_LOG", str(self.log))
-        monkeypatch.setenv("FAKE_ENV", "VATAGA_ENDPOINT_KEY,TMPDIR,PYTHONPATH,A")
+        monkeypatch.setenv("FAKE_ENV", "VATAGA_MODEL_KEY,TMPDIR,PYTHONPATH,A")
         entries_h = (protocol.HookEntry("h", "before_tool", matcher, hook, 10),) if hook else ()
         client = more.pop("client", {})
         (tmp_path / "work").mkdir(exist_ok=True)
@@ -282,12 +282,57 @@ def test_secret_masked_in_events(tmp_path, monkeypatch):
     assert "synthetic-endpoint-key" not in text and "tok-9" not in text and "leak ***" in text
     # the key travels in the server's environment, never on its command line or in the thread's config
     argv_line = run.lines[0]
-    assert argv_line["env"]["VATAGA_ENDPOINT_KEY"] == "synthetic-endpoint-key" and "synthetic-endpoint-key" not in json.dumps(argv_line["argv"])
+    assert argv_line["env"]["VATAGA_MODEL_KEY"] == "synthetic-endpoint-key" and "synthetic-endpoint-key" not in json.dumps(argv_line["argv"])
     config = run.sent("thread/start")[0]["params"]["config"]
-    assert config["model_providers"]["vataga"] == {"name": "vataga", "base_url": "http://x/v1", "wire_api": "responses", "env_key": "VATAGA_ENDPOINT_KEY"}
+    assert config["model_providers"]["vataga"] == {"name": "vataga", "base_url": "http://x/v1", "wire_api": "responses", "env_key": "VATAGA_MODEL_KEY"}
     assert "synthetic-endpoint-key" not in json.dumps(run.seen)
     assert argv_line["env"]["A"] == "b" and argv_line["env"]["TMPDIR"] == run.spec.tmpdir
     assert as_given(argv_line["env"])["PYTHONPATH"] == str(Path(vataga.__file__).resolve().parent.parent)
+
+
+def test_codex_model_provider_env_key(tmp_path, monkeypatch):
+    key = tmp_path / "key"
+    key.write_text("synthetic-endpoint-key\n")
+    run = Run(tmp_path, monkeypatch, "final", endpoint=protocol.Endpoint("http://x/v1", str(key)))
+    [params] = [m["params"] for m in run.sent("thread/start")]
+    assert params["modelProvider"] == "vataga"
+    assert params["config"]["model_providers"] == {"vataga": {"name": "vataga", "base_url": "http://x/v1", "wire_api": "responses", "env_key": "VATAGA_MODEL_KEY"}}
+    assert "synthetic-endpoint-key" not in json.dumps(run.seen) and run.lines[0]["env"]["VATAGA_MODEL_KEY"] == "synthetic-endpoint-key"
+
+
+def test_codex_no_key_file_sets_no_env_key(tmp_path, monkeypatch):
+    run = Run(tmp_path, monkeypatch, "final", endpoint=protocol.Endpoint("http://x/v1", None))
+    provider = run.sent("thread/start")[0]["params"]["config"]["model_providers"]["vataga"]
+    assert "env_key" not in provider and run.lines[0]["env"]["VATAGA_MODEL_KEY"] is None
+
+
+def test_codex_resume_keeps_provider(tmp_path, monkeypatch):
+    key = tmp_path / "key"
+    key.write_text("synthetic-endpoint-key\n")
+    run = Run(tmp_path, monkeypatch, "resume", hook="deny_exit_2", resume=session_of("resume"), permission="read",
+              endpoint=protocol.Endpoint("http://x/v1", str(key)))
+    [resumed] = [m["params"] for m in run.sent("thread/resume")]
+    assert resumed["modelProvider"] == "vataga" and resumed["config"]["model_providers"]["vataga"]["env_key"] == "VATAGA_MODEL_KEY"
+    assert run.lines[0]["env"]["VATAGA_MODEL_KEY"] == "synthetic-endpoint-key"
+
+
+def test_codex_endpoint_key_change_read_at_next_start(tmp_path, monkeypatch):
+    key = tmp_path / "key"
+    key.write_text("first-key\n")
+    endpoint = protocol.Endpoint("http://x/v1", str(key))
+    assert Run(tmp_path, monkeypatch, "final", endpoint=endpoint).lines[0]["env"]["VATAGA_MODEL_KEY"] == "first-key"
+    key.write_text("second-key\n")
+    assert Run(tmp_path, monkeypatch, "final", endpoint=endpoint).lines[0]["env"]["VATAGA_MODEL_KEY"] == "second-key"
+
+
+def test_codex_key_nowhere_but_the_server_environment(tmp_path, monkeypatch):
+    key = tmp_path / "key"
+    key.write_text("synthetic-endpoint-key\n")
+    run = Run(tmp_path, monkeypatch, "final", endpoint=protocol.Endpoint("http://x/v1", str(key)))
+    files = [path for path in run.home.rglob("*") if path.is_file()]
+    assert files        # the run's own files: events, the hooks' socket data
+    assert not [path for path in files if "synthetic-endpoint-key" in path.read_text(errors="replace")]
+    assert "synthetic-endpoint-key" not in json.dumps(run.lines[0]["argv"])
 
 
 def test_chat_kind_no_validation(tmp_path, monkeypatch):

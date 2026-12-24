@@ -55,6 +55,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..agents.protocol import Endpoint
 from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures, needs as need_cases
 from ..findings.application import repair as repairs
@@ -2476,8 +2477,13 @@ def seconds(moment):
     return moment.timestamp() if hasattr(moment, "timestamp") else float(moment)
 
 
+KEYED_LOCAL_REASON = "a keyed local model cannot be reached inside the isolation boundary"
+
+
 def capability_lacks(ctx, role=None, models=None, writes=None):
-    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
+    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter> cannot reach a model by address` for a model
+    on an endpoint provider (`agents.endpoint_of`) when its client cannot, `a keyed local model cannot be reached inside the isolation
+    boundary` (C8) for one with a `key_file` when the run must be isolated, `<adapter>
     cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
     isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`).
     None itself when the role's list has no model, so `choose` is given nothing to ask. `describe` is read inside the closure.
@@ -2497,6 +2503,12 @@ def capability_lacks(ctx, role=None, models=None, writes=None):
         if isinstance(found, str):
             return f"{name} is not usable: {found}"
         capabilities = found["capabilities"]
+        provider = model.partition(":")[0]
+        if agents.endpoint_of(loaded, provider):
+            if not capabilities.get("endpoint", False):
+                return f"{name} cannot reach a model by address"
+            if isolated(ctx) and loaded.value(f"providers.{provider}.key_file"):
+                return KEYED_LOCAL_REASON
         if getattr(ctx, "tools", ()) and not capabilities.get("mcp", False):
             return f"no tool {ctx.tools[0]}"
         events = capabilities.get("events", [])
@@ -2817,6 +2829,8 @@ def role_run(ctx, step):
     root = ctx.engine.state if ctx.engine.state is not None else state_root()
     provider = ctx.model.partition(":")[0]
     managed = runtimes.managed(ctx.loaded, provider)
+    if not managed:
+        ctx.endpoint = external_endpoint(ctx, provider)
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
@@ -2855,9 +2869,10 @@ def role_run(ctx, step):
             ctx.journal.append(entry)
             model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
         try:
+            endpoint = Endpoint(ctx.endpoint["url"], agents.key_file_of(ctx.loaded, provider)) if ctx.endpoint else None
             again = resumes(ctx, step)
             spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, again[1] if again else prompt, entry["effort"], ctx.tools,
-                                  resume=again[0] if again else None, question=answer_check.asked(ctx))
+                                  resume=again[0] if again else None, question=answer_check.asked(ctx), endpoint=endpoint)
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error), "failure": CLIENT})
@@ -2889,6 +2904,13 @@ def start_model(ctx, root, provider):
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
     ctx.endpoint = {"url": found.url, "model": found.model}
     return None
+
+
+def external_endpoint(ctx, provider):
+    """`ctx.endpoint` of an `external` provider with `endpoint = true`: its own `url` and the model's name (None for any other provider)."""
+    if not agents.endpoint_of(ctx.loaded, provider):
+        return None
+    return {"url": ctx.loaded.value(f"providers.{provider}.url", ""), "model": ctx.model.partition(":")[2]}
 
 
 def answered(data, snapshot):

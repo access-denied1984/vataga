@@ -1312,6 +1312,28 @@ check|ensure|unload <provider>`.
 
 All are the machine's own keys, so a runner's machine file may set them.
 
+### How the agent reaches the model
+
+A provider is an *endpoint provider* when its runtime is managed, or when it is `external` with `endpoint = true`. A role on its model
+reaches it through its adapter's own API, with the provider's address and key: the run's `RunSpec.endpoint` holds `url` (a managed
+provider's server URL; an `external` provider's `url`) and `key_file` (`providers.<p>.key_file`, `~` expanded; none when it is unset).
+The adapter reads the key from that file at each start, so a changed key is used from the next start on, and masks it in everything it
+writes. The key is never on a command line, in `run.json`, the events, the outcome or the journal:
+
+- Hermes: the session is created with `base_url` and `api_key` (a resume gives the key again). Its profile is `agents.hermes.profiles.<p>`
+  when set, else Hermes's default profile; no profile is made for a provider and no key is written into a profile.
+- Codex: `thread/start` and `thread/resume` carry `modelProvider = "vataga"` and `config.model_providers.vataga` (`base_url`,
+  `wire_api`, and `env_key = "VATAGA_MODEL_KEY"` for a keyed provider); the key is in the app-server's environment only.
+- Claude cannot reach a model by address: the choice closes such a model with `claude cannot reach a model by address`, and the role takes
+  its next model.
+
+A run that must be inside the isolation boundary never sees a key: the choice closes a keyed endpoint model, managed or `external`, with
+`a keyed local model cannot be reached inside the isolation boundary`, and the role takes its next model. An endpoint model without
+`key_file` is open to it. The content of `key_file` is among the protected credential values the boundary checks launches against.
+
+| Key | Type | Shipped | Meaning |
+|---|---|---|---|
+| `provider_defaults.endpoint` / `providers.<p>.endpoint` | bool | `false` | `external` runtime: the agent reaches the model at `url` and `key_file` through its adapter's own API. A managed provider always does. |
 ## `providers.<p>.deny_terms`
 
 Bool, shipped `true` (`provider_defaults.deny_terms`, which is the machine's own). A role run for a repository with
