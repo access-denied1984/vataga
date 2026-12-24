@@ -69,7 +69,6 @@ import tarfile
 import tempfile
 import threading
 import time
-import traceback
 import zlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -90,7 +89,7 @@ from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
 from .rounds import begun, last_ended, stopped_round
-from .writes import held, ledger, verify
+from .writes import gate, held, ledger, verify
 from . import fleet as fleet_
 from . import entries as entries_module
 from . import holds as holds_
@@ -524,16 +523,6 @@ def close_newer(engine):
         if repository == engine.repository and chat.newer_in(engine, chat.outbox_named(engine, name)):
             return
     notices.append(inbox.closing_step(ask, "daemon", "taken over"))
-
-
-def error_place(error):
-    """`<type>:<module>.<function>` of where the engine met `error`: its innermost frame outside the adapters (else every failed git command
-    would be one place), else its innermost one; "" when no frame is the engine's."""
-    root = str(Path(__file__).resolve().parents[1])
-    frames = [(Path(f.f_code.co_filename), f.f_code.co_name) for f, _ in traceback.walk_tb(error.__traceback__)
-              if f.f_code.co_filename.startswith(root)]
-    own = [frame for frame in frames if "adapters" not in frame[0].parts] or frames
-    return f"{type(error).__name__}:{own[-1][0].stem}.{own[-1][1]}" if own else ""
 
 
 class RepairNotices:
@@ -1418,17 +1407,40 @@ class Daemon:
             # a listed entry that did not change is not read further (while it waits for no checks and no blocker, which the list does not show)
             listed = reference in marked and known.facts is not None and known.facts.checks != "pending" and not known.held
             waits = self.waits_in_tree(repository, engine, known)
+            if failed_steps.unread(self.journal(engine, known.ref).read()):
+                # its step reads the facts, when it is due: the poll does not count a second read beside it. A wait with no due time
+                # (a busy lock) is woken by nothing else
+                if not known.retry or known.retry_at is None and not gave_up(self.journal(engine, known.ref).read()):
+                    self.wake(reference, "facts not read")
+                continue
             resting = unchanged and (known.quiet or listed) or waits
             if known.rested and not waits:
                 self.wake(reference, "unblocked in the queue")      # freed by a close the engine did not make: the first read of its facts shows nothing changed
             known.rested = waits
-            if not resting and self.changed(engine, known):
+            try:
+                moved = not resting and self.changed(engine, known)
+            except (gate.WriteHeld, gate.WriteRefused):
+                raise
+            except Exception as error:
+                if not run.counts_unread(error):
+                    raise
+                self.read_failed(reference, known, error)
+                continue
+            if moved:
                 self.wake(reference, "changed on the host")
             elif known.retry and known.retry_at is not None:
                 continue            # a failure: `try_again` wakes it at its own time
             elif known.retry and not gave_up(self.journal(engine, known.ref).read()):
                 self.wake(reference, "tried again")
             known.retry = False
+
+    def read_failed(self, reference, known, error):
+        """The poll could not read the facts of the task: its step is tried again later, so they are not read again at once."""
+        self.log(f"engine: {reference}: the facts cannot be read: {error!r}")
+        known.read_at = self.clock()
+        if self.woken.get(reference) != "inbox answer":      # the owner's answer is stepped at once
+            self.woken.pop(reference, None)
+        self.retry_later(known)
 
     def try_again(self, now):
         """Wake the tasks whose failed step is due (`retry_at`), whenever their repository is polled: with its webhook on that is rare. Not
@@ -1628,7 +1640,7 @@ class Daemon:
     def changed(self, engine, known):
         """Whether the facts of the task differ from the last poll's; the first read changes nothing."""
         entries = self.journal(engine, known.ref).read()
-        facts = run.read(engine, known.ref, entries)
+        facts = run.read_counted(engine, known.ref, self.journal(engine, known.ref), entries)
         fingerprint = (run.works_on_of(engine, known.ref).fingerprint(facts), run.workflow_of(engine, known.ref).wakes(facts))
         before, known.fingerprint = known.fingerprint, fingerprint
         known.read_at = self.clock()
@@ -2386,7 +2398,7 @@ class Daemon:
             else:
                 journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
                                 **({"engine": self.started_at} if self.started_at else {}),
-                                **({"place": place} if (place := error_place(error)) else {})})
+                                **({"place": place} if (place := run.error_place(error)) else {})})
                 self.fail(reference, node, repr(error))
         else:
             self.retry_later(known)     # before any step began (a read failed)
@@ -2862,10 +2874,12 @@ def step_of(engine, ref, entries, facts=None, journal=None):
     asked = inbox.open_ask(entries)
     if inbox.held(asked):
         return f"asks: {asked['asked']}"
-    facts = facts or run.read(engine, ref, entries)
     flow = run.flow_of(engine, ref, entries, journal)
     if isinstance(flow, run.Outcome):
         return f"waits: {flow.decision.step}"
+    if facts is None and isinstance(flow, run.SchemeFlow) and (node := run.held_node(engine, entries, flow)) is not None:
+        return f"waits: {node.id}"      # a caller without facts: a held task's may be the ones that cannot be read
+    facts = facts or run.read(engine, ref, entries)
     decision = flow.decisions(facts, entries)[0]
     if isinstance(decision, Step):
         return decision.name

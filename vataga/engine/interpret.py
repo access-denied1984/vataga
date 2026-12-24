@@ -312,26 +312,38 @@ def waits_out_failures(scheme):
 
 
 def held_by_journal(scheme, facts, journal, live):
-    """The wait a `first` interrupt holds the task at, decided from the journal and the facts' `engine_commit` and `now` alone; None
-    when none holds, or when an interrupt before it needs the facts of the task. The owner's Stop and an ended round's own end come first."""
+    """The wait a `first` interrupt holds the task at (`_interrupted_by_journal`), else None."""
+    node, env = _interrupted_by_journal(scheme, facts, journal, live)
+    return node if node and node.kind == "wait" and not _true(node.until or "false", env) else None
+
+
+def asked_by_journal(scheme, facts, journal, live):
+    """The ask a failure leads to when a `first` interrupt that holds now (`_interrupted_by_journal`) leads there, else None."""
+    node, _env = _interrupted_by_journal(scheme, facts, journal, live)
+    return node.id if node and node.id in failure_asks(scheme) else None
+
+
+def _interrupted_by_journal(scheme, facts, journal, live):
+    """`(the node the first `first` interrupt that holds leads to, the scope it was decided in)`, decided from the journal and the facts'
+    `engine_commit` and `now` alone; `(None, None)` when none holds, or when an interrupt before it needs the facts of the task. The owner's
+    Stop and an ended round's own end come first."""
     journal = [x for x in journal if isinstance(x, dict)]
     if stopping_of(journal):
-        return None
+        return None, None
     journal = journal[restart_cut(journal):]
     entries = journal[last_ended(journal) + 1:] if scheme.again_when else journal
     r = replay(scheme, entries, live)
     if r.ended:
-        return None
+        return None, None
     env = Env(facts, r)
     for one in sorted(scheme.interrupts, key=lambda i: (i.order, i.id)):
         if one.phase != "first":
             continue
         if not _read_by(one.when) <= JOURNAL_ALONE:
-            return None
+            return None, None
         if _true(one.when, env):
-            node = scheme.nodes[one.to]
-            return node if node.kind == "wait" and not _true(node.until or "false", env) else None
-    return None
+            return scheme.nodes[one.to], env
+    return None, None
 
 
 def _after(scheme, facts, r, chain, decision):

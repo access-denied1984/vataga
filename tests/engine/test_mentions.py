@@ -96,15 +96,15 @@ def test_a_deleted_mention_ends_its_entry(tmp_path):
     assert run.step(engine, ref).decision == End("task closed")
 
 
-def test_a_failed_read_changes_nothing(tmp_path):
+def test_a_failed_read_waits_and_is_recorded(tmp_path):
     world, agent, engine, ref = world_of(tmp_path)
     engine.tracker.found[ID] = mention()
     run.step(engine, ref)
     before = journal_of(engine, ref).read()
     engine.tracker.failing = True
-    with pytest.raises(Exception, match="read failed"):
-        run.step(engine, ref)
-    assert journal_of(engine, ref).read() == before
+    assert run.step(engine, ref).decision == Wait("facts cannot be read")
+    entries = journal_of(engine, ref).read()
+    assert entries[:-1] == before and entries[-1]["error"] == "facts"
 
 
 def test_seen_ends_the_reference(tmp_path):
