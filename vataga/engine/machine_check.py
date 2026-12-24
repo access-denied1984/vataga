@@ -17,10 +17,12 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from ..common import deny_terms
-from . import agents, cel, describe, isolation, providers, settings, skills, test_runs
+from ..dispatch.application import needs as need_cases
+from . import agents, cel, describe, isolation, model_rules, providers, settings, skills, test_runs
 from .journal import state_root
 
 MIB = 2 ** 20
@@ -163,39 +165,42 @@ def needs(loaded):
     return found
 
 
-def _missing_skills(loaded, repositories, state):
-    """The skills of each role that the agent of its first model does not list."""
+def _missing_skills(loaded, repositories, state, may):
+    """The skills of each role that the agent of one of its models does not list: a step may choose any of them."""
     found, asked = [], set()
-    for merge in repositories.values():
+    for repository, merge in repositories.items():
         port = skills.connect(merge)
         for role in merge.names("roles"):
-            names, models = merge.value(f"roles.{role}.skills", []), merge.value(f"roles.{role}.models", [])
-            if not names or not models:
-                continue
-            adapter = agents.adapter_name(merge, models[0].partition(":")[0])
-            words = agents.client_of(merge, models[0])
-            key = (adapter, tuple(names), tuple(sorted(words.items())))
-            if key in asked:
-                continue
-            asked.add(key)
-            describe.forget(adapter, words)       # the listing kept may be older than a `fix`
-            missing, failed = port.check(adapter, names, words)
-            if missing:
-                found.append(f"the {adapter} agent lacks the skills {', '.join(missing)}" + (f" (listing failed: {failed})" if failed else ""))
+            names = merge.value(f"roles.{role}.skills", [])
+            for model in model_rules.reachable(merge, role) if names else ():
+                adapter = agents.adapter_name(merge, model.partition(":")[0])
+                words = agents.client_of(merge, model)
+                key = (adapter, tuple(names), tuple(sorted(words.items())))
+                if key in asked or not may({"repository": repository, "role": role, "agent": adapter}):
+                    continue
+                asked.add(key)
+                describe.forget(adapter, words)       # the listing kept may be older than a `fix`
+                missing, failed = port.check(adapter, names, words)
+                if missing:
+                    how = port.install(adapter)
+                    found.append(f"the {adapter} agent lacks the skills {', '.join(missing)}" + (f" (listing failed: {failed})" if failed else "")
+                                 + (f". Install: {how}" if how else ""))
     return list(dict.fromkeys(found))
 
 
-def _full_disk(loaded, repositories, state):
+def _full_disk(loaded, repositories, state, may):
     return [cause.text for cause in disk(loaded, [("state", state), ("tmp", tempfile.gettempdir())])]
 
 
-def _missing_programs(loaded, repositories, state):
-    return list(dict.fromkeys(cause.text for repository, merge in repositories.items() for cause in checks(merge, repository)))
+def _missing_programs(loaded, repositories, state, may):
+    return list(dict.fromkeys(cause.text for repository, merge in repositories.items() if may({"repository": repository})
+                              for cause in checks(merge, repository)))
 
 
-def _unread_deny_list(loaded, repositories, state):
+def _unread_deny_list(loaded, repositories, state, may):
     """The list matters only when a repository is public: without it nothing is written there (guard.py)."""
-    if not any(merge.value(f"repositories.{repository}.public", False) for repository, merge in repositories.items()):
+    if not any(merge.value(f"repositories.{repository}.public", False) and may({"repository": repository})
+               for repository, merge in repositories.items()):
         return []
     try:
         deny_terms.load(deny_terms.path())
@@ -204,7 +209,8 @@ def _unread_deny_list(loaded, repositories, state):
     return []
 
 
-# `check = "<name>"`: `(loaded, {repository: its merge}, state)` -> why the need is not met, [] when it is
+# `check = "<name>"`: `(loaded, {repository: its merge}, state, may)` -> why the need is not met, [] when it is; `may(env)`: whether a
+# run `env` may need it
 ENGINE_CHECKS = {
     "skills": _missing_skills,
     "isolation": None,       # the engine's Python, started inside the isolation: `_inside`
@@ -267,7 +273,7 @@ def unmet(loaded, repositories, state, names=None):
         if need.check == "isolation" or need.inside and not named:
             why = _inside(need, repositories)
         elif named:
-            why = named(loaded, repositories, state)
+            why = named(loaded, repositories, state, partial(applies, need))
         else:
             why = list(filter(None, [_run(need.check, need.timeout)[0]]))
         if why:
@@ -279,11 +285,6 @@ def mend(need):
     """Run the `fix` of `need`; what it said, and why it failed when it did."""
     why, output = _run(need.fix, need.timeout)
     return "\n".join(filter(None, [why, output]))
-
-
-def told_without_a_need(need):
-    """Whether `causes` already tells of what `need` checks, and nothing mends it."""
-    return need.check in ("disk", "check program") and not need.fix
 
 
 class _Known:
@@ -298,15 +299,17 @@ class _Known:
         return self.known[parts[0]]
 
 
-def applies(need, env):
-    """Whether the run `env` (`repository`, `workflow`, `role`, `agent`; any may be left out) may need `need`: a condition that
-    cannot be told from what is given counts as true."""
-    if not need.condition:
-        return True
+def _told(condition, env):
+    """Whether the condition holds for the run `env`; None when it cannot be told from what is given."""
     try:
-        return cel.evaluate(cel.parse(need.condition), _Known(env)) is True
+        return cel.evaluate(cel.parse(condition), _Known(env)) is True
     except cel.CelError:
-        return True
+        return None
+
+
+def applies(need, env):
+    """Whether the run `env` (`repository`, `workflow`, `role`, `agent`; any may be left out) may need `need`."""
+    return need_cases.applies(need.condition, lambda: _told(need.condition, env))
 
 
 def _kept(state):

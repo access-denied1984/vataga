@@ -7,8 +7,9 @@ from typing import Protocol
 
 from vataga.dispatch.application import problems
 from vataga.dispatch.domain import needs as rules
+from vataga.dispatch.domain.needs import applies, blocking, in_use, told_without_a_need
 
-__all__ = ["KIND", "Keeper", "Machine", "key"]
+__all__ = ["KIND", "Keeper", "Machine", "applies", "blocking", "in_use", "key", "told_without_a_need"]
 
 KIND = "machine"
 
@@ -62,6 +63,10 @@ class Keeper:
                 found.append(need)
         return found
 
+    def before(self, due, machine: Machine):
+        """Before the pass over `due` starts: no run of a task that needs one never checked starts until it is."""
+        machine.hold(self.deferred | {need.name for need in due if need.name not in self.checked})
+
     def keep(self, due, known, machine: Machine, store: problems.Store, now, commit):
         """Check `due`, mend what may be mended and keep the problems. `known`: the names of every need of the settings.
         The tasks whose need is met now."""
@@ -73,20 +78,22 @@ class Keeper:
         for problem in problems.open_problems(store):
             if problem.kind == KIND and problem.name not in known and problem.name not in why:      # no longer in the settings
                 ready |= self._met(problem.name, store, now)
+        pending = set(why) & set(by_name)       # unmet and not yet seen to: held while another one is mended
         for name in dict.fromkeys([*by_name, *why]):
             need, reason = by_name.get(name), why.get(name)
             if reason is not None and need is not None and need.fix:
                 last = machine.tried(name)
                 if rules.may_fix(last and last[:2], need.every, at, commit):
+                    machine.hold(self.deferred | pending)       # held before the look, so that no run starts in between
                     if machine.in_use(need):
                         self.deferred.add(name)
                         continue
-                    machine.hold(self.deferred | {name})
                     machine.record(name, at, commit, "")      # tried, also when the engine dies during it
                     machine.record(name, at, commit, machine.fix(need))
                     reason = machine.unmet([name]).get(name)
                 if reason is not None and (last := machine.tried(name)) and last[2]:
                     reason = f"{reason}\n{last[2]}"
+            pending.discard(name)
             if reason is None:
                 ready |= self._met(name, store, now)
                 continue

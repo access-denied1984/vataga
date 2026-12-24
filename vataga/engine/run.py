@@ -54,7 +54,7 @@ from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
 from ..adapters.github.issues_transport import SERVICE_REASONS
-from ..dispatch.application import failures
+from ..dispatch.application import failures, needs as need_cases
 from ..questions import application as questions
 from . import machine_check, problems as problem_store
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
@@ -2598,22 +2598,23 @@ def waits_for_need(ctx, name, reason):
 
 
 def need_unmet(ctx, step):
-    """A need of the role's run that is known to be unmet or is being mended (ADR 0025). The skills are asked for by `skills_missing`."""
+    """The step waits for a need of its run that is known to be unmet or is being mended (ADR 0025; `need_cases.blocking`)."""
     state = ctx.engine.state
-    down = {found.name: found.reason for found in problem_store.open_problems(state) if found.kind == "machine"}
+    down = {found.name: found.reason for found in problem_store.open_problems(state) if found.kind == need_cases.KIND}
     mending = machine_check.held(state)
     if not down and not mending:
         return None
-    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": ctx.flow.role_of_node(step),
+    role = ctx.flow.role_of_node(step)
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role,
            "agent": agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])}
-    for need in machine_check.needs(ctx.loaded):
-        if need.check == "skills" or not machine_check.applies(need, env):
-            continue
-        if need.name in down:
-            return waits_for_need(ctx, need.name, down[need.name])
-        if need.name in mending:
-            return Pending(f"{problem_store.LACKS}{need.name}: it is being mended", wait={"waiting_for": "machine", "need": need.name})
-    return None
+    found = need_cases.blocking(machine_check.needs(ctx.loaded), down, mending, lambda need: machine_check.applies(need, env),
+                                bool(role_skills(ctx.loaded, role)))
+    if found is None:
+        return None
+    name, why = found
+    if why is not None:
+        return waits_for_need(ctx, name, why)
+    return Pending(f"{problem_store.LACKS}{name}: it is being mended", wait={"waiting_for": "machine", "need": name})
 
 
 def skills_missing(ctx, step):

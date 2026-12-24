@@ -10,7 +10,9 @@ from vataga import shipped
 from vataga.dispatch.application import needs as cases
 from vataga.dispatch.application import problems
 from vataga.dispatch.domain import needs as rules
-from vataga.engine import inbox, machine_check, settings
+from vataga.dispatch.adapters import serve
+from vataga.engine import inbox, machine_check, run, settings
+from vataga.engine.journal import Journal
 from vataga.engine import problems as problem_store
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -181,3 +183,77 @@ def test_a_full_disk_in_a_step_is_the_need_of_the_disk_and_is_not_counted(tmp_pa
     assert not [e for e in entries if "error" in e]
     assert any(e.get("waiting_for") == "machine" and e.get("need") == "disk" for e in entries)
     assert [p.key for p in problem_store.open_problems(machine.state)] == ["need:disk"]
+
+
+def test_a_need_never_checked_is_held_until_its_first_check():
+    keeper, machine, store = cases.Keeper(), Fake(met=True), Store()
+    keeper.before([need()], machine)
+    assert machine.holds[-1] == {"n"}
+    keep(keeper, machine, store)
+    assert machine.holds[-1] == set()
+    keeper.before([need()], machine)
+    assert machine.holds[-1] == set()
+
+
+def test_the_needs_still_to_be_mended_are_held_while_another_is_mended():
+    class Both(Fake):
+        def fix(self, one):
+            self.during.append(self.holds[-1])
+            return super().fix(one)
+    machine = Both()
+    machine.during = []
+    keep(cases.Keeper(), machine, Store(), due=[need(name="a"), need(name="b")], known=("a", "b"))
+    assert machine.during[0] == {"a", "b"}
+
+
+@pytest.mark.parametrize("name, check, down, mending, may, skilled, expected", [
+    ("n", "x", {"n": "why"}, set(), True, False, ("n", "why")),
+    ("n", "x", {}, {"n"}, True, False, ("n", None)),
+    ("n", "x", {"n": "why"}, {"n"}, False, False, None),
+    ("n", "x", {}, set(), True, False, None),
+    ("s", "skills", {"s": "why"}, set(), True, True, None),        # `skills_missing` asks for the role's own
+    ("s", "skills", {}, {"s"}, True, True, ("s", None)),
+    ("s", "skills", {}, {"s"}, True, False, None)])
+def test_which_need_a_step_waits_for(name, check, down, mending, may, skilled, expected):
+    one = SimpleNamespace(name=name, check=check)
+    assert cases.blocking([one], down, mending, lambda _: may, skilled) == expected
+
+
+@pytest.mark.parametrize("model, mending, waits", [
+    ("claude:sonnet", False, True), ("codex:terra", False, False), ("claude:sonnet", True, True)])
+def test_a_step_waits_only_for_a_need_its_run_has(tmp_path, monkeypatch, model, mending, waits):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    (tmp_path / "engine.toml").write_text('[machine.needs.n]\ncheck = "true"\nfor = "agent == \'claude\'"\n')
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    if mending:
+        machine_check.hold(tmp_path, {"n"})
+    else:
+        problem_store.wait(tmp_path, "need:n", cases.KIND, "n", "it is missing", None, NOW, 0)
+    ctx = SimpleNamespace(engine=SimpleNamespace(state=tmp_path, repository="demo", now=lambda: NOW), loaded=loaded, model=model,
+                          ref=SimpleNamespace(workflow="task", text=lambda: "demo#1"),
+                          flow=SimpleNamespace(role_of_node=lambda step: "worker"))
+    assert (run.need_unmet(ctx, "worker") is not None) is waits
+
+
+def test_a_full_disk_in_a_step_of_the_core_waits_for_the_disk(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    core = SimpleNamespace(loaded=loaded, state=tmp_path, value=loaded.value, log=lambda text: None, started_at=None)
+    flight = SimpleNamespace(ref=SimpleNamespace(repository="demo", name=lambda: 1), lease=SimpleNamespace(reference="demo#1"))
+    error = OSError(errno.ENOSPC, "No space left on device")
+    error.start = ("worker", "t")
+    outcome = serve.Core.failed(core, flight, error, NOW.timestamp())
+    entries = Journal("demo", 1, tmp_path).read()
+    assert outcome.retry_at > NOW.timestamp() and not outcome.own_failure
+    assert not [e for e in entries if "error" in e] and entries[-1]["need"] == "disk"
+    assert [p.waiting for p in problem_store.open_problems(tmp_path)] == [("demo#1",)]
+
+
+def test_a_role_with_skills_does_not_start_while_they_are_mended(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    machine_check.hold(tmp_path, {"skills"})
+    ctx = SimpleNamespace(engine=SimpleNamespace(state=tmp_path, repository="demo", now=lambda: NOW), loaded=loaded, model="claude:sonnet",
+                          ref=SimpleNamespace(workflow="task", text=lambda: "demo#1"),
+                          flow=SimpleNamespace(role_of_node=lambda step: "worker"))
+    assert "being mended" in run.need_unmet(ctx, "worker").note

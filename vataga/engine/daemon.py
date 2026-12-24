@@ -224,6 +224,14 @@ def take_wakes(state):
     return names
 
 
+def wait_for_disk(loaded, state, journal, reference, node, token, error, moment, source):
+    """Keep that the step `node` of `reference` waits for the need of the disk: its task joins the need's problem and its journal says so."""
+    name = next((need.name for need in machine_check_.needs(loaded) if need.check == "disk"), "disk")
+    problems.wait(state, need_cases.key(name), need_cases.KIND, name, str(error), reference, moment, 0)
+    journal.append({"waiting": node, "waiting_for": "machine", "need": name, "reason": str(error), "source": source,
+                    **({"token": token} if token else {})})
+
+
 # ---- the rules the daemon applies
 
 cause_of = failed_steps.cause_of
@@ -1870,16 +1878,19 @@ class Daemon:
         store = problems.File(self.state)
         reported = {problem.name for problem in problem_cases.open_problems(store) if problem.kind == need_cases.KIND}
         needs = [need for need in machine_check_.needs(self.loaded)
-                 if not machine_check_.told_without_a_need(need) or need.name in reported]
+                 if not need_cases.told_without_a_need(need) or need.name in reported]
         return self.keeper.due(needs, store, self.need_in_use, self.clock())
 
     def need_in_use(self, need):
-        """Whether a step or a run of a task that may need it is under way."""
+        """Whether a step or a run of a task that may need it is under way, here or under a lease of this machine's core."""
+        runs = []
         for reference in {*dict(self.busy), *dict(self.flying)}:
             known = self.known.get(reference)
-            if known is None or machine_check_.applies(need, {"repository": known.repository, "workflow": known.ref.workflow}):
-                return True
-        return False
+            runs.append({} if known is None else {"repository": known.repository, "workflow": known.ref.workflow})
+        here = settings.machine_name(self.loaded)
+        runs += [{"repository": reference.rpartition("#")[0]} for reference, row in self.pulled_rows().items()
+                 if row.lease is not None and row.lease.executor.machine == here]
+        return need_cases.in_use(need, runs, machine_check_.applies)
 
     def keep_needs(self):
         """Start a pass over the needs that are due (`vataga.dispatch.application.needs`), when none runs: a command may run for
@@ -1892,6 +1903,10 @@ class Daemon:
             self.log(f"engine: what the machine needs was not checked: {error}")
             return
         if due:
+            try:
+                self.keeper.before(due, SimpleNamespace(hold=lambda names: machine_check_.hold(self.state, names)))
+            except OSError as error:
+                self.log(f"engine: what the machine needs is not held: {error}")
             self.keeping = self.needs_pool.submit(self.check_needs, due)
             self.keeping.add_done_callback(lambda _: self.kick.set())
 
@@ -1901,7 +1916,7 @@ class Daemon:
 
         class Here:
             def unmet(self, names):
-                repositories = {repository: engine.loaded for repository, engine in daemon.looped_engines().items()}
+                repositories = {repository: engine.loaded for repository, engine in daemon.engines().items()}       # a pulled one too
                 found = machine_check_.unmet(daemon.loaded, repositories, daemon.state, names)
                 return {cause.key.partition(":")[2]: cause.text for cause in found}
 
@@ -1936,12 +1951,9 @@ class Daemon:
 
     def disk_full(self, reference, node, token, error):
         """A step met a full disk (`ENOSPC`): it waits for the need of the disk, and nothing is counted."""
-        name = next((need.name for need in machine_check_.needs(self.loaded) if need.check == "disk"), "disk")
         engine, known = self.engine_of_step(reference), self.known[reference]
         try:
-            problems.wait(engine.state, need_cases.key(name), need_cases.KIND, name, str(error), reference, self.moment(), 0)
-            self.journal(engine, known.ref).append({"waiting": node, "waiting_for": "machine", "need": name, "reason": str(error),
-                                                    "source": "daemon", **({"token": token} if token else {})})
+            wait_for_disk(self.loaded, engine.state, self.journal(engine, known.ref), reference, node, token, error, self.moment(), "daemon")
         except OSError as failed:
             self.log(f"{reference}: the wait for the disk was not kept: {failed}")
         self.retry_later(known)

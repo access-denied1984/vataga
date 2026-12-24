@@ -1,5 +1,6 @@
 """`machine.needs`: the list of what the machine needs, who may write it and how it is checked (vataga/engine/machine_check.py)."""
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -52,9 +53,22 @@ def test_a_command_meets_the_need_by_exit_0(tmp_path, command, expected):
     assert unmet(only(tmp_path, f'check = "{command}"'), tmp_path) == expected
 
 
-def test_a_command_over_its_timeout_is_not_met(tmp_path):
-    loaded = only(tmp_path, 'check = "sleep 30"\ntimeout = 1')        # 1 s: the shortest timeout the settings take
-    assert unmet(loaded, tmp_path) == ["need:n"]
+@pytest.fixture
+def ran(monkeypatch):
+    """The commands the checks would run, each with its timeout; the command `probe` is over it."""
+    seen = []
+    monkeypatch.setattr(machine_check, "_run", lambda command, timeout, *args: seen.append((command, timeout)) or ("too long" if command == "probe" else None, ""))
+    return seen
+
+
+def test_a_check_is_held_to_the_timeout_of_its_need(tmp_path, ran):
+    assert unmet(only(tmp_path, 'check = "probe"\ntimeout = 7'), tmp_path) == ["need:n"]
+    assert ("probe", 7) in ran
+
+
+def test_a_command_over_its_timeout_is_killed():
+    why, _ = machine_check._run("sleep 30", 0.05)
+    assert "longer than 0.05 seconds" in why
 
 
 def test_a_check_runs_no_command_that_mends(tmp_path):
@@ -87,9 +101,10 @@ def test_a_need_inside_is_not_run_for_a_repository_with_no_such_run(tmp_path, bo
     assert unmet(loaded, tmp_path, {"demo": loaded}) == []
 
 
-def test_a_need_inside_is_held_to_its_own_timeout(tmp_path, boundary):
-    loaded = only(tmp_path, 'check = "sleep 30"\ninside = true\ntimeout = 1', ISOLATED)        # 1 s: the shortest the settings take
+def test_a_need_inside_is_held_to_its_own_timeout(tmp_path, boundary, ran):
+    loaded = only(tmp_path, 'check = "probe"\ninside = true\ntimeout = 7', ISOLATED)
     assert unmet(loaded, tmp_path, {"demo": loaded}) == ["need:n"]
+    assert ("probe", 7) in ran
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -111,6 +126,25 @@ def test_the_skills_check_asks_the_client_listing(tmp_path, monkeypatch, listed,
     monkeypatch.setattr(describe, "of", lambda *args: {"protocol": 1, "capabilities": {}, "skills": listed})
     loaded = only(tmp_path, 'check = "skills"')
     assert unmet(loaded, tmp_path, {"demo": loaded}) == expected
+
+
+def test_the_skills_check_asks_the_agent_of_every_model_of_a_role(tmp_path, monkeypatch):
+    every = ["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]
+    monkeypatch.setattr(describe, "of", lambda loaded, adapter, *args: {
+        "protocol": 1, "capabilities": {}, "skills": [] if adapter == "codex" else every})
+    loaded = only(tmp_path, 'check = "skills"', '[roles.worker]\nmodels = ["claude:sonnet", "codex:terra"]\n')
+    [cause] = UNMET(loaded, {"demo": loaded}, tmp_path / "state")
+    assert "codex agent lacks" in cause.text and "claude agent lacks" not in cause.text
+    assert "Install" in cause.text
+
+
+@pytest.mark.parametrize("check", ["skills", "check program", "deny list"])
+def test_a_check_of_the_engine_looks_only_where_the_need_is_for(tmp_path, monkeypatch, check):
+    monkeypatch.setattr(describe, "of", lambda *args: {"protocol": 1, "capabilities": {}, "skills": []})
+    monkeypatch.setattr(machine_check, "checks", lambda loaded, repository: [machine_check.Cause("checks:x", "x is missing")])
+    monkeypatch.setenv("VATAGA_DENY_TERMS", str(tmp_path / "none.txt"))
+    loaded = only(tmp_path, f'check = "{check}"\nfor = "repository == \'other\'"', "[repositories.demo]\npublic = true\n")
+    assert unmet(loaded, tmp_path, {"demo": loaded}) == []
 
 
 @pytest.mark.parametrize("public, listed, expected", [(True, False, ["need:n"]), (True, True, []), (False, False, [])])
@@ -215,3 +249,21 @@ def test_a_check_of_the_needs_that_fails_does_not_stop_the_daemon(tmp_path, monk
     found.log = said.append
     found.tick()
     assert any("boom" in line for line in said)
+
+
+def test_the_needs_are_checked_for_a_pulled_repository_too(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(machine_check, "unmet", lambda loaded, repositories, *args: seen.append(list(repositories)) or [])
+    monkeypatch.setattr(settings, "pulled", lambda loaded, repository: True)
+    found = Machine(tmp_path).daemon()
+    found.check_needs(machine_check.needs(found.loaded))
+    assert seen == [found.served()] and seen[0]
+
+
+@pytest.mark.parametrize("holder, used", [("here", True), ("elsewhere", False), (None, False)])
+def test_a_run_of_the_core_uses_a_need(tmp_path, monkeypatch, holder, used):
+    found = Machine(tmp_path).daemon()
+    here = settings.machine_name(found.loaded)
+    lease = holder and SimpleNamespace(executor=SimpleNamespace(machine=here if holder == "here" else "other"))
+    monkeypatch.setattr(found, "pulled_rows", lambda: {"demo#1": SimpleNamespace(lease=lease)})
+    assert found.need_in_use(SimpleNamespace(condition="")) is used
