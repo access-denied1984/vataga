@@ -69,7 +69,7 @@ def _follows(scene):
 
 @when('the owner says "retry" to the question about the push of task 1')
 def _retries(scene):
-    asked = next(item for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"].startswith("push: "))
+    asked = next(item for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"] == "push: rewritten")
     application.answer_option(scene.ctx, asked["qid"], "retry", None)
 
 
