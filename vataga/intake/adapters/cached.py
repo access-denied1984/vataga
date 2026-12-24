@@ -30,7 +30,7 @@ def answered_by(port, key: Key, value) -> dict[Key, object]:
     answers = getattr(port, "answers", None)
     if answers is None:
         return {}
-    return {Key(key.port, method, tuple(args)): found for (method, args), found in answers(key.method, key.args, value).items()}
+    return {Key(key.port, method, tuple(args), key.repository): found for (method, args), found in answers(key.method, key.args, value).items()}
 
 
 def read_into(store, source: str, port, key: Key, value, now: float) -> list[tuple[str, str]]:
@@ -40,12 +40,14 @@ def read_into(store, source: str, port, key: Key, value, now: float) -> list[tup
 
 class Cached:
     """`port` (a tracker, a host or a git, behind the write gate) for one step or one pass. `wrote()`: the step made a write. `kind`: which port it is.
+    `repository`: whose port it is; what it reads, waits for and marks stale is that repository's alone.
     `account`: the `Account` the port's requests are spent from, or its name. A call that would send a request raises `RateLimited` while the account
     is busy or full, with nothing sent; a refusal of the source makes it busy."""
 
     def __init__(self, port, source: str, account: "str | Account", *, wrote: Callable[[], bool], kind: str, store, now: Callable[[], float] = time.time,
                  max_age: int = 900, poll_interval: int = 60, reference: str | None = None, through: bool = False,
-                 readied: list | None = None):
+                 readied: list | None = None, repository: str = ""):
+        self._repository = repository
         self._limits = account if isinstance(account, Account) else Account(store, account, clock=now)
         self._port, self._source, self._account, self._wrote, self._kind = port, source, self._limits.name, wrote, kind
         self._store, self._now, self._max_age, self._poll, self._reference = store, now, max_age, poll_interval, reference
@@ -85,8 +87,11 @@ class Cached:
 
     # ---- the reads
 
+    def _key(self, method: str, args: tuple = ()) -> Key:
+        return Key(self._kind, method, args, self._repository)
+
     def _read(self, name, found, args, kwargs):
-        key = Key(self._kind, name, tuple(self._given(name, args, kwargs).values()))
+        key = self._key(name, tuple(self._given(name, args, kwargs).values()))
         reference = self._who()
         entry = None if self._wrote() else self._store.entry(key)
         if entry is not None and not is_stale(self._store, key, self._now(), self._max_age, self._poll) and not self._older(entry):
@@ -115,7 +120,7 @@ class Cached:
     def read_list(self, method: str, args: tuple = ()):
         """A list a pass reads whole, whatever the cache holds: the entry and every single read it answers are fresh from now."""
         found = self._reach(getattr(self._port, method), args, {}, "read")
-        self.readied += read_into(self._store, self._source, self._port, Key(self._kind, method, tuple(args)), found, self._now())
+        self.readied += read_into(self._store, self._source, self._port, self._key(method, tuple(args)), found, self._now())
         return found
 
     # ---- the writes
@@ -127,7 +132,7 @@ class Cached:
                 return self._send(found, args, kwargs, "write")
             finally:      # a write that raised may have reached the source: what it touches is stale either way
                 # the scopes are the gate's; a write that reached no gate (or whose scopes it could not read) touches everything
-                mark_written(self._store, self._source, touched or [scopes.REPOSITORY])
+                mark_written(self._store, self._source, touched or [scopes.REPOSITORY], self._repository)
 
     # ---- the requests
 
@@ -177,36 +182,36 @@ class Cached:
         if name == "contains" and holds is not None:        # a commit the local refs lack is no answer: the git source's pass brings it
             for commit in (given["ancestor"], given["head"]):
                 if COMMIT.fullmatch(commit) and not holds(commit):
-                    self.wait_for(Key("git", "fetch", (commit,)))
+                    self.wait_for(self._key("fetch", (commit,)))
         if given.get("fetch") and context.age_limit() is not None and self._fetch_older():
             self.fetch_now()        # the fetch the step makes itself, the one before its first write
         args, kwargs = self._no_fetch(name, args, kwargs)
         try:
             return found(*args, **kwargs)
         except ports.NotFetched as error:
-            self.wait_for(Key("git", "fetch", (error.ref,)))
+            self.wait_for(self._key("fetch", (error.ref,)))
 
     def _fetch_older(self) -> bool:
-        entry = self._store.entry(Key("git", "fetch", ()))
+        entry = self._store.entry(self._key("fetch", ()))
         return entry is None or self._older(entry)
 
     def fetch_now(self):
         """The remote fetched by the step itself, and the cache told so."""
         self._port.fetch()
-        self.readied += read_into(self._store, self._source, self._port, Key("git", "fetch", ()), True, self._now())
+        self.readied += read_into(self._store, self._source, self._port, self._key("fetch", ()), True, self._now())
 
     def _fetched(self, key: Key) -> bool:
         return not is_stale(self._store, key, self._now(), self._max_age, self._poll)
 
     def _fetch(self, *refs):
         for ref in refs or ():
-            key = Key("git", "fetch", (ref,))
+            key = self._key("fetch", (ref,))
             if not self._fetched(key):
                 self.wait_for(key)
-        if not refs and not self._fetched(Key("git", "fetch", ())):
-            self.wait_for(Key("git", "fetch", ()))
+        if not refs and not self._fetched(self._key("fetch", ())):
+            self.wait_for(self._key("fetch", ()))
 
     def _exists(self, branch):
-        if not self._fetched(Key("git", "fetch", ())):
-            self.wait_for(Key("git", "fetch", ()))
+        if not self._fetched(self._key("fetch", ())):
+            self.wait_for(self._key("fetch", ()))
         return self._port.tracked(branch)

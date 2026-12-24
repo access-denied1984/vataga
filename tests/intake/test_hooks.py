@@ -33,3 +33,14 @@ def test_the_entries_of_another_source_are_left_alone(tmp_path):
     store = filled(tmp_path)
     assert record_hook(store, ["forgejo"], ["repo"], ()) == []
     assert not store.entry(CHECKS).stale
+
+
+def test_an_event_of_one_repository_makes_nothing_of_the_other_stale(tmp_path):
+    store = FactStore(tmp_path / "core.db")
+    mine, other = (Key("host", "checks", ("abc",), name) for name in ("o/a", "o/b"))
+    for key in (mine, other):
+        store.put(key, "github", "pending", None, 1.0)
+        store.add_reader(key, f"{key.repository}#1")
+    assert record_hook(store, ["github"], ["repo"], repository="o/a") == ["o/a#1"]
+    assert [store.entry(key).stale for key in (mine, other)] == [True, False]
+    store.close()

@@ -25,9 +25,9 @@ def touched(key: Key, scope: str) -> bool:
     return False
 
 
-def mark_written(store, source: str, scopes: list[str]) -> None:
-    """The entries of `source` a write of these scopes touched are stale: the next pass reads them."""
-    store.mark_stale([key for key in store.keys(source) if any(touched(key, scope) for scope in scopes) or answers_for(store, key, scopes)])
+def mark_written(store, source: str, scopes: list[str], repository: str = "") -> None:
+    """The entries of `source` a write of these scopes to `repository` touched are stale: the next pass reads them."""
+    store.mark_stale([key for key in store.keys(source, repository) if any(touched(key, scope) for scope in scopes) or answers_for(store, key, scopes)])
 
 
 def answers_for(store, key: Key, scopes: list[str]) -> bool:
@@ -52,7 +52,7 @@ def facts_of(store, reference: str) -> dict | None:
     return {key.text(): entry.value for key in keys if (entry := store.entry(key)) is not None}
 
 
-def task_of(store, number: int):
-    """What the cache holds of the tracker's task `number`, however old; None when it was not read."""
-    entry = store.entry(Key("tracker", "task", (number,)))
+def task_of(store, repository: str, number: int):
+    """What the cache holds of the task `number` of the tracker of `repository`, however old; None when it was not read."""
+    entry = store.entry(Key("tracker", "task", (number,), repository))
     return None if entry is None else entry.value
