@@ -125,10 +125,13 @@ def loaded_again(state, repository, now):
 
 
 def keep_served(state, served, now):
-    """The problem of the settings of a repository no longer in `served` is over: nothing would load it again."""
+    """A repository no longer in `served` has no problem of its settings and no task that waits: nothing would load or step it again."""
     for problem in open_problems(state):
         if problem.kind == SETTINGS and problem.name not in served:
             answered(state, problem.key, now)
+        for ref in problem.waiting:
+            if ref.rpartition("#")[0] not in served:
+                leave(state, ref, now)
 
 
 # ---- the service of an engine a task waits for

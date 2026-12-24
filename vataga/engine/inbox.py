@@ -539,7 +539,8 @@ def _problem_item(problem):
         repository, step, output = problem.name, "settings do not load", f"{problem.reason} ({since})"
     else:
         repository = problem.waiting[0].rpartition("#")[0] if problem.waiting else ""
-        step = f"{problem.name}: {len(problem.waiting)} tasks wait"
+        waits = "1 task waits" if len(problem.waiting) == 1 else f"{len(problem.waiting)} tasks wait"
+        step = f"{problem.name}: {waits}"
         output = "\n".join([f"{problem.reason} ({since})", *problem.waiting])
     return Item(f"{repository}#{NOTICES}", NOTICES, problem.name, step, [SEEN], None, output, None, kind="notice", qid=problem_qid(problem))
 

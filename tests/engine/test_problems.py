@@ -534,3 +534,42 @@ def test_the_time_of_a_held_write_counts_from_the_later_of_the_write_and_the_ans
 
 def test_a_write_counts_from_when_it_was_made_where_no_problem_is_known(tmp_path):
     assert cases.counts_from(problems.File(tmp_path), GITHUB, NOON) == NOON
+
+
+def test_a_task_of_a_repository_no_longer_served_waits_for_no_service(tmp_path):
+    wait(tmp_path, "gone#1")
+    wait(tmp_path, "demo#1")
+
+    problems.keep_served(tmp_path, {"demo"}, at(10))
+    assert [found.waiting for found in problems.open_problems(tmp_path)] == [("demo#1",)]
+
+    problems.keep_served(tmp_path, set(), at(20))
+    assert problems.open_problems(tmp_path) == []
+
+
+def test_a_step_cut_off_by_a_service_opens_its_problem_though_the_repository_has_no_engine_any_more(tmp_path):
+    from types import SimpleNamespace
+
+    from vataga.adapters.github.issues_transport import GitHubError
+    from vataga.dispatch.adapters.serve import Core, Flight
+
+    error = GitHubError("GitHub: 502", reason="transient")
+    error.failed_step = ("push", None)
+    ref = SimpleNamespace(repository="demo", name=lambda: "1")
+    flight = Flight(SimpleNamespace(reference="demo#1"), ref, engine_at(tmp_path), None, 0)
+    core = SimpleNamespace(state=tmp_path, log=lambda line: None, value=lambda key: 60, engine=lambda repository: None)
+
+    Core.failed(core, flight, error, NOON.timestamp())
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.name, found.waiting) == ("github", ("demo#1",))
+
+
+def test_the_row_of_a_problem_one_task_waits_for_says_so_of_one_task(tmp_path):
+    from vataga.engine import inbox
+
+    wait(tmp_path, "demo#1")
+    show(tmp_path, 0, {"inbox": 0})
+
+    [item] = inbox.problem_items(tmp_path, "inbox")
+    assert "github: 1 task waits" in repr(item)

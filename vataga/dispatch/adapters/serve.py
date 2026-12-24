@@ -631,7 +631,7 @@ class Core:
         if found:
             entry, retry_at = found
             journal.append({**entry, "source": "core"})
-            problems.failed_call(self.engine(flight.ref.repository), run.service_error(error), flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
+            problems.failed_call(flight.engine, run.service_error(error), flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
             return run.Outcome(Wait(entry["reason"]), None, repr(error), retry_at=retry_at)
         problems.leave(self.state, flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
