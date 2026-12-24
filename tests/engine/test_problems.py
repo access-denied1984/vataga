@@ -958,6 +958,12 @@ def test_a_report_within_settle_is_the_same_problem(tmp_path, after, since, show
     assert (found.since, found.shown) == (at(since), shown)
 
 
+def test_a_service_only_a_runner_reports_down_holds_no_write_of_the_hub(tmp_path):
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, at(5)) == at(5)
+
+
 def test_the_same_report_again_changes_nothing(tmp_path):
     assert reported(tmp_path, {"beta": [of_runner()]})
     assert not reported(tmp_path, {"beta": [of_runner()]}, 10)

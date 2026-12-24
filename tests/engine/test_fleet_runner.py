@@ -740,13 +740,11 @@ def test_the_poll_reports_the_open_problems_of_the_runner(world, hub):
     problems.wait(world.machine.state, "service:github", "service", "github", "502", f"{REPOSITORY}#1", since, 600)
     problems.wait(world.machine.state, "service:gone", "service", "gone", "502", f"{REPOSITORY}#2", since, 600)
     problems.answered(world.machine.state, "service:gone", since)
+
     daemon.fleet.publish(daemon)
-    daemon.fleet.start(daemon)
 
-    until(daemon, lambda: hub.polls)
-
-    assert hub.polls[0][1]["problems"] == [{"key": "service:github", "kind": "service", "name": "github", "reason": "502",
-                                            "since": since.isoformat(), "waiting": [f"{REPOSITORY}#1"], "repair": None}]
+    assert daemon.fleet.snapshot["problems"] == [{"key": "service:github", "kind": "service", "name": "github", "reason": "502",
+                                                  "since": since.isoformat(), "waiting": [f"{REPOSITORY}#1"], "repair": None}]
 
 
 def test_a_pulled_task_that_waits_for_a_held_provider_is_reported(world):

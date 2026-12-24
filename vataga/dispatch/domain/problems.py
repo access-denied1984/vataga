@@ -163,8 +163,8 @@ def may_ask(problems, ref, asking) -> bool:
 
 def counts_from(problem: Problem | None, written: datetime) -> datetime | None:
     """From when a write made at `written` is counted as open, `problem` being its service's: from the answer of the service when that
-    came later, and None while it is down, when the write has no notice of its own."""
-    if problem is None:
+    came later, and None while it is down, when the write has no notice of its own. A service only runners report is not down here."""
+    if problem is None or (problem.elsewhere and not problem.waiting):
         return written
     return None if problem.open else max(written, problem.answered_at)
 
