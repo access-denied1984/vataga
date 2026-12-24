@@ -2,11 +2,14 @@
 import fcntl
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from vataga.dispatch.application import problems as cases
 from vataga.engine import problems
+from vataga.engine.decisions import Wait
+from vataga.engine.run import Outcome
 
 NOON = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
 GITHUB = "service:github"
@@ -124,6 +127,16 @@ def test_the_store_is_changed_under_its_lock(tmp_path):
     with problems.File(tmp_path).changing():
         with open(tmp_path / "problems.json.lock") as other, pytest.raises(BlockingIOError):
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize("waits", ["busy", "stopping", "write held: outcome of x unknown", "write refused: x is open", "branch busy: demo#3"])
+def test_a_step_that_called_nothing_says_nothing_of_the_service(tmp_path, waits):
+    wait(tmp_path, "demo#1")
+    wait(tmp_path, "demo#2")
+
+    problems.stepped(SimpleNamespace(state=tmp_path), None, "demo#1", Outcome(Wait(waits)), at(10))
+
+    assert [found.waiting for found in problems.open_problems(tmp_path)] == [("demo#1", "demo#2")]
 
 
 # ---- where a problem is shown

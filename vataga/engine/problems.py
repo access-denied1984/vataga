@@ -188,10 +188,13 @@ def busy_source(engine, intake, source, ref, now):
 
 def stepped(engine, intake, ref, outcome, now):
     """What the outcome of a step of `ref` that raised nothing says of the service it may wait for: a wait for a busy source joins
-    its problem, a wait for a source changes nothing, and any other outcome means that the services `ref` waited for answer."""
+    its problem, a wait for a source changes nothing, as does a step that called nothing, and any other outcome means that the services
+    `ref` waited for answer."""
     decision = outcome.decision
     waits = decision.step if isinstance(decision, Wait) else ""
     if waits.startswith("source ") and intake is not None:
         busy_source(engine, intake, waits.split()[1], ref, now)
+    if waits in ("busy", "stopping") or waits.startswith(("write held:", "write refused:", "branch busy:")):
+        return
     if not (waits.startswith(("source ", "waits for facts")) or waits.endswith(" does not answer")):
         passed(engine.state, ref, now)
