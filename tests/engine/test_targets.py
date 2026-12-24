@@ -1,6 +1,7 @@
 """The target branch of a repository and every remote contact are settings (vataga/engine/targets.py, C1)."""
 from vataga import shipped
 import subprocess
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -258,6 +259,34 @@ def test_a_restarted_epic_without_a_branch_forgets_the_target_of_its_earlier_rou
     restarted = [*begun, *STOPPED, {"restart": True, "source": "owner"}]
     assert epics.recorded_target(restarted) is None
     assert epics.recorded_target([*restarted, {"target": "develop", "source": "engine"}]) == "develop"
+
+
+@pytest.mark.parametrize("state, moved", [("open", [(12, "develop")]), ("closed", []), ("merged", [])])
+def test_a_kept_branch_moves_only_an_open_pull_request_to_the_new_target(tmp_path, monkeypatch, state, moved):
+    asked = []
+
+    class OldPr(Host):
+        based = "main"
+
+        def pr_for_branch(self, branch):
+            found = super().pr_for_branch(branch)
+            return replace(found, state=state, base=self.based) if found else None
+
+        def retarget(self, pr, target):
+            asked.append((pr, target))
+            assert state == "open", "a code host moves no pull request that is not open"
+            self.based = target
+            return True
+
+    world, git, engine = engine_with(tmp_path, monkeypatch, 'base = "develop"\n', host=OldPr)
+    engine.agent = base.Agent(world, base.SCRIPT)
+    world.pr_number, world.remote[world.branch], world.merged = 12, "h1", state == "merged"
+    begun_on(tmp_path, "main", *STOPPED, {"restart": True, "source": "owner", "keep_branch": True})
+    steps = [base.label(base.engine_step(engine)) for _ in range(5)]
+    assert ("worker", "started") in steps or ("reviewer", "started") in steps, steps
+    assert asked == moved
+    facts = run.read(engine, base.TASK, base.journal(tmp_path).read())
+    assert (facts.base, facts.wanted, facts.target) == ("develop", "develop", "develop")
 
 
 def test_a_changed_base_does_not_move_a_task_that_was_not_restarted(tmp_path, monkeypatch):
