@@ -257,3 +257,30 @@ def test_chat_on_another_provider_leaves_no_runtime_state(tmp_path, hermes, fake
     world, agent, engine = chats.start(tmp_path)
     assert send_turn(engine)["state"] == "replied"
     assert fake.ensured == [] and agent.turns[-1]["spec"].endpoint is None and not (tmp_path / "state" / runtimes.DIR).exists()
+
+
+def test_slow_adapter_start_keeps_reservation(tmp_path, managed):
+    engine, agent = managed
+    seen = []
+    def during(handle):
+        later = datetime.now(timezone.utc) + timedelta(days=1)
+        runtimes.update(tmp_path / "state", "claude", lambda found: found, engine.loaded, later)
+        seen.append(held(tmp_path)[0] == [handle])
+    agent.at_start = during
+    send_turn(engine)
+    assert seen == [True]
+
+
+def test_touch_failure_releases_reservation(tmp_path, managed, monkeypatch):
+    engine, _ = managed
+    def fail(*args):
+        raise OSError("unavailable")
+    monkeypatch.setattr(runtimes, "touch", fail)
+    send_turn(engine)
+    assert held(tmp_path) == ([], {})
+
+
+def test_dead_starting_pid_is_quiet(tmp_path, managed):
+    state = tmp_path / "state"
+    runtimes.update(state, "claude", lambda found: {**found, "state": "ready", "starting": {"dead": {"since": NOW.isoformat(), "pid": DEAD}}})
+    assert runtimes.quiet(state, "claude", 0)

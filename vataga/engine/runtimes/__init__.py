@@ -156,17 +156,17 @@ def _held(using):
 
 
 def _pruned(found, loaded, provider, now_):
-    if loaded is not None:
-        limit = timedelta(seconds=loaded.provider_value(provider, "start_timeout"))
-        found["starting"] = {handle: entry for handle, entry in found["starting"].items()
-                             if (since := _since(entry)) is not None and now_ - since <= limit}
+    limit = timedelta(seconds=loaded.provider_value(provider, "start_timeout")) if loaded is not None else None
+    found["starting"] = {handle: entry for handle, entry in found["starting"].items()
+                         if ((isinstance(entry.get("pid"), int) and _alive(entry["pid"])) if "pid" in entry
+                             else limit is None or ((since := _since(entry)) is not None and now_ - since <= limit))}
     found["using"] = _held(found["using"])
     return found
 
 
 def update(state, provider, fn: Callable[[dict], dict], loaded=None, now_=None) -> dict:
     """`fn` of the state file's content under `locked`, written atomically and returned. Before `fn`, `starting` entries older than
-    `start_timeout` (given `loaded`) and `using` entries whose pid is gone are dropped."""
+    `start_timeout` (given `loaded`) and entries whose pid is gone are dropped."""
     now_ = now_ or datetime.now(timezone.utc)
     with locked(state, provider):
         found = fn(_pruned(read(state, provider), loaded, provider, now_))
@@ -216,10 +216,10 @@ def reserve(loaded, state, provider, handle, running: int) -> bool:
 
 
 def starting(loaded, state, provider, handle) -> None:
-    """Note that `handle` waits for the model, whatever the slots: a chat turn. Noted again, its `start_timeout` counts anew."""
+    """Note that `handle` waits for the model, whatever the slots: a chat turn held while this process lives."""
 
     def add(found):
-        found["starting"][handle] = {"since": datetime.now(timezone.utc).isoformat()}
+        found["starting"][handle] = {"since": datetime.now(timezone.utc).isoformat(), "pid": os.getpid()}
         return found
 
     update(state, provider, add, loaded)
@@ -260,7 +260,7 @@ def release_slot(state, provider, handle) -> None:
 def quiet(state, provider, running: int) -> bool:
     """Whether the unit is ready and nothing uses it: no run (`running`), no place taken in `starting`, no chat in `using`."""
     found = read(state, provider)
-    return found["state"] == "ready" and not found["starting"] and not _held(found["using"]) and running == 0
+    return found["state"] == "ready" and not {h: e for h, e in found["starting"].items() if "pid" not in e or (isinstance(e["pid"], int) and _alive(e["pid"]))} and not _held(found["using"]) and running == 0
 
 
 def idle(loaded, state, provider, now_, running: int) -> bool:

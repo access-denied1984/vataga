@@ -1255,7 +1255,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `provider_defaults.slots` / `providers.<p>.slots` | int ≥ 1 | `1` | Runs that may use the server at once. |
 | `provider_defaults.port` / `providers.<p>.port` | int 0..65535 | `0` | The port a managed runtime serves on; 0: a free one. |
 | `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the daemon unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the daemon unloads a model nothing uses, whatever this says. |
-| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry of the state file lives. |
+| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry without a pid lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
 | `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
 | `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
@@ -1272,7 +1272,7 @@ retries failed loads until GPU memory runs out` (recorded in `tests/engine/data/
 
 The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read`, `runtimes.update` under
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
-drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
+drops `starting` entries without a pid when older than `start_timeout`, and `starting` and `using` entries with a pid when their process is gone.
 
 A chat turn with a session that ran on a managed provider takes an entry in `starting`, whatever `slots` says, starts the model
 (`ensure`) and gives the agent its address and `key_file`. Once the agent runs, the entry becomes one in `using` with the pid of the

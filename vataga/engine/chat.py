@@ -240,9 +240,10 @@ def turn(engine, model, session, folder, text, isolate=False, handle=None, start
     try:
         return _turn(engine, model, session, folder, text, isolate, handle, started, stopped, root, ran)
     finally:
-        with suppress(OSError):         # the reply stands; an entry left behind goes with its process, and `starting` with its age
-            if ran:
+        if ran:
+            with suppress(OSError):
                 runtimes.touch(root, provider, engine.now())
+        with suppress(OSError):
             runtimes.release_chat(root, provider, handle)
 
 
