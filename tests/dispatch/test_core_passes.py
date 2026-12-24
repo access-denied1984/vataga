@@ -68,7 +68,7 @@ def test_a_marked_list_brings_no_pass_before_a_busy_source_may_be_asked(core):
     refuse(core, "tracker")
     passes(core)       # the due pass: the busy tracker ends it
     read = reads(core, "open_prs")
-    core.intake.store.mark_stale([Key("host", "open_prs", ())])       # a list of the free source: only the wait for the busy one holds the pass
+    core.intake.store.mark_stale([Key("host", "open_prs", (), "alpha")])       # a list of the free source: only the wait for the busy one holds the pass
     for _ in range(3):
         advance(core, 1)
         passes(core)
@@ -88,7 +88,7 @@ def test_a_busy_source_the_discovery_does_not_need_holds_no_pass(queue_only):
 def test_a_marked_list_of_the_other_source_brings_the_pass_while_one_is_busy(queue_only):
     passes(queue_only)
     refuse(queue_only, "host")
-    queue_only.intake.store.mark_stale([Key("tracker", "queue", ())])
+    queue_only.intake.store.mark_stale([Key("tracker", "queue", (), "alpha")])
     read = reads(queue_only, "queue")
     advance(queue_only, 1)
     passes(queue_only)
@@ -98,7 +98,7 @@ def test_a_marked_list_of_the_other_source_brings_the_pass_while_one_is_busy(que
 def test_a_marked_list_of_the_busy_source_brings_no_pass(queue_only):
     passes(queue_only)
     refuse(queue_only, "host")
-    queue_only.intake.store.mark_stale([Key("host", "open_prs", ())])
+    queue_only.intake.store.mark_stale([Key("host", "open_prs", (), "alpha")])
     read = reads(queue_only, "queue")
     for _ in range(3):
         advance(queue_only, 1)

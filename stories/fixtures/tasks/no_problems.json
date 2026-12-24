@@ -1,0 +1,6 @@
+{
+  "route": "GET /api/problems",
+  "status": 200,
+  "schema": "2304fcec6623b4e5d20fc283e6a0c75b8f967c7de2f67018671a9e2daf647416",
+  "body": []
+}

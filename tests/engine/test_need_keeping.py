@@ -14,6 +14,7 @@ from vataga.dispatch.adapters import serve
 from vataga.engine import command_node, inbox, machine_check, run, settings, stand_actions  # noqa: F401
 from vataga.engine.journal import Journal
 from vataga.engine import problems as problem_store
+from tests.engine.test_machine_needs import load
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
@@ -347,3 +348,21 @@ def test_missing_skills_join_only_a_need_of_the_run(tmp_path, monkeypatch, condi
     found = run.skills_missing(ctx, "worker")
     assert found.wait["waiting_for"] == waiting_for and "tdd" in found.note
     assert bool(problem_store.open_problems(tmp_path)) is (waiting_for == "machine")
+
+
+@pytest.mark.parametrize("waiting", [[], ["a#1"]])
+def test_a_need_of_a_runner_is_shown_and_settled_on_the_hub_as_the_need_is(tmp_path, waiting):
+    loaded = load(tmp_path, '[machine.needs.tool]\ncheck = "true"\nshow = { queue = 0, telegram = 600 }\n')
+    row = {"key": "need:tool", "kind": "machine", "name": "tool", "reason": "it is missing", "since": NOW.isoformat(), "waiting": waiting}
+    reports = {"one": [problem_store.of_report(row)]}
+    problem_store.reported(tmp_path, loaded, reports, NOW)
+    problem_store.show_by(tmp_path, loaded, NOW)
+    [found] = problem_store.open_problems(tmp_path)
+    assert (found.name, set(found.shown)) == ("tool on one", {"queue"})
+    [item] = inbox.problem_items(tmp_path, "queue")
+    assert item.step == ("tool on one: 1 task waits" if waiting else "tool on one: the machine lacks it")
+    problem_store.reported(tmp_path, loaded, {}, NOW)
+    later = {**row, "since": (NOW + timedelta(seconds=1)).isoformat()}
+    problem_store.reported(tmp_path, loaded, {"one": [problem_store.of_report(later)]}, NOW + timedelta(seconds=1))
+    [found] = problem_store.open_problems(tmp_path)
+    assert found.since == NOW + timedelta(seconds=1)      # mended and broken again is a new problem, as on the runner

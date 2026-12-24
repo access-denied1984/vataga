@@ -7,7 +7,7 @@ from pytest_bdd import given, parsers, then, when
 from tests.engine.test_daemon import Machine
 from tests.engine.test_finding_workflow import TRIAGE, Tracker, enter, investigate, world_of
 from vataga.adapters.github.issues_transport import Transport
-from vataga.engine import inbox, run
+from vataga.engine import application, inbox, run
 from vataga.engine.adapters.git import GitAdapter
 from vataga.engine.journal import Journal
 from tests.product.steps.core_steps import quiet
@@ -140,4 +140,11 @@ def _has_filed(scene, count):
 
 @then("the inbox holds no question of the finding")
 def _no_question(scene):
+    if scene.feature == "forbidden-word.feature":
+        return _no_question_at_all(scene)
     assert not inbox.open_ask(journal_of_finding(scene))
+
+
+def _no_question_at_all(scene):
+    """`forbidden-word.feature`: no service was down there, so no notice either."""
+    assert [item for item in application.list_inbox(scene.ctx) if item["ref"] == scene.finding.text()] == []

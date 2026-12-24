@@ -28,6 +28,8 @@ A role's started entry records the `per` values of its node, and its result take
 A base conflict is left in the worktree by `merge base` (recorded as an aborted step, not a result); the settings route
 `base conflict` to a role (shipped: the worker), whose prompt then says it resolves the unfinished merge; `merge base`
 goes on after it. A write refused for a forbidden word (guard.py) aborts the step and asks the owner (`<step>: forbidden word`).
+Before that, a role run whose answer or commit messages hold one ends as `forbidden word` and only the places are recorded (`words_held`):
+the scheme runs the role again twice, then asks `<node>: forbidden word`.
 Step `checks` follows the setting `checks_from`: the code host's checks, the repository's `check` command run in the task's
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
 A task is stacked on the blocker whose open PR holds the heads of its other blockers' open PRs (`ports.stacking`): its branch
@@ -55,6 +57,7 @@ from pathlib import Path
 from ..adapters.github.git_tools import git as run_git
 from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures, needs as need_cases
+from ..findings.application import repair as repairs
 from ..questions import application as questions
 from . import machine_check, problems as problem_store
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
@@ -424,7 +427,8 @@ def run_split(ctx, node):
                 lambda part=part: ctx.tracker.task(part).status == ctx.tracker.statuses[PART_QUEUED])
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed, **extra}, note=f"{len(failed)} writes of the split were not made")
-    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker), lambda: True)
+    attempt("the split parts admitted", lambda: take.admit_split(ctx.loaded, ctx.engine.repository, ctx.task.number, parts, ctx.tracker,
+            lambda: findings_module.split_repair(ctx.engine, ctx.task.number, parts, ctx.loaded)), lambda: True)
     if failed:
         return Done("partial", {"tasks": parts, "failed": failed, **extra}, note="the split parts were not admitted")
     said = "split into " + ", ".join(f"#{part}" for part in parts)       # for the note and the journal entry: the tracker is sent only the word of the setting
@@ -2027,7 +2031,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}{step}
-{inputs}{rules}{no_progress}{not_committed}
+{inputs}{rules}{no_progress}{not_committed}{forbidden}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -2334,6 +2338,33 @@ def not_committed_part(ctx, role):
             f"Commit what is work (`git add`, `git commit`); remove or ignore the rest. Before you say done, `git status --short` lists nothing.\n")
 
 
+FORBIDDEN_WORD = failures.FORBIDDEN_WORD        # the engine's result for a run whose answer or commit messages hold a forbidden word
+
+
+def words_held(ctx, step, info, answer, writes):
+    """The places of the forbidden words in what the run `info` of `step` hands over: its `answer` and, for a role that writes code
+    (`writes`), the messages of the commits a push would publish. [] outside a public repository, for a run of an excursion (a conflict
+    has no way back: the check of the push finds it) and in a scheme with no edge for it. OSError: the deny list cannot be read."""
+    reruns = getattr(ctx.flow, "reruns", None)
+    if (not ctx.loaded.value(f"repositories.{ctx.engine.repository}.public", False) or info.get("via")
+            or reruns is None or not reruns(step, FORBIDDEN_WORD)):
+        return []
+    messages = []
+    if writes and ctx.branch and Path(info["folder"]).is_dir():
+        messages = ctx.git.outgoing(info["folder"], info.get("remote"))[1:]       # the first is the branch's name, which no role can mend
+    return guard.held(answer, messages, guard.listed())
+
+
+def words_part(ctx, role):
+    """The part of the prompt of a role whose last result was given back for a forbidden word, else empty."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != FORBIDDEN_WORD:
+        return ""
+    provider = (getattr(ctx, "model", None) or "").partition(":")[0]
+    terms = guard.listed() if guard.tells(ctx.loaded, ctx.engine.repository, provider) else []
+    return guard.given_back(last["data"]["places"], terms)
+
+
 def merging_pushed(ctx):
     """Whether the open merge is of commits somebody else pushed to the branch (`push` aborted at it), not of the base (`merge base` did)."""
     stopped = next((e["aborted"] for e in reversed(ctx.journal.read()) if isinstance(e.get("aborted"), str)), None)
@@ -2374,7 +2405,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
                          + agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
+                         qa=check_text(ctx, role, selection), rules=rules, forbidden=guard.told_words(loaded, ctx.engine.repository, (getattr(ctx, "model", None) or "").partition(":")[0]), no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role) + words_part(ctx, role),
                          **words)
 
 
@@ -2540,6 +2571,9 @@ def resumes(ctx, step):
     adapter = lambda model: agents.adapter_name(ctx.loaded, model.partition(":")[0])
     if adapter(began["model"]) != adapter(ctx.model):
         return None
+    words = lambda model: guard.tells(ctx.loaded, getattr(getattr(ctx, "engine", None), "repository", None), model.partition(":")[0])
+    if words(began["model"]) != words(ctx.model):       # the session holds the forbidden words, or lacks them
+        return None
     detail = last.get("reason") or kind
     prompt = ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
     kept = [line for e in entries if e.get("handle") == last["handle"] and (line := kept_line(e))]     # the session does not know what the engine moved since
@@ -2582,9 +2616,11 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
     else:
         pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
         why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
-    if not (pools and all(": held: " in line for line in pick.reasons)):      # the notice of a hold, in journal 0, says it for every task
+    if not (pools and all(": held: " in line for line in pick.reasons)):      # the problem of a held provider says it for every task
         notice(ctx, hide(f"{role} waits for a pool: {why}"))
-    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
+    held_models = [line.partition(": held: ")[0] for line in pick.reasons if ": held: " in line]      # the daemon's problem of a held provider
+    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools,
+                                       **({"held_models": held_models} if held_models else {})})
 
 
 def waits_for_need(ctx, name, reason):
@@ -2770,7 +2806,7 @@ def role_run(ctx, step):
             prompt = stand_actions.mask(ctx, role)(prompt)
     except inputs.TrackerUnavailable as error:
         return Pending(str(error), wait={"waiting_for": "tracker_read"})
-    except inputs.InputUnavailable as error:
+    except (inputs.InputUnavailable, guard.Forbidden) as error:      # Forbidden: the words the role must be told cannot be read
         return Pending(str(error))
     except (LiveCheckError, includes.IncludeError) as error:        # nothing is started: the role would run without a part of what it needs
         return Done("failed", {"reason": str(error), "failure": CLIENT})
@@ -2998,6 +3034,10 @@ def role_recover(ctx, step, started):
         found = {**found, "failure": {"kind": CLIENT}}
     if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
         return again
+    try:        # before anything of the answer is recorded, entered as a finding or written
+        places = [] if verdict == FAILED else words_held(ctx, step, info, found["data"], ctx.loaded.value(f"roles.{role}.writes_code"))
+    except OSError as error:        # the answer is kept and read again
+        return Pending(f"the deny list cannot be read ({error.__class__.__name__}), so the answer is not recorded")
     moved, uncommitted = {}, False
     if verdict != FAILED and handed_over(ctx, role, verdict):
         if held := stop_leftover(ctx, step, info["handle"]):
@@ -3018,8 +3058,17 @@ def role_recover(ctx, step, started):
             verdict, data = "changed", moved
         if cleaned and isinstance(data, dict):
             data = {**data, "cleaned": cleaned}
+    if places and moved:        # the change is found once, so it is the result; it holds nothing the role said
+        data = moved
+    elif places:      # the answer is not recorded, only where its words are
+        given = {"places": places, **({"commit": data["commit"]} if "commit" in data else {})}
+        if "plan_step" in info:
+            given["committed"] = data.get("commit") != info.get("commit") or committed_before(ctx, step)
+        if info.get("model"):
+            holds_module.cleared(engine_state(ctx), info["model"])
+        return Done(FORBIDDEN_WORD, given, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
     if "plan_step" in info and verdict == "done":       # the run was given one step: its `done` is the engine's `step`
-        if data.get("commit") == info.get("commit"):
+        if data.get("commit") == info.get("commit") and not committed_before(ctx, step):      # run again for its words only: no new commit
             verdict, data = FAILED, {**data, "reason": "the step made no commit"}
         else:
             verdict, data = plan_steps.STEP, {**data, "plan_step": info["plan_step"], "steps": info["steps"], "plan": info["plan"]}
@@ -3045,6 +3094,19 @@ def role_recover(ctx, step, started):
             ctx.journal.append({"note": f"a finding of {role} was not entered: it restates the failed test {test} of the checks of this task", "source": "engine"})
         enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
+
+
+def committed_before(ctx, step):
+    """Whether a run of the planned `step` that was given back for a forbidden word had committed, with nothing since but runs that handed
+    over no work."""
+    for entry in reversed(ctx.entries):
+        if entry.get("step") != step or "result" not in entry:
+            continue
+        if entry["result"] == FORBIDDEN_WORD and (entry.get("data") or {}).get("committed"):
+            return True
+        if entry["result"] not in (FORBIDDEN_WORD, NOT_COMMITTED, FAILED):
+            return False
+    return False
 
 
 def handed_over(ctx, role, verdict):
@@ -3555,11 +3617,16 @@ def active_wait(entries, step, token):
     return None
 
 
-def tracker_waits(entries):
-    """`[(index, entry)]` of the waits for the tracker in force, of every step and branch: each begins a period of its own."""
+def waits_in_force(entries, what):
+    """`[(index, entry)]` of the waits for `what` (`waiting_for`) in force, of every step and branch."""
     pairs = {(entry["waiting"], entries_module.token_of(entry)) for entry in entries if "waiting" in entry}
     found = sorted(index for step, token in pairs if (index := active_wait(entries, step, token)) is not None)
-    return [(index, entries[index]) for index in found if entries[index].get("waiting_for") == "tracker_read"]
+    return [(index, entries[index]) for index in found if entries[index].get("waiting_for") == what]
+
+
+def tracker_waits(entries):
+    """The waits for the tracker in force: each begins a period of its own."""
+    return waits_in_force(entries, "tracker_read")
 
 
 def journal_waiting(ctx, step, note, wait={}):
@@ -3725,6 +3792,21 @@ def error_place(error):
     return f"{type(error).__name__}:{own[-1][0].stem}.{own[-1][1]}" if own else ""
 
 
+def raised_at(engine, error):
+    """`file:line` (from the root of the code) of the innermost line of the engine that raised `error`, the files of `repairs.helpers` passed
+    over; None when no other line of it is in the traceback."""
+    root = Path(__file__).resolve().parents[2]
+    package = str(root / "vataga")
+    frames = [(Path(f.f_code.co_filename).relative_to(root).as_posix(), line) for f, line in traceback.walk_tb(error.__traceback__)
+              if f.f_code.co_filename.startswith(package)]
+    return repairs.raised_at(frames, engine.loaded.value("repairs.helpers", []))
+
+
+def place_fields(engine, error):
+    """What an `error` entry says of where `error` was raised: its `place` (`error_place`) and `raised_at`."""
+    return {**({"place": place} if (place := error_place(error)) else {}), **({"raised_at": line} if (line := raised_at(engine, error)) else {})}
+
+
 def counts_unread(error):
     """Whether a read of the facts that raised `error` is a failure of the task (`failures.counts_unread`)."""
     from . import machine_check      # it imports modules that import this one
@@ -3743,7 +3825,7 @@ def record_unread(engine, ref, journal, error):
         return
     journal.first = journal.first or first_entry(ref)      # the read may fail before anything began the journal
     journal.append({"error": failures.FACTS, "reason": repr(error), "source": "engine", **({"engine": engine.commit} if engine.commit else {}),
-                    **({"place": place} if (place := error_place(error)) else {})})
+                    **place_fields(engine, error)})
 
 
 def read_counted(engine, ref, journal, entries, cached=False):
@@ -3857,7 +3939,7 @@ def record_repair(engine, journal, entries, flow):
         return
     entry, step, cause = found
     journal.append({"repair": step, "cause": cause, "key": failures.key(entry, step, cause), **({"engine": engine.commit} if engine.commit else {}),
-                    "source": "engine"})
+                    **({"raised_at": entry["raised_at"]} if cause == failures.ERROR and entry.get("raised_at") else {}), "source": "engine"})
 
 
 def setup_command(engine):

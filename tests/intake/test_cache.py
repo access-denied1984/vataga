@@ -109,3 +109,20 @@ def test_the_facts_of_a_reference_are_what_it_read(store):
     store.add_reader(TASK, "app#1")
     assert facts_of(store, "app#1") == {TASK.text(): "one"}
     assert facts_of(store, "app#9") is None
+
+
+def test_a_store_written_before_keys_named_a_repository_is_read_anew_and_keeps_its_waits(tmp_path):
+    path = tmp_path / "core.db"
+    old = FactStore(path)
+    db, was = old.connection(), '["tracker","task",[1]]'
+    db.execute("INSERT INTO facts (key, source, value, read_at) VALUES (?, 'github', NULL, 1.0)", (was,))
+    db.execute("INSERT INTO readers VALUES (?, 'o/a#1')", (was,))
+    for reference in ("o/a#1", "o/b#1", ""):       # "": a read no task waited for
+        db.execute("INSERT INTO wanted VALUES (?, ?, 2.0)", (was, reference))
+    old.close()
+    found = FactStore(path)
+    a, b = (Key("tracker", "task", (1,), name) for name in ("o/a", "o/b"))
+    assert found.keys() == []
+    assert found.wanted() == [(a, "o/a#1"), (b, "o/b#1")]
+    assert found.readers(a) == ["o/a#1"]
+    found.close()

@@ -50,8 +50,9 @@ A step that fails (is refused, or raises) is tried again after `daemon.poll_inte
 at, until an interrupt of the workflow's scheme holds the task (the shipped `step fails` leads to the wait `wait for repair`). Only a
 round whose scheme says nothing of a failure (an older pin) gets one inbox entry after `daemon.failures` of them in a row
 (`<step>: gave up`, options retry and stop) and no more tries.
-A task that waits for repair (its journal's `repair` entry) is told in one notice per cause (`repair:<key>`, journal 0) that names the
-tasks; a task that joins the cause replaces it, and it closes when none waits (`RepairNotices`).
+The tasks that wait for repair (their journals' `repair` entries) for one cause are one problem (`repair:<key>`) that names them, shown
+as `repairs.show` says; it closes when none waits (`RepairProblems`). Where a step raised, one finding for the cause is entered in the
+repository of `repairs.repository`, when it is served.
 A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5.
 A step that met a failure of a service (the adapter's error says so with its `reason`: no connection, a timeout, a 5xx, a rate limit, a
 refused login) waits and writes no `error`: it is tried again after the rate limit's reset, or after a backoff that doubles from
@@ -81,10 +82,11 @@ from types import SimpleNamespace
 from urllib.parse import quote, unquote
 
 from ..common import pathinstall, versions
-from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
+from . import (api, api_json, branches, bridge, chat, events, findings, funnel, inbox, migrations, notify, orphans, queue_tree, refs, run, settings, stands,
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
 from ..dispatch.application import failures as failed_steps
+from ..dispatch.application.ready import with_repairs
 from ..intake.domain.budget import busy_text
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
@@ -111,7 +113,6 @@ GAVE_UP = "gave up"
 RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
 RULES_WAIT = "rules-wait:"            # the notice of a long wait for the tracker: token `rules-wait:<journal>:<index of the wait>`
-HELD = "held"                       # the notice of a hold: `held: <key>: <kind> until <time>`, token `hold:<key>`
 RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"
 NOT_UPDATED_TOKEN = "update"
@@ -123,7 +124,7 @@ STOP_GRACE = 1      # seconds past `daemon.stop_wait` a `serve` has to return be
 SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a task woken by its own event steps before them
 
 
-REPAIR, REPAIRED = "repair:", "repaired"      # the token of the notice of a cause tasks wait for, and the result that closes it
+REPAIR = "repair:"      # what begins the key of the problem of a cause tasks wait for repair
 UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # a repository whose settings do not load
 
 
@@ -242,12 +243,6 @@ def failures(entries, step, retries=lambda step: True):
     of the step or an entry of the owner starts the count again; a run that ended for a cause outside the model is not counted
     (`failures.in_row`)."""
     return failed_steps.in_row(entries, step, failed_steps.FAILED_CAUSES, retries)
-
-
-def hold_closes(loaded, key):
-    """How many models of the roles the hold on `key` (a provider or a model) closes."""
-    return sum(1 for role in loaded.names("roles") for model in loaded.value(f"roles.{role}.models") or ()
-               if model == key or model.partition(":")[0] == key)
 
 
 def transient_in_a_row(entries, step):
@@ -532,13 +527,13 @@ def close_newer(engine):
     notices.append(inbox.closing_step(ask, "daemon", "taken over"))
 
 
-class RepairNotices:
-    """One inbox notice for each cause tasks wait for repair (token `repair:<key>`), until the problem is shown with the services (#1427).
-    It stands in journal 0 of one of the repositories and names the tasks. The waits are kept in memory: every journal of a repository is
-    read once, then those of the tasks that were stepped or wait."""
+class RepairProblems:
+    """One problem of the store for each cause tasks wait for repair (key `repair:<key>`, ADR 0022), shown as `repairs.show` says.
+    The waits are kept in memory: every journal of a repository is read once, then those of the tasks that were stepped or wait."""
 
     def __init__(self):
         self.waits, self.read = {}, set()       # reference -> (its `Ref`, the key); the repositories whose journals were all read
+        self.raised = {}        # reference -> (name of the wait, line that raised, commit): the waits a finding may be entered for
 
     def due(self, engines):
         return any(repository not in self.read for repository in engines)
@@ -548,19 +543,40 @@ class RepairNotices:
         found = None
         if any("repair" in entry for entry in entries):
             found = failed_steps.waiting(entries, run.retries_of(engine, ref, entries))
+        self.raised.pop(ref.text(), None)
         if found:
             self.waits[ref.text()] = (ref, found["key"])
+            if found.get("raised_at") and not findings.looks_into_findings(engine, ref.workflow):
+                index = next(i for i, entry in enumerate(entries) if entry is found)
+                self.raised[ref.text()] = (f"{ref.text()}@{index}", found["raised_at"], found.get("engine"))
         else:
             self.waits.pop(ref.text(), None)
 
-    def sync(self, engines, stepped, state, source):
-        """Bring the notices of `engines`' repositories up to what their tasks wait for; `stepped`: the `Ref`s stepped since the last call.
-        Whether a journal 0 was written."""
-        engines = dict(sorted(engines.items()))
-        for repository, engine in engines.items():
+    def enter(self, target, looked, served, log):
+        """One finding for each cause a step raised, in the repository of `target`, from the waits of the repositories `looked`, of those
+        `served`."""
+        causes = {key: [] for key in findings.waited_causes(target)}     # one with no wait left here ends its recorded ones
+        for reference, raised in sorted(self.raised.items()):
+            if reference in self.waits and self.waits[reference][0].repository in looked:
+                causes.setdefault(self.waits[reference][1], []).append(raised)
+        for key, raised in causes.items():
+            _, line, commit = raised[0] if raised else (None, None, None)
+            try:
+                findings.enter_repair(target, key, line, commit, [wait for wait, _, _ in raised], looked, served)
+            except Exception as error:      # one cause that cannot be entered must not keep the others, or the problems, out
+                log(f"engine: {target.repository}: no finding was entered for the repair of {key}: {error}")
+
+    def sync(self, engines, served, stepped, state, source, now, target=None, log=print):
+        """Bring the problems up to what the tasks of `engines`' repositories wait for; `served`: all the repositories the engine serves, those
+        another reader looks at among them; `stepped`: the `Ref`s stepped since the last call.
+        Whether a problem or a journal changed. `target`: the engine of `repairs.repository`, None when nothing is entered."""
+        retired = False
+        self.read &= set(engines)       # one that left is read again when it comes back: its waits may have changed meanwhile
+        for repository, engine in sorted(engines.items()):
             if repository not in self.read:
                 for ref, entries in run.journals_of(engine):
                     self.look(engine, ref, entries)
+                retired = retire_repair_notices(repository, engine.state if engine.state is not None else state, source) or retired
                 self.read.add(repository)
         for ref in [*stepped, *(ref for ref, _ in list(self.waits.values()))]:
             if ref.repository in engines:
@@ -568,32 +584,29 @@ class RepairNotices:
         waits = {}
         for reference, (ref, key) in sorted(self.waits.items()):
             if ref.repository in engines:
-                waits.setdefault(key, []).append(reference)
-        journals = {name: Journal(name, 0, engine.state if engine.state is not None else state) for name, engine in engines.items()}
-        entries = {name: journal.read() for name, journal in journals.items()}
-        told, at = {}, {}       # key -> the tasks its standing notice named (open, or seen by the owner), and its repository
-        for name, found in entries.items():
-            for entry in found:
-                token = entries_module.token_of(entry)
-                if token.startswith(REPAIR):
-                    key = token.removeprefix(REPAIR)
-                    if "asked" in entry:
-                        told[key], at[key] = entry["tasks"], name
-                    elif entry.get("result") == REPAIRED:
-                        told.pop(key, None)
-        tell, over = failed_steps.untold(waits, told)
-        for key in [*tell, *over]:
-            name = at.get(key) or waits[key][0].rpartition("#")[0]
-            ask = inbox.open_ask_of(entries[name], REPAIR + key)
-            if key in over:
-                journals[name].append(inbox.closing_step(ask or {"token": REPAIR + key}, source, REPAIRED))
-                continue
-            if ask:
-                journals[name].append(inbox.closing_step(ask, source, "replaced"))
-            tasks = waits[key]
-            journals[name].append({"asked": f"waits for repair: {key}: {', '.join(tasks)}", "token": REPAIR + key, "tasks": tasks, "options": {},
-                                   "head": None, "reason": "a step keeps failing: these tasks are tried again by themselves", "source": source})
-        return bool(tell or over)
+                waits.setdefault(f"{REPAIR}{key}", (key, []))[1].append(reference)
+        if target is not None:
+            self.enter(target, set(engines), set(served), log)
+        return problems.repairs_held(state, waits, set(engines), now) or retired
+
+
+def report_unrepairable(loaded, repository, log):
+    """Say at the load that `repairs.repository` names a repository no failure of the engine can be entered in."""
+    if repository != loaded.value("repairs.repository"):
+        return
+    try:
+        findings.workflow_of(loaded, repository)
+    except ValueError as error:
+        log(f"engine: repairs.repository is {repository!r}, but no failure of the engine is entered there: {error}")
+
+
+def retire_repair_notices(repository, state, source):
+    """Close the notices `repair:<key>` an earlier engine left in journal 0: the problems stand in their place. Whether it closed one."""
+    journal = Journal(repository, 0, state)
+    asks = [ask for ask in inbox.open_asks(journal.read()) if ask.get("token", "").startswith(REPAIR)]
+    for ask in asks:
+        journal.append(inbox.closing_step(ask, source, "replaced"))
+    return bool(asks)
 
 
 # ---- the daemon
@@ -678,7 +691,7 @@ class Daemon:
         self.chatting = {}              # reference -> the future of a chat flush in the pool: it holds a slot until it ends
         self.chat_waiting = {}          # reference -> Ref of a chat outbox with a message that waits for a free slot
         self.epics = {}                 # reference of an epic -> the references of its tasks, in dependency order
-        self.hold_notices = None        # the repositories whose journal 0 may hold the notice of a hold: None until the first look
+        self.hold_notices_closed = set()    # the repositories whose old notices of holds were looked for
         self.paused_until, self.paused_in = None, None    # GitHub's reset time while the poll reads nothing, and the repository whose journal 0 shows the notice
         self.next_poll = 0.0
         self.looks = None               # reference -> the stamp of its journal, while `watch_agents` or `watch_rules_waits` runs
@@ -718,7 +731,7 @@ class Daemon:
         self.inbox_changed = True       # a journal changed (or the daemon just started): the open questions are looked at again
         self.refused_until = None       # `clock` before which no digest and no notice `filed` is sent: one was refused
         self.polled = False
-        self.repairs, self.stepped = RepairNotices(), []     # the notices of the causes tasks wait for, and the tasks stepped since they were looked at
+        self.repairs, self.stepped = RepairProblems(), []     # the causes tasks wait for, and the tasks stepped since they were looked at
         self.repairs_due = False        # a poll read the repositories since: the tasks that wait are looked at again
         self.stored = store.load(state, log)    # `store.Stored`: what the last daemon read, shown until this one reads it again
         self.written = self.stored              # what facts.json holds
@@ -728,6 +741,7 @@ class Daemon:
         self.found = {}                 # repository -> the references its last find gave
         self.selected = {}              # repository -> `take.selection` its last find was made by
         self.by_order = set()           # the references last found because `queue.order` named them
+        self.repair_order = {}          # repository -> the tasks of a repair its last read of the queue joined to the order
         self.started = {}               # repository -> when a step of it last started (or when the daemon first saw it): the idle notice counts from there
         self.check_machine_with = machine_check or (lambda *args: machine_check_.causes(*args))     # `(loaded, repository, state, now)` -> the causes
         self.machine_causes = {}        # repository -> the `machine_check.Cause`s of its last check: it takes no task while there are any
@@ -805,6 +819,7 @@ class Daemon:
                 if settings.handed_over(loaded, repository):
                     close_unloaded(repository, self.state, "daemon", self.moment())
                 self.report_old_keys(loaded)
+                report_unrepairable(loaded, repository, self.log)
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 found.commit = self.started_at or ""
             except Exception as error:      # a repository that cannot be reached must not stop the others
@@ -946,8 +961,10 @@ class Daemon:
         return sorted(live, key=place.get)
 
     def owner_order(self):
-        """`queue.order` with each epic replaced by its tasks (`take.expanded`)."""
-        return take.expanded(self.value("queue.order"), self.epics,
+        """`queue.order`, joined by the tasks of a repair as the last read of the queue found them, with each epic replaced by its tasks
+        (`take.expanded`)."""
+        repairs = [reference for found in list(self.repair_order.values()) for reference in found]
+        return take.expanded(with_repairs(list(self.value("queue.order")), repairs, self.value("repairs.queue")), self.epics,
                              lambda repository: self.loaded_of(repository) if repository in self.served() else None)
 
     # the changes
@@ -1350,10 +1367,11 @@ class Daemon:
         try:
             rows = tracker.queue()
             if take.mode(loaded, repository) == take.ORDER:
-                named, unresolved = take.named(loaded, repository, tracker)
+                repairs = self.repair_order[repository] = findings.repair_tasks(engine)
+                named, unresolved = take.named(loaded, repository, tracker, repairs)
                 entries, members = self.queue_entries(engine, named, old)
-                unresolved += take.without_tasks(loaded, repository, entries, members)
-                unnamed = take.not_named(loaded, repository, rows, members)
+                unresolved += take.without_tasks(loaded, repository, entries, members, repairs)
+                unnamed = take.not_named(loaded, repository, rows, members, repairs)
             else:
                 entries, members = self.queue_entries(engine, rows, old)
         except Exception as error:      # a tracker may fail in any way: the tree stays
@@ -2110,7 +2128,8 @@ class Daemon:
             if engine is not None:
                 entries[reference] = self.journal(engine, known.ref).read()
         place = rank(self.owner_order(), sorted(self.known, key=self.sequence.get))
-        down = problems.open_problems(self.state)
+        providers = problems.provider_keys(self.loaded)      # a held provider is called by nobody: no step has to go alone
+        down = [problem for problem in problems.open_problems(self.state) if problem.key not in providers]
         started = 0
         for reference in sorted(entries, key=lambda r: self.sort_key(r, entries[r], place)):
             known = self.known[reference]
@@ -2212,21 +2231,56 @@ class Daemon:
             self.inbox_changed = True
 
     def watch_holds(self):
-        """Once per tick, per repository: the notices of the holds in journal 0. A hold of a kind with `notice = "held"`
-        has one while a begun step of the repository waits for a pool of its provider; one of `notice = "always"` while it closes a model some
-        role lists. A notice is opened once per hold (the `at` of the hold, kept as `since`): one the owner has seen is not opened again; it
-        closes by itself when no longer wanted. Each has the token `hold:<key>`, beside the daemon's other notices."""
-        first, self.hold_notices = self.hold_notices is None, self.hold_notices or set()
+        """Once per tick: one problem of the store for each provider whose hold tasks wait for, answered when none does (ADR 0024)."""
+        waits, held = [], {}
+        looped = set(self.looped())
         for repository, engine in self.engines().items():
-            state = engine.state if engine.state is not None else self.state
             try:
-                found = holds_.all_holds(state, engine.now())
-                if found or first or repository in self.hold_notices:        # else its journal 0 has no notice of a hold to close
-                    self.hold_notices.discard(repository)
-                    if self.watch_holds_of(repository, engine, state, found):
-                        self.hold_notices.add(repository)
-            except Exception as error:      # a notice that cannot be written must not stop the queue
-                self.log(f"engine: {repository}: the notices of the holds were not kept: {error}")
+                state = engine.state if engine.state is not None else self.state
+                self.close_hold_notices(repository, state)
+                if not holds_.all_holds(state, engine.now()):
+                    continue        # nothing is held: no journal is read
+                journals = self.open_journals(repository, engine) if repository in looped else self.pulled_journals(repository, state)
+                for reference, entries in journals:
+                    if not self.fleet.here(reference):
+                        continue
+                    for _, wait in run.waits_in_force(entries, "pool"):
+                        models = wait.get("held_models") or []
+                        waits.append((reference, models))
+                        for model in models:
+                            if found := holds_.held(state, model, engine.now()):
+                                held[model] = found
+            except Exception as error:      # one repository that cannot be read must not stop the problems of the others
+                self.log(f"engine: {repository}: the waits for held providers were not read: {error}")
+        try:
+            if problems.held_providers(self.state, self.loaded, waits, held.get, self.moment()):
+                self.inbox_changed = True
+        except Exception as error:      # a problem that cannot be kept must not stop the queue
+            self.log(f"engine: the problems of the held providers were not kept: {error}")
+
+    def open_journals(self, repository, engine):
+        """`(reference, entries)` of the tasks of `repository` the daemon's loop steps and has not seen end."""
+        for reference, known in list(self.known.items()):
+            if known.repository == repository and not known.ended:
+                yield reference, self.journal(engine, known.ref).read()
+
+    def pulled_journals(self, repository, state):
+        """The same for a repository the core pulls, whose tasks the daemon does not know: every journal of this machine (a task that
+        ended has no wait in force)."""
+        for found, name in Journal.all(state):
+            if found == repository:
+                yield f"{repository}#{name}", Journal(repository, name, state).read()
+
+    def close_hold_notices(self, repository, state):
+        """Once per start: the notices of holds an earlier engine left open in journal 0 are closed."""
+        if repository in self.hold_notices_closed:
+            return
+        notices = Journal(repository, 0, state)
+        for ask in inbox.open_asks(notices.read()):
+            if entries_module.token_of(ask).startswith("hold:"):
+                notices.append({"step": "daemon", "result": "released", "token": entries_module.token_of(ask), "source": "daemon"})
+                self.inbox_changed = True
+        self.hold_notices_closed.add(repository)
 
     def watch_rules_waits(self, now):
         """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds. Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
@@ -2286,55 +2340,6 @@ class Daemon:
         if (known is not None and known.ended) or not self.fleet.here(ref.text()):
             return False
         return any(found == int(index) for found, _ in self.tracker_waits_in(engine, ref.text(), ref))
-
-    def watch_holds_of(self, repository, engine, state, found):
-        """Open and close the notices of `found` (the holds in force) in journal 0; whether one stands afterwards."""
-        notices = Journal(repository, 0, state)
-        entries = notices.read()
-        wanted, loaded = {}, engine.loaded
-        waiting = None
-        for hold in found:
-            mode = loaded.value(f"run_failures.{hold.kind}.notice")
-            if mode == "always":
-                wanted_by = hold_closes(loaded, hold.key)
-            elif mode == "held":
-                if waiting is None:
-                    waiting = self.waiting_for_pools(repository, engine)
-                wanted_by = waiting.get(hold.key.partition(":")[0], 0)
-            else:
-                continue
-            if wanted_by:
-                wanted[f"hold:{hold.key}"] = (hold, wanted_by, mode)
-        for token, (hold, count, mode) in wanted.items():
-            if inbox.open_ask_of(entries, token) is not None or any(entry.get("token") == token and entry.get("since") == hold.at.isoformat() for entry in entries):
-                continue
-            until = f" until {hold.until.astimezone(timezone.utc):%H:%M}" if hold.until else ""
-            reason = hold.reason or hold.kind
-            if mode == "held":
-                reason += f"; {count} waiting for it"
-            notices.append({"asked": f"held: {hold.key}: {hold.kind}{until}", "options": {}, "head": None, "reason": reason, "token": token,
-                            "since": hold.at.isoformat(), "source": "daemon"})
-            self.log(f"engine: {repository}: held: {hold.key}: {hold.kind}{until}")
-            self.inbox_changed = True
-        for ask in inbox.open_asks(entries):
-            token = entries_module.token_of(ask)
-            if token.startswith("hold:") and token not in wanted:
-                notices.append({"step": "daemon", "result": "released", "token": token, "source": "daemon"})
-                self.inbox_changed = True
-        return bool(wanted)
-
-    def waiting_for_pools(self, repository, engine):
-        """`{provider: how many begun steps of the repository wait for it}`: those whose last entry is a wait for a pool that names it."""
-        found = {}
-        for reference, known in list(self.known.items()):
-            if known.repository != repository or known.ended or not self.fleet.here(reference):
-                continue
-            entries = [entry for entry in self.journal(engine, known.ref).read() if "notice" not in entry]
-            last = entries[-1] if entries else {}
-            if last.get("waiting") and last.get("waiting_for") == "pool":
-                for pool in last.get("pools") or ():
-                    found[pool] = found.get(pool, 0) + 1
-        return found
 
     def blocked(self, known):
         """Whether a task that has not begun is held back by its blockers (`facts.blocked`); logged as the wait it is."""
@@ -2542,7 +2547,7 @@ class Daemon:
                 problems.leave(engine.state, reference, self.moment())
                 journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
                                 **({"engine": self.started_at} if self.started_at else {}),
-                                **({"place": place} if (place := run.error_place(error)) else {})})
+                                **run.place_fields(engine, error)})
                 self.fail(reference, node, repr(error))
         else:
             self.retry_later(known)     # before any step began (a read failed)
@@ -2652,25 +2657,29 @@ class Daemon:
         return datetime.fromtimestamp(self.clock(), timezone.utc)
 
     def show_problems(self):
-        """Mark the places each open problem has reached (`sources.<service>.show`): the queue, the inbox and Telegram read the marks."""
+        """Take in runner reports, then mark where each open problem has reached (`problems.show_by`)."""
         try:
+            if problems.reported(self.state, self.loaded, self.fleet.runner_problems(), self.moment()):
+                self.inbox_changed = True
             problems.keep_served(self.state, self.served(), self.moment())
             if problems.show_by(self.state, self.loaded, self.moment()):
                 self.inbox_changed = True
-        except OSError as error:
+        except Exception as error:      # a problem that cannot be kept or a file of the fleet that cannot be read must not stop the queue
             self.log(f"engine: the problems were not marked: {error}")
 
     def watch_repairs(self):
-        """After the steps and after a poll: the notices of the causes tasks wait for repair."""
+        """After the steps and after a poll: the problems of the causes tasks wait for repair."""
         engines = self.looped_engines()
         if not (self.stepped or self.repairs_due or self.repairs.due(engines)):
             return
         self.repairs_due, stepped, self.stepped = False, self.stepped, []
         try:
-            if self.repairs.sync(engines, stepped, self.state, "daemon"):
+            name = self.loaded.value("repairs.repository")
+            target = self.engine(name) if name in self.served() else None
+            if self.repairs.sync(engines, self.served(), stepped, self.state, "daemon", self.moment(), target, self.log):
                 self.inbox_changed = True
-        except Exception as error:      # a notice that cannot be written must not stop the queue
-            self.log(f"engine: the notices of the waits for repair were not kept: {error}")
+        except Exception as error:      # a problem that cannot be written must not stop the queue
+            self.log(f"engine: the problems of the waits for repair were not kept: {error}")
 
     def tend_models(self, now):
         """Once per poll, each managed provider: its unit is recorded as this daemon's, an idle one is unloaded (`runtimes.tend`)."""
@@ -3125,7 +3134,7 @@ def task_rows(loaded, engines, state, facts, titles=None):
             if ref not in wanted and run.runs_something(engine, ref):
                 wanted.append(ref)
         by_order = take.mode(engine.loaded, repository) == take.ORDER
-        taken = take.taken_ids(engine.loaded, repository, stored.queues.get(repository)) if by_order else set()
+        taken = take.taken_ids(engine.loaded, repository, stored.queues.get(repository), findings.repair_tasks(engine)) if by_order else set()
         for ref in wanted:
             lease = leases.get(ref.text())
             source = fleet_roots.selected(state, ref.text(), journals.get(ref.text(), []), lease, local_name)
@@ -3154,7 +3163,8 @@ def task_rows(loaded, engines, state, facts, titles=None):
                 ref.text(), title, step, state_name, at_text(entries),
                 inbox.last_output(engine, entries), pr, ref.workflow, ref.id, api_json.number_of(loaded, ref),
                 "now" if entries else "queued", machine=lease or machine))
-    order = take.expanded(loaded.value("queue.order"), epics, lambda repository: engines[repository].loaded if repository in engines else None)
+    repairs = [reference for engine in engines.values() for reference in findings.repair_tasks(engine)]
+    order = take.expanded(take.order_of(loaded, repairs), epics, lambda repository: engines[repository].loaded if repository in engines else None)
     place = rank(order, list(found))
     return [found[r][1] for r in sorted(found, key=lambda r: (not found[r][0], place[r]))]
 

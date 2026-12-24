@@ -1844,6 +1844,38 @@
         }
       }
     },
+    "repairs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "The repository a failure of the engine is entered in as a finding, one for each cause; `\"\"`: none. One that is not served gets none."
+        },
+        "helpers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Globs of files passed over when the line of the engine that raised is looked for."
+        },
+        "queue": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "first",
+            "last",
+            "none"
+          ],
+          "description": "Where the tasks of a repair stand when `queue.take = \"order\"`: `first` or `last` in the order the queue is read in (`queue.order` is not rewritten); `none`: only where the owner puts them."
+        },
+        "show": {
+          "type": "object",
+          "description": "`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
+        }
+      }
+    },
     "provider_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -1893,6 +1925,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+        },
+        "deny_terms": {
+          "type": "boolean",
+          "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
         }
       }
     },
@@ -2022,6 +2058,23 @@
             "minimum": 0,
             "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
           },
+          "show": {
+            "type": "object",
+            "description": "The same as `sources.<adapter>.show` for a problem of this provider; unset: `sources.default.show`."
+          },
+          "show_login": {
+            "type": "object",
+            "description": "The same while the reason is a refused login; unset: `sources.default.show_login`."
+          },
+          "settle": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds the provider has to answer before its next failure is a new problem; unset: `sources.default.settle`."
+          },
+          "deny_terms": {
+            "type": "boolean",
+            "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
+          },
           "paused_until": {
             "type": "string",
             "minLength": 1,
@@ -2136,7 +2189,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2194,7 +2247,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2252,7 +2305,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2310,7 +2363,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2368,7 +2421,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2426,7 +2479,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },
@@ -2484,7 +2537,7 @@
                 "held",
                 "always"
               ],
-              "description": "`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
+              "description": "Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."
             }
           }
         },

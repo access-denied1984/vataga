@@ -137,7 +137,7 @@ def _no_request(scene):
 def _stale_pr(scene, cw_cleanup):
     cw = cached_world(scene)
     warm(cw)
-    cw.store.mark_stale([Key("host", "pr_for_branch", (BRANCH,))])
+    cw.store.mark_stale([Key("host", "pr_for_branch", (BRANCH,), cw.engine.repository)])
     cw.before = len(journal(scene.ctx).read())
 
 
@@ -177,7 +177,7 @@ def merge_world(scene):
     pr = next(iter(cw.ctx.world.prs.values()))
     cw.pr = pr
     cw.target = pr.base
-    read_into(cw.store, "github", cw.engine.host, Key("host", "branch_head", (pr.base,)), cw.ctx.world.remote.get(pr.base), NOW)
+    read_into(cw.store, "github", cw.engine.host, Key("host", "branch_head", (pr.base,), cw.engine.repository), cw.ctx.world.remote.get(pr.base), NOW)
     return cw
 
 
@@ -230,7 +230,7 @@ def _read_after(scene):
 @then("the cache holds the merged pull request")
 def _cache_merged(scene):
     cw = scene.cw
-    entry = cw.store.entry(Key("host", "pr", (cw.pr.number,)))
+    entry = cw.store.entry(Key("host", "pr", (cw.pr.number,), cw.engine.repository))
     assert entry is not None and entry.value.state == "merged" and not entry.stale
 
 
@@ -281,7 +281,7 @@ def _checks_held(scene, state, cw_cleanup):
     cw.ctx.world.checks_result = state
     warm(cw)
     cw.head = next(iter(cw.ctx.world.prs.values())).head
-    assert cw.store.entry(Key("host", "checks", (cw.head,))).value == state
+    assert cw.store.entry(Key("host", "checks", (cw.head,), cw.engine.repository)).value == state
     cw.read_at = NOW
 
 
@@ -294,7 +294,7 @@ def _webhook_off(scene):
 def _poll_interval_passes(scene):
     cw = scene.cw
     interval = cw.engine.loaded.source_value("github", "poll_interval")
-    key = Key("host", "checks", (cw.head,))
+    key = Key("host", "checks", (cw.head,), cw.engine.repository)
     cw.clock[0] = cw.read_at + interval - 1
     cw.fresh_before = not is_stale(cw.store, key, cw.clock[0], 900, interval)
     cw.clock[0] = cw.read_at + interval + 1
@@ -305,7 +305,7 @@ def _checks_stale(scene):
     cw = scene.cw
     assert cw.fresh_before
     interval = cw.engine.loaded.source_value("github", "poll_interval")
-    assert is_stale(cw.store, Key("host", "checks", (cw.head,)), cw.clock[0], 900, interval)
+    assert is_stale(cw.store, Key("host", "checks", (cw.head,), cw.engine.repository), cw.clock[0], 900, interval)
 
 
 @then("the next pass reads them")
@@ -322,7 +322,7 @@ def _task_status(scene, status, cw_cleanup):
     cw = cached_world(scene)
     warm(cw)
     cw.status = status
-    assert cw.store.entry(Key("tracker", "task", (1,))).value is not None and not cw.store.entry(Key("tracker", "task", (1,))).stale
+    assert cw.store.entry(Key("tracker", "task", (1,), cw.engine.repository)).value is not None and not cw.store.entry(Key("tracker", "task", (1,), cw.engine.repository)).stale
 
 
 @when(parsers.parse('a step of task 1 sets its status to "{status}"'))
@@ -336,7 +336,7 @@ def _sets_status(scene, status):
 
 @then("the cache holds task 1 as stale")
 def _task_stale(scene):
-    assert scene.cw.store.entry(Key("tracker", "task", (1,))).stale
+    assert scene.cw.store.entry(Key("tracker", "task", (1,), scene.cw.engine.repository)).stale
 
 
 # ---- a list answers the single reads it holds, and a pass reads nothing twice
@@ -747,7 +747,7 @@ def _fetched_ago(scene, seconds, cw_cleanup):
     cw = install(scene.ctx.engine, scene.ctx.folder, [NOW])
     cw.ctx, cw.ref = scene.ctx, Ref(REPOSITORY, "task", "1", "")
     scene.cw = cw
-    apply_read(cw.store, "git", Key("git", "fetch", ()), True, None, NOW - seconds, {})
+    apply_read(cw.store, "git", Key("git", "fetch", (), cw.engine.repository), True, None, NOW - seconds, {})
     cw.clock[0] = NOW
 
 

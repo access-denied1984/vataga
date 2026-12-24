@@ -319,7 +319,7 @@ RUN_FAILURE = Table({
     "pause_max": Leaf("int", minimum=0, description="The longest `time` hold the backoff reaches, in seconds."),
     "again": Leaf("bool", description="true: the step runs again at once and the run is no failure of the role; false: the result `failed`."),
     "resume": Leaf("bool", description="true: the run that starts again resumes the refused run's session."),
-    "notice": Leaf("str", enum=("held", "always"), description="`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
+    "notice": Leaf("str", enum=("held", "always"), description="Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
 })
 
 # `[workflows.<w>.nodes.<id>]`, `.edges.<id>` and `.interrupts.<id>` of a scheme workflow (docs/engine-settings.md, "Schemes"): each key is a
@@ -390,6 +390,7 @@ SKILL_PLACES = Table({
 })
 
 TAKE = ("status", "order")        # `queue.take`
+REPAIRS_QUEUE = ("first", "last", "none")       # `repairs.queue`
 QUEUE_MODES = ("always", "schedule", "pause")     # `queue.mode`
 BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")      # the pages `web.budget_kb` names
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
@@ -403,6 +404,7 @@ PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` h
     "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server whose engine process is gone is stopped."),
     "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
     "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
+    "deny_terms": Leaf("bool", description="The roles this provider runs for a `public` repository are given the words of the deny list with their task."),
 }
 PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
 
@@ -601,6 +603,12 @@ SPEC = Table({
         "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login: waiting does not cure it."),
         "settle": Leaf("int", machine=True, minimum=0, description="Seconds a service has to answer before its next failure is a new problem."),
     })),
+    "repairs": Table({
+        "repository": Leaf("str", machine=True, empty=True, description='The repository a failure of the engine is entered in as a finding, one for each cause; `""`: none. One that is not served gets none.'),
+        "helpers": Leaf("list", machine=True, empty=True, description="Globs of files passed over when the line of the engine that raised is looked for."),
+        "queue": Leaf("str", machine=True, enum=REPAIRS_QUEUE, description='Where the tasks of a repair stand when `queue.take = "order"`: `first` or `last` in the order the queue is read in (`queue.order` is not rewritten); `none`: only where the owner puts them.'),
+        "show": Leaf("table", machine=True, description="`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."),
+    }),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -619,6 +627,9 @@ SPEC = Table({
         "window": Leaf("int", minimum=1, description="Local: the context window (tokens) a managed runtime starts the model with."),
         "command": _text(),                             # local, runtime `system`: the server command; unset: `runtimes.system.command`
         **PROVIDER_VALUES,
+        "show": Leaf("table", machine=True, description="The same as `sources.<adapter>.show` for a problem of this provider; unset: `sources.default.show`."),
+        "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login; unset: `sources.default.show_login`."),
+        "settle": Leaf("int", machine=True, minimum=0, description="Seconds the provider has to answer before its next failure is a new problem; unset: `sources.default.settle`."),
         "paused_until": Leaf("str", description='The owner\'s pause: `"always"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause).'),
         "budget": Leaf("int", minimum=1),               # api_key: the spend that closes it
         "spent": Leaf("int", machine=True, minimum=0,   # api_key: the spend so far
@@ -1264,6 +1275,10 @@ class Settings:
         """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""
         return self.value(f"providers.{provider}.{key}", self.value(f"provider_defaults.{key}"))
 
+    def provider_problem_value(self, provider, key):
+        """`providers.<p>.<key>` of a problem (`show`, `show_login`, `settle`), else `sources.default.<key>`."""
+        return self.value(f"providers.{provider}.{key}", self.value(f"sources.default.{key}"))
+
     def workflow_value(self, repository, workflow, key, default=None):
         """`repositories.<repository>.workflows.<workflow>.<key>`, else `workflows.<workflow>.<key>` (C5). A leaf is replaced
         whole; a table key (`per`, `on`, `passes`, `limits`) is the shipped table with the repository's leaves laid over it."""
@@ -1852,8 +1867,10 @@ class Settings:
                 self.fail(path, f"gives {place!r} {seconds!r}: seconds are a whole number from 0")
 
     def check_shown(self):
-        """`sources.<adapter>.show` and `show_login` name places of `PLACES`, each with whole seconds from 0."""
-        for path in [f"sources.{adapter}.{key}" for adapter in self.names("sources") for key in ("show", "show_login")]:
+        """`repairs.show` and the `show` and `show_login` of `sources.<adapter>` and `providers.<p>` name places of `PLACES`, each with
+        whole seconds from 0."""
+        for path in ["repairs.show", *(f"{table}.{name}.{key}" for table in ("sources", "providers") for name in self.names(table)
+                                       for key in ("show", "show_login"))]:
             self.check_places_of(path)
 
     def check_answered_by(self):

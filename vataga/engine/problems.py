@@ -15,7 +15,7 @@ from vataga.dispatch.application import problems as cases
 from vataga.intake.application.budget import busy_text
 from vataga.intake.start import GIT, account_name
 
-from . import trackers
+from . import holds, providers, trackers
 from .decisions import Wait
 
 from .journal import state_root
@@ -27,15 +27,62 @@ AT_ONCE = {place: 0 for place in cases.PLACES}      # its places: no setting del
 
 
 def _of(row):
-    answered_at = row["answered_at"]
+    answered_at, here = row["answered_at"], row.get("answered_here")
     return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], datetime.fromisoformat(row["since"]),
-                   datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"])
+                   datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"],
+                   {machine: tuple(refs) for machine, refs in row.get("elsewhere", {}).items()},
+                   datetime.fromisoformat(here) if here else None)
 
 
 def _row(problem):
+    found = {"key": problem.key, "kind": problem.kind, "name": problem.name, "reason": problem.reason, "since": problem.since.isoformat(),
+             "answered_at": problem.answered_at.isoformat() if problem.answered_at else None, "waiting": list(problem.waiting),
+             "repair": problem.repair, "shown": problem.shown}
+    if problem.elsewhere:
+        found["elsewhere"] = {machine: list(refs) for machine, refs in problem.elsewhere.items()}
+    if problem.answered_here:
+        found["answered_here"] = problem.answered_here.isoformat()
+    return found
+
+
+def public(problem, waiting):
+    """A problem as `GET /api/problems` answers it, with `waiting` as its tasks; a runner reports its own in the same shape."""
     return {"key": problem.key, "kind": problem.kind, "name": problem.name, "reason": problem.reason, "since": problem.since.isoformat(),
-            "answered_at": problem.answered_at.isoformat() if problem.answered_at else None, "waiting": list(problem.waiting),
-            "repair": problem.repair, "shown": problem.shown}
+            "waiting": list(waiting), "repair": problem.repair}
+
+
+def of_report(row):
+    """The problem of a row a runner reported; None when it is no such row."""
+    if not (isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("key", "kind", "name", "reason", "since"))
+            and isinstance(row.get("waiting"), list) and all(isinstance(ref, str) for ref in row["waiting"])
+            and (row.get("repair") is None or isinstance(row["repair"], str))):
+        return None
+    try:
+        since = datetime.fromisoformat(row["since"])
+    except ValueError:
+        return None
+    if since.tzinfo is None:        # it is compared with the hub's aware times
+        return None
+    return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], since, waiting=tuple(row["waiting"]), repair=row.get("repair"))
+
+
+def report(state):
+    """What a runner reports with its poll: its open problems, with the tasks of its own that wait."""
+    return [public(problem, problem.waiting) for problem in open_problems(state) if cases.waited_for(problem)]
+
+
+def reported(state, loaded, reports, now):
+    """On a hub: take `reports`, `{runner: [its problems]}`, as all the runners report now. Whether any problem changed."""
+    def settle(problem):        # settings or a need broken again are told anew, as where they are met
+        return 0 if problem.kind in (SETTINGS, need_cases.KIND) else _value(loaded, problem, "settle")
+
+    return cases.reported(File(state), reports, settle, now)
+
+
+def _value(loaded, problem, key):
+    """`providers.<p>.<key>` or `sources.<service>.<key>` of the problem."""
+    value = loaded.provider_problem_value if problem.name in loaded.provider_names() else loaded.source_value
+    return value(problem.name, key)
 
 
 class File:
@@ -78,14 +125,44 @@ def leave(state, ref, now):
     cases.leave(File(state), ref, now)
 
 
+def repairs_held(state, waits, looked, now):
+    """`waits` (`{key: (cause, tasks)}`) is what the journals of the repositories `looked` say waits for repair; whether a problem changed."""
+    return cases.repairs_held(File(state), waits, looked, now)
+
+
 def answered(state, key, now):
     """What `key` names works again."""
     cases.answered(File(state), key, now)
 
 
-def passed(state, ref, now):
+def passed(state, ref, now, keep=()):
     """A step of `ref` has got through: the services it waited for answer."""
-    cases.passed(File(state), ref, now)
+    cases.passed(File(state), ref, now, keep)
+
+
+# ---- the held providers
+
+def _key_of_account(account):
+    return f"service:{account}"
+
+
+def provider_keys(loaded):
+    """The keys of the problems of the providers: their holds open and close them, no step or call does."""
+    return {_key_of_account(providers.account_of(loaded, name)) for name in loaded.provider_names()}
+
+
+def held_providers(state, loaded, waits, hold_of, now):
+    """The problems of the providers whose holds tasks wait for (`cases.held_providers`). Whether any problem changed."""
+    found = cases.held_providers(waits, hold_of, lambda provider: providers.account_of(loaded, provider))
+    wanted = {_key_of_account(account): (name, reason, refs, loaded.provider_problem_value(name, "settle"))
+              for account, (name, reason, refs) in found.items()}
+    return cases.held(File(state), wanted, provider_keys(loaded), now)
+
+
+def _held_keys(state):
+    """The keys of the open problems of held providers."""
+    held = set(holds.providers_held(state).values())
+    return {problem.key for problem in open_problems(state) if problem.name in held}
 
 
 def open_problems(state):
@@ -101,13 +178,16 @@ def show(state, table_of, now):
 
 
 def show_by(state, loaded, now):
-    """`show` with the tables of the settings: `sources.<service>.show`, `show_login` while the login is refused."""
+    """`show` with the tables of the settings: `repairs.show` for a cause tasks wait for repair, else `sources.<service>.show` or
+    `providers.<p>.show`, `show_login` while the login is refused."""
     def table_of(problem):
         if problem.kind == SETTINGS:
             return AT_ONCE
         if problem.kind == need_cases.KIND:
-            return loaded.value(f"machine.needs.{problem.name}.show", AT_ONCE)
-        return loaded.source_value(problem.name, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
+            return loaded.value(f"machine.needs.{problem.name.partition(' on ')[0]}.show", AT_ONCE)      # a hub names the runner after it
+        if problem.kind == cases.ENGINE:
+            return loaded.value("repairs.show", {})
+        return _value(loaded, problem, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
 
     return show(state, table_of, now)
 
@@ -140,7 +220,7 @@ def keep_served(state, served, now):
             answered(state, problem.key, now)
         for ref in problem.waiting:
             if ref.rpartition("#")[0] not in served:
-                leave(state, ref, now)
+                cases.drop(File(state), ref, now)
 
 
 # ---- the service of an engine a task waits for
@@ -206,4 +286,4 @@ def stepped(engine, intake, ref, outcome, now):
     if waits in ("busy", "stopping") or waits.startswith(("write held:", "write refused:", "branch busy:")):
         return
     if not (waits.startswith(("source ", "waits for facts")) or waits.endswith(" does not answer")):
-        passed(engine.state, ref, now)
+        passed(engine.state, ref, now, _held_keys(engine.state))

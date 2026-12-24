@@ -35,7 +35,7 @@ Feature: The digest
 
   Rule: One cause that stops tasks is one problem
 
-    @target @task-1427
+    @task-1427
     Scenario: Three tasks that wait for one cause are one row and one message
       Given 3 tasks wait for repair because the step "push" raised the same error
       When an hour passes
@@ -43,7 +43,7 @@ Feature: The digest
       And the inbox holds 1 notice of that error
       And the owner's phone got 1 message
 
-    @target @task-1427
+    @task-1427
     Scenario: A try that fails again tells nothing new
       Given 3 tasks wait for repair because the step "push" raised the same error
       And the owner was told of it
@@ -52,31 +52,31 @@ Feature: The digest
 
   Rule: The engine enters a finding for its own failure
 
-    @target @task-1427
+    @task-1427
     Scenario: Two tasks stopped by one error of the engine give one finding
       Given failures of the engine are entered in the repository "acme/engine"
       And 2 tasks wait for repair because the step "push" raised the same error in the engine's code
       Then "acme/engine" has 1 finding, at the line of the engine that raised
 
-    @target @task-1427
+    @task-1427
     Scenario: Two failed git commands of different steps are two causes
       Given failures of the engine are entered in the repository "acme/engine"
       And task 1 waits for repair because git failed in "push", and task 2 because git failed in "merge base"
       Then "acme/engine" has 2 findings
 
-    @target @task-1427
+    @task-1427
     Scenario: Without a repository for repairs nothing is entered
       Given the settings name no repository for repairs
       And a task waits for repair because the step "push" raised in the engine's code
       Then no repository has a new finding
 
-    @target @task-1427
+    @task-1427
     Scenario: A failure while a finding is looked into enters no finding
       Given failures of the engine are entered in the repository "acme/engine"
       And a finding waits for repair because its step raised in the engine's code
       Then "acme/engine" has no new finding
 
-    @target @task-1427
+    @task-1427
     Scenario Outline: The tasks of a repair join the queue where the settings say
       Given the queue takes tasks in the owner's order and repairs stand "<place>"
       When the finding of a failure of the engine files a task

@@ -6,7 +6,7 @@ import pytest
 
 from vataga.dispatch.domain import failures
 from vataga import cli
-from vataga.engine import daemon, inbox, interpret, pin, replay, run, scheme as schemes
+from vataga.engine import daemon, inbox, interpret, pin, problems, replay, run, scheme as schemes
 from vataga.engine.agent import RUNNING
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Facts
@@ -95,7 +95,7 @@ def turn(world):
 
 
 def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
-    # Exercise the core seam with the journal and notice; test_what_holds_a_task tests the rule.
+    # Exercise the core seam with the journal and problem; test_what_holds_a_task tests the rule.
     world = UpdateWorld(tmp_path, pulled=("alpha",), code=False)
     try:
         engine = world.engine("alpha")
@@ -118,15 +118,15 @@ def test_the_core_asks_nothing_of_a_task_its_scheme_holds(tmp_path):
         assert [entry["asked"] for entry in journal.read() if "asked" in entry] == []
 
         def told():
-            return [e for e in Journal("alpha", 0, world.state).read() if str(e.get("token", "")).startswith("repair:")]
+            return problems.open_problems(world.state)
         for _ in range(300):
             turn(world)
             if told():
                 break
-        [notice] = told()
+        [problem] = told()
         [repair] = [entry for entry in journal.read() if "repair" in entry]
         assert (repair["repair"], repair["cause"]) == ("push", "error")
-        assert repair["key"].startswith("RuntimeError:") and notice["token"] == f"repair:{repair['key']}"
+        assert repair["key"].startswith("RuntimeError:") and (problem.key, problem.waiting) == (f"repair:{repair['key']}", ("alpha#1",))
     finally:
         world.stop()
 

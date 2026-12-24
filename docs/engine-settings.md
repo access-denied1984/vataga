@@ -260,7 +260,10 @@ The tasks that wait for one account of a service (the code host with its git rem
 | `show_login` | `{ queue = 0, inbox = 0, telegram = 0 }` | the same while the reason is a refused login |
 | `settle` | `600` | seconds a service has to answer before its next failure is a new problem |
 
-`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's. `GET /api/problems`
+`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's.
+`providers.<p>` takes the same three keys, with `sources.default` as their shipped values. A hold of a provider is a problem of
+this kind: its tasks are those whose role has no open model, and it closes when the hold ends or a run of the provider succeeds. `release` on its row (also
+`vataga engine answer <question> release`) lets go every hold of its account. `GET /api/problems`
 answers the problems `show.queue` shows now. In the inbox `seen` puts a row away until it is a new problem. `telegram.quiet_hours` holds
 for the message; `telegram.notify` does not filter it.
 
@@ -594,9 +597,22 @@ a run that still goes on and the owner's Stop come first.
 
 A task that comes to wait writes one journal entry `repair` with its step, cause and key. For a step that raised, the key is the type
 of the error and the function of the engine that met it (frames of the adapters passed over); for any other failure it is the step and
-the cause. A try that fails again writes no new entry. The inbox holds one notice for each key (token `repair:<key>`, in journal 0 of
-one of the repositories) that names the waiting tasks. A task that joins the cause replaces it, so a notice the owner has seen comes
-back only for a task it did not name. It closes when the step of each task has a result, or its round ended.
+the cause. A try that fails again writes no new entry. The tasks that wait for one key are one problem of `<state>/problems.json`
+(kind `engine`, key `repair:<key>`) that names them. `repairs.show` says where it is shown and after how long, in seconds from the
+first task that waits: shipped `{ queue = 0, inbox = 600, telegram = 3600 }`; a place left out is not used, `{}`: nowhere. A task
+that joins the cause changes the row and sends no new message, and `seen` puts the row of the inbox away until it is a new problem.
+It closes when the step of each task has a result, or its round ended.
+
+For a step that raised, the engine also enters one finding for the cause (`engine finding add`'s workflow) in the repository
+`repairs.repository` names (shipped: the engine's own; `""`: none). Its location is the innermost line of the engine outside the
+files `repairs.helpers` lists (globs; shipped: the git and code host helpers), and its record holds `repair`, the key. A task that
+joins the cause, and a repair that does not cure it, file nothing more; a failure that comes back after every task stopped waiting
+is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
+one that is served and enables no such workflow is named in the daemon's log when it is loaded.
+
+The open tasks of such a finding join the order the queue is read in where that repository takes by order (`queue.take =
+"order"`), as `repairs.queue` says: `first`, `last` (shipped) or `none`, only where `queue.order` names them. A task the order
+names keeps its place there. The parts of a split task of a repair stand where it stood. `queue.order` itself is not rewritten for them.
 
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
@@ -1296,6 +1312,20 @@ check|ensure|unload <provider>`.
 
 All are the machine's own keys, so a runner's machine file may set them.
 
+## `providers.<p>.deny_terms`
+
+Bool, shipped `true` (`provider_defaults.deny_terms`, which is the machine's own). A role run for a repository with
+`public = true` by this provider is given the words of the deny list with its task, the reviewer too; `false` leaves them out.
+The check of every outside write stays either way. A session is resumed only on a provider that is told the same. While the
+list cannot be read, a role that is to be told does not start: the task waits and names the reason.
+
+The answer of a role of a `public` repository, and the messages of its commits, are checked when its run ends, before anything is
+recorded, whatever this setting says. A run that holds a word ends as `forbidden word`: the journal names the places, never the
+word, and the role is run again and told them (and the words, when its provider is told). Twice it spends no round; then the shipped
+workflows ask `<node>: forbidden word` (`retry`, `stop`), of the answering role first where there is one. The answering role's own
+question is then the owner's. A workflow with no edge on `result == 'forbidden word'` records the answer as it is, and the check of
+the writes is what remains.
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.
@@ -1408,8 +1438,8 @@ does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`
 the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
 (until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,
 at most `pause_max`), `released` (until `vataga engine providers release <provider>[:<model>]`) or `step`. `again`, `resume`
-and `notice` say whether the step runs again, resumes the session, and when the owner is told; `notice` is read only for a
-kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`), else it must be absent. `continue_prompt` is the prompt
+say whether the step runs again and resumes the session. `notice` is not read any more (a held provider is a problem, above);
+it is still accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`). `continue_prompt` is the prompt
 of a resumed run (`{kind}`, `{detail}`).
 
 A hold is kept in `<state>/holds.json`. `providers.status` closes a held model as `held: <kind>: <reason>` until it
