@@ -1004,7 +1004,7 @@ def git_push(ctx, step):
 
 def head_shown(ctx, commit):
     """`ok` once the pull request shows the head the engine pushed (or has none to show it); until `APPEAR_WAIT` seconds after the push the code host is
-    waited for, after that the result is `not shown`, which no edge leaves: a question."""
+    waited for, after that the result is `not shown`."""
     pull = None if ctx.local() else ctx.host.pr_for_branch(ctx.branch)
     if pull is None or pull.state != "open" or pull.head == commit:
         return Done("ok", {"commit": commit}, head=commit)

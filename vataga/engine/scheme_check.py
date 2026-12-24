@@ -413,17 +413,6 @@ def needs_host(scheme):
     return tuple(sorted({m for _, _, m in _host_methods(scheme)}))
 
 
-def _covers(expr, option):
-    """Whether a guard names `result == '<option>'` (or `result in [..., '<option>', ...]`)."""
-    for e in _walk(expr):
-        if isinstance(e, cel.Cmp) and isinstance(e.left, cel.Name) and e.left.parts == ("result",):
-            if e.op == "==" and isinstance(e.right, cel.Lit) and e.right.value == option:
-                return True
-            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(isinstance(i, cel.Lit) and i.value == option for i in e.right.items):
-                return True
-    return False
-
-
 def _possible(expr, result, passes=None):
     """Possible truth values with result fixed to `result`; other inputs are unknown. With `passes`, the results that pass the node, `passed()` is known too."""
     if isinstance(expr, cel.Not):

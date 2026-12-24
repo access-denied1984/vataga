@@ -2,7 +2,7 @@
 import subprocess
 
 # what GitHub writes when it does not take a push for what its commits hold (a secret, a file too large), not for where it goes
-CONTENT_REFUSALS = ("Push cannot contain secrets", "GH001:")
+CONTENT_REFUSALS = ("Push cannot contain secrets", "error: GH001:")
 
 
 def git(cwd, *args):

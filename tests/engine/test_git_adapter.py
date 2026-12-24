@@ -1065,7 +1065,9 @@ def test_a_push_refused_for_what_a_commit_holds_says_so_and_names_the_commits_ne
 
 
 @pytest.mark.parametrize("text", ["remote: error: GH013: Repository rule violations found\n ! [remote rejected] x -> x (push declined due to repository rule violations)\n",
-                                  "! [remote rejected] x -> x (pre-receive hook declined)\n"])
+                                  "! [remote rejected] x -> x (pre-receive hook declined)\n",
+                                  "remote: warning: GH001: Large files detected.\n ! [remote rejected] x -> x (pre-receive hook declined)\n"],
+                         ids=["ruleset", "hook", "large file warning"])
 def test_a_refusal_that_names_no_content_is_a_plain_one(world, monkeypatch, text):
     repo, origin, git = world
     folder, first = published(world)

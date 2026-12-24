@@ -304,7 +304,7 @@ asks = ["ask_owner"]                # the verdicts that are a question (see [rol
 answers = []
 escalates = []
 check = "question"               # the result check (checks.py): a question that is not valid is `invalid question`
-passes = ["done"]                # the verdicts that let the workflow go on; any other unrouted verdict goes to the owner
+passes = ["done"]                # the verdicts that let the workflow go on; where another leads is the scheme's edge
 rounds = 3
 
 [roles.worker.result_schema.done]
@@ -649,7 +649,7 @@ passes = ["ok"]
 next = "push"
 
 # The branch is pushed once its review and rules passed and the target is taken in; what somebody else pushed is taken in first. A pull
-# request that does not show the pushed head for 120 seconds is a question: no edge leaves `not shown`.
+# request that does not show the pushed head for 120 seconds is `not shown`, which leads to the ask `push: not shown`.
 [workflows."task".nodes.push]
 kind = "action"
 do = "push"
