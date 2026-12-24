@@ -62,8 +62,8 @@ class CoreDriver:
     #: what a step sets that the core's front reads
     FRONT = ("notifier", "tapped", "inbox_changed", "stats")
 
-    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step):
-        self.__dict__["_time"] = None
+    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None):
+        self.__dict__["_time"] = clock
         connect = _pulled(connect)
         core = Core(machine_file, state=state, connect=connect, step=step, pool=Inline(), log=log, clock=self._now,
                     load=self._load)
@@ -72,6 +72,8 @@ class CoreDriver:
         core.start()
         # a step definition changes the world and asks at once: the sources are read directly, by engines connected anew
         core.intake, core.cache = None, {}
+        if now:
+            front.now = now
         OPEN.append(self)
 
     def _load(self, *args, **kwargs):
@@ -138,6 +140,15 @@ class CoreDriver:
 
     def close(self):
         self.core.shutdown()
+
+
+def over_machine(machine):
+    """The core over a `tests.engine.test_daemon.Machine`: its settings, its fakes and its clock."""
+    from tests.engine.test_daemon import REPOSITORY
+    pull(machine.root, REPOSITORY)
+    machine.agent.home = lambda handle: machine.root / "runs" / handle      # the core marks a run's folder; this fake keeps none
+    return CoreDriver(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, clock=lambda: machine.time,
+                      now=lambda: machine.clock_now)
 
 
 def close_all():
