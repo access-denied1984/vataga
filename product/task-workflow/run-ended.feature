@@ -230,7 +230,7 @@ Feature: Why a run ended
       Then the inbox holds 1 problem of "nous"
       And the owner's phone got 1 message
 
-    @target @task-1471
+    @task-1471
     Scenario: A problem the owner has seen does not come back while it lasts
       Given the inbox holds 1 problem of "nous"
       When the owner answers "seen" to it

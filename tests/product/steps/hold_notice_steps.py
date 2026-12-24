@@ -201,12 +201,16 @@ def _steps_times(scene, count):
         step_daemon(scene)
 
 
+@given(parsers.parse('the inbox holds 1 problem of "{provider}"'))
+def _a_problem(scene, monkeypatch, provider):
+    _held_and_waited_for(scene, monkeypatch, provider, "auth")      # a refused login is in the inbox at once
+    _one_problem(scene, provider)
+
+
 @when("the owner answers \"seen\" to it")
 def _seen(scene):
-    ctx = world(scene)
-    entries = Journal(REPOSITORY, 0, state_of(ctx)).read()
-    [qid] = [qid for qid, ask in zip(inbox.qids_of(f"{REPOSITORY}#0", entries), inbox.open_asks(entries)) if ask["asked"].startswith("held: ")]
-    inbox.see_notice(ctx.engine, qid, "seen")
+    [item] = inbox.problem_items(state_of(world(scene)), "inbox")
+    inbox.answerer_of(item.qid)(world(scene).daemon, item.qid, "seen", None)
 
 
 # ---- the inbox
