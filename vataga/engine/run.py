@@ -66,7 +66,7 @@ from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
 from . import flow as flow_module
-from . import interpret, outcomes, pin, plan_steps, vocabulary, surfaces, take
+from . import interpret, outcomes, pin, plan_steps, scheme_check, vocabulary, surfaces, take
 from .vocabulary import APPROVAL, APPROVALS
 from .pin import PinnedJournal
 from . import holds as holds_module
@@ -2002,6 +2002,8 @@ def ask_run(ctx, step, reason=""):
     answering role left it to the owner: the owner is shown it."""
     node = ctx.flow.scheme.nodes.get(step) if isinstance(ctx.flow, SchemeFlow) else None
     more = {"text": node.text, "recommended": node.recommended} if node else {}
+    if node and step in scheme_check.failure_asks(ctx.flow.scheme):
+        more["holds"] = True      # the question holds the task until it is answered, also once the interrupt no longer holds
     question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
     return Pending("waiting for the owner")
 
@@ -3684,6 +3686,12 @@ def waits_out_failures(engine, ref, entries):
     return isinstance(flow, SchemeFlow) and interpret.waits_out_failures(flow.scheme)
 
 
+def step_waited_for(engine, ref, entries):
+    """The step whose wait for repair still stands in `entries`, else None."""
+    found = failures.waiting(entries, retries_of(engine, ref, entries))
+    return found["repair"] if found else None
+
+
 def a_run_goes_on(engine, entries):
     """Whether a process started for the reference still runs."""
     return any((command_runner(engine) if runs_of(entries, item["step"], item["handle"]) == "command" else engine.agent)
@@ -3978,6 +3986,7 @@ def advance_step(ctx):
         if (busy := take_branch(ctx)) is not None:
             return replace(busy, tokens=tokens)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
+        ask_first(ctx, decision.answers)
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -4000,6 +4009,17 @@ def advance_step(ctx):
     if engine.hold and isinstance(decisions[0], Step):      # a wait with a note: tried again at a later poll
         return Outcome(Wait(decisions[0].name), None, "nothing new starts now", tokens=tokens)
     return Outcome(decisions[0], tokens=tokens)
+
+
+def ask_first(ctx, asker):
+    """The question of an ask a failure leads to is written before the answering role is started for it: a role that gives no answer
+    leaves it to the owner, and the failure it holds for is no longer the last one then."""
+    if not asker or not isinstance(ctx.flow, SchemeFlow) or asker not in scheme_check.failure_asks(ctx.flow.scheme):
+        return
+    standing = interpret.standing_question(ctx.flow.scheme, ctx.journal.read())
+    if standing is None or standing[0]["asked"] != asker:
+        ask_run(ctx, asker)
+        ctx.entries = ctx.journal.read()
 
 
 def stop_at_end(ctx, entries, decisions):

@@ -502,6 +502,17 @@ def answers_questions(node):
     return node.kind == "role" and node.role == ANSWERING
 
 
+# the facts that say how often a step failed: an interrupt that reads one says what a failure does
+FAILURE_COUNTS = frozenset({"failures_in_row", "aborts_in_row"})
+
+
+def failure_asks(scheme):
+    """The ask nodes a `first` interrupt that reads how often a step failed leads to. Their question holds the task until it is answered,
+    `retry` of one puts the task back where it was, and it needs no edge to the answering role."""
+    return frozenset(one.to for one in scheme.interrupts if one.phase == "first" and one.to in scheme.nodes
+                     and scheme.nodes[one.to].kind == "ask" and set().union(*_names(one.when)) & FAILURE_COUNTS)
+
+
 def is_route(scheme, edge):
     """Whether `edge` sends a question to the answering role: it leads to an answering node and its condition asks `role_answers`."""
     expr = _parsed(edge.when) if edge.when and edge.to in scheme.nodes and answers_questions(scheme.nodes[edge.to]) else None
@@ -526,14 +537,14 @@ def _authorities(scheme, live, err):
     top = f"workflows.{scheme.name}"
     declared = getattr(live, "authorities", dict)()
     routes = [e for e in scheme.edges if is_route(scheme, e)]
-    approvals = _approvals(scheme)
+    approvals, unrouted = _approvals(scheme), failure_asks(scheme)
     for id in sorted(id for id, node in scheme.nodes.items() if node.kind == "ask"):
         if id in approvals and declared.get(id) == DECISION:
             err(f"{top}.nodes.{id}", "kind", f"questions.authorities says {id!r} is a decision, but it is an approval: a gated action names it")
         mine = [e for e in routes if e.from_ == id]
         for e in mine if id in approvals else ():
             err(f"{top}.edges.{e.id}", "to", f"{id} is an approval: no role answers it")
-        if authority(scheme, id, declared) == DECISION and routes and not mine:
+        if authority(scheme, id, declared) == DECISION and routes and not mine and id not in unrouted:
             err(f"{top}.nodes.{id}", "kind", f"the decision ask {id} has no role_answers edge to the answering role")
 
 

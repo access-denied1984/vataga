@@ -6,6 +6,7 @@ from vataga.agents import claude, protocol
 from vataga.engine import findings
 from vataga.engine.journal import Journal
 
+from tests.product.steps import repair_steps
 from tests.product.steps.role_failed_steps import step_until
 from tests.product.steps.workflow_steps import REFERENCE, ctx_of, journal, settings_of
 from tests.product.world import REPOSITORY
@@ -86,6 +87,8 @@ def _offers(scene, monkeypatch, first, second):
 
 @when(parsers.parse('the orchestrator answers "{option}"'))
 def _answers(scene, option):
+    if getattr(scene, "update", None) is not None:      # a run of the fake world that goes on: `step-failed.feature`
+        return repair_steps.orchestrator_answers(scene, option)
     right = {"verdict": "answer", "data": {"option": scene.offered[0], "reason": "r"}}
     answering(scene, scene.monkeypatch, "orchestrator", {"verdict": "answer", "data": {"option": option, "reason": "r"}}, right)
     step_until(scene, REFERENCE, lambda: bool(results(scene, "orchestrator")), steps=80)
