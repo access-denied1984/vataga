@@ -28,6 +28,8 @@ A role's started entry records the `per` values of its node, and its result take
 A base conflict is left in the worktree by `merge base` (recorded as an aborted step, not a result); the settings route
 `base conflict` to a role (shipped: the worker), whose prompt then says it resolves the unfinished merge; `merge base`
 goes on after it. A write refused for a forbidden word (guard.py) aborts the step and asks the owner (`<step>: forbidden word`).
+Before that, a role run whose answer or commit messages hold one ends as `forbidden word` and only the places are recorded (`words_held`):
+the scheme runs the role again twice, then asks `<node>: forbidden word`.
 Step `checks` follows the setting `checks_from`: the code host's checks, the repository's `check` command run in the task's
 worktree as a process of its own (adapters/command_check.py; its result is journalled with `data: {exit, head, tail}`), or both.
 A task is stacked on the blocker whose open PR holds the heads of its other blockers' open PRs (`ports.stacking`): its branch
@@ -2026,7 +2028,7 @@ You are run by the vataga engine, not by a board: where the instructions above s
 metadata, the task and the answer below are what count.
 
 {about}{step}
-{inputs}{rules}{no_progress}{not_committed}
+{inputs}{rules}{no_progress}{not_committed}{forbidden}
 Your folder is {folder}, on the branch {branch}; the base is {base_ref}. {work}
 {history}{languages}{skills}{live_check}{qa}
 {finish}"""
@@ -2333,6 +2335,33 @@ def not_committed_part(ctx, role):
             f"Commit what is work (`git add`, `git commit`); remove or ignore the rest. Before you say done, `git status --short` lists nothing.\n")
 
 
+FORBIDDEN_WORD = failures.FORBIDDEN_WORD        # the engine's result for a run whose answer or commit messages hold a forbidden word
+
+
+def words_held(ctx, step, info, answer, writes):
+    """The places of the forbidden words in what the run `info` of `step` hands over: its `answer` and, for a role that writes code
+    (`writes`), the messages of the commits a push would publish. [] outside a public repository, for a run of an excursion (a conflict
+    has no way back: the check of the push finds it) and in a scheme with no edge for it. OSError: the deny list cannot be read."""
+    reruns = getattr(ctx.flow, "reruns", None)
+    if (not ctx.loaded.value(f"repositories.{ctx.engine.repository}.public", False) or info.get("via")
+            or reruns is None or not reruns(step, FORBIDDEN_WORD)):
+        return []
+    messages = []
+    if writes and ctx.branch and Path(info["folder"]).is_dir():
+        messages = ctx.git.outgoing(info["folder"], info.get("remote"))[1:]       # the first is the branch's name, which no role can mend
+    return guard.held(answer, messages, guard.listed())
+
+
+def words_part(ctx, role):
+    """The part of the prompt of a role whose last result was given back for a forbidden word, else empty."""
+    last = last_result(ctx, role)
+    if last is None or last["result"] != FORBIDDEN_WORD:
+        return ""
+    provider = (getattr(ctx, "model", None) or "").partition(":")[0]
+    terms = guard.listed() if guard.tells(ctx.loaded, ctx.engine.repository, provider) else []
+    return guard.given_back(last["data"]["places"], terms)
+
+
 def merging_pushed(ctx):
     """Whether the open merge is of commits somebody else pushed to the branch (`push` aborted at it), not of the base (`merge base` did)."""
     stopped = next((e["aborted"] for e in reversed(ctx.journal.read()) if isinstance(e.get("aborted"), str)), None)
@@ -2373,7 +2402,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
                          + agents.finish_text(loaded.value(f"roles.{role}.verdicts", ["done"])),
                          languages=languages.prompt_line(loaded, ctx.engine.repository),
                          skills=skills.connect(loaded).prompt(role_skills(loaded, role)), live_check=live_check_text(ctx, role, folder),
-                         qa=check_text(ctx, role, selection), rules=rules, no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role),
+                         qa=check_text(ctx, role, selection), rules=rules, forbidden=guard.told_words(loaded, ctx.engine.repository, (getattr(ctx, "model", None) or "").partition(":")[0]), no_progress=no_progress_part(ctx, role), not_committed=not_committed_part(ctx, role) + words_part(ctx, role),
                          **words)
 
 
@@ -2538,6 +2567,9 @@ def resumes(ctx, step):
         return None
     adapter = lambda model: agents.adapter_name(ctx.loaded, model.partition(":")[0])
     if adapter(began["model"]) != adapter(ctx.model):
+        return None
+    words = lambda model: guard.tells(ctx.loaded, getattr(getattr(ctx, "engine", None), "repository", None), model.partition(":")[0])
+    if words(began["model"]) != words(ctx.model):       # the session holds the forbidden words, or lacks them
         return None
     detail = last.get("reason") or kind
     prompt = ctx.loaded.value("run_failures.continue_prompt").format(kind=kind, detail=detail)
@@ -2726,7 +2758,7 @@ def role_run(ctx, step):
             prompt = stand_actions.mask(ctx, role)(prompt)
     except inputs.TrackerUnavailable as error:
         return Pending(str(error), wait={"waiting_for": "tracker_read"})
-    except inputs.InputUnavailable as error:
+    except (inputs.InputUnavailable, guard.Forbidden) as error:      # Forbidden: the words the role must be told cannot be read
         return Pending(str(error))
     except (LiveCheckError, includes.IncludeError) as error:        # nothing is started: the role would run without a part of what it needs
         return Done("failed", {"reason": str(error), "failure": CLIENT})
@@ -2954,6 +2986,10 @@ def role_recover(ctx, step, started):
         found = {**found, "failure": {"kind": CLIENT}}
     if verdict == FAILED and (again := run_again(ctx, step, info, found, data)):
         return again
+    try:        # before anything of the answer is recorded, entered as a finding or written
+        places = [] if verdict == FAILED else words_held(ctx, step, info, found["data"], ctx.loaded.value(f"roles.{role}.writes_code"))
+    except OSError as error:        # the answer is kept and read again
+        return Pending(f"the deny list cannot be read ({error.__class__.__name__}), so the answer is not recorded")
     moved, uncommitted = {}, False
     if verdict != FAILED and handed_over(ctx, role, verdict):
         if held := stop_leftover(ctx, step, info["handle"]):
@@ -2974,8 +3010,17 @@ def role_recover(ctx, step, started):
             verdict, data = "changed", moved
         if cleaned and isinstance(data, dict):
             data = {**data, "cleaned": cleaned}
+    if places and moved:        # the change is found once, so it is the result; it holds nothing the role said
+        data = moved
+    elif places:      # the answer is not recorded, only where its words are
+        given = {"places": places, **({"commit": data["commit"]} if "commit" in data else {})}
+        if "plan_step" in info:
+            given["committed"] = data.get("commit") != info.get("commit") or committed_before(ctx, step)
+        if info.get("model"):
+            holds_module.cleared(engine_state(ctx), info["model"])
+        return Done(FORBIDDEN_WORD, given, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
     if "plan_step" in info and verdict == "done":       # the run was given one step: its `done` is the engine's `step`
-        if data.get("commit") == info.get("commit"):
+        if data.get("commit") == info.get("commit") and not committed_before(ctx, step):      # run again for its words only: no new commit
             verdict, data = FAILED, {**data, "reason": "the step made no commit"}
         else:
             verdict, data = plan_steps.STEP, {**data, "plan_step": info["plan_step"], "steps": info["steps"], "plan": info["plan"]}
@@ -3001,6 +3046,19 @@ def role_recover(ctx, step, started):
             ctx.journal.append({"note": f"a finding of {role} was not entered: it restates the failed test {test} of the checks of this task", "source": "engine"})
         enter_remainder(ctx, role, answer)
     return Done(verdict, data, head, entries_module.source_of(role, answering_role(ctx)), found.get("session"), found.get("usage"), info.get("model"))
+
+
+def committed_before(ctx, step):
+    """Whether a run of the planned `step` that was given back for a forbidden word had committed, with nothing since but runs that handed
+    over no work."""
+    for entry in reversed(ctx.entries):
+        if entry.get("step") != step or "result" not in entry:
+            continue
+        if entry["result"] == FORBIDDEN_WORD and (entry.get("data") or {}).get("committed"):
+            return True
+        if entry["result"] not in (FORBIDDEN_WORD, NOT_COMMITTED, FAILED):
+            return False
+    return False
 
 
 def handed_over(ctx, role, verdict):

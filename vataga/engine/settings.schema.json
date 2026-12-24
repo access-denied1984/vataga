@@ -1853,6 +1853,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+        },
+        "deny_terms": {
+          "type": "boolean",
+          "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
         }
       }
     },
@@ -1994,6 +1998,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "Seconds the provider has to answer before its next failure is a new problem; unset: `sources.default.settle`."
+          },
+          "deny_terms": {
+            "type": "boolean",
+            "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
           },
           "paused_until": {
             "type": "string",
