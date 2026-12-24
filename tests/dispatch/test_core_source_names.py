@@ -8,7 +8,7 @@ from tests.dispatch.unstarted_core import core_of
 from vataga.engine import bridge, trackers
 from vataga.intake.domain.cache import Key
 
-TASK = Key("tracker", "task", (1,))
+TASK = Key("tracker", "task", (1,), "alpha")
 
 
 def plugin_settings(tracker="process:tracko", code_host="process:hosto"):

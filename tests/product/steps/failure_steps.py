@@ -87,7 +87,7 @@ def _fails_in_the_core(scene, monkeypatch, step, fails):
 
 @then(parsers.parse('the condition "{condition}" holds for task 1'))
 def _holds(scene, condition):
-    engine = scene.failed
+    engine = getattr(scene, "failed", None) or scene.ctx.engine      # `run_ended_steps` has the engine of its context
     ref = run.refs.of_name(engine.loaded, engine.repository, "1")
     journal = Journal(engine.repository, "1", engine.state)
     entries = journal.read()
