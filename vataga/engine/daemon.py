@@ -2108,16 +2108,18 @@ class Daemon:
     def watch_holds(self):
         """Once per tick: one problem of the store for each provider whose hold tasks wait for, answered when none does (ADR 0024)."""
         waits, held = [], {}
+        looped = set(self.looped())
         for repository, engine in self.engines().items():
             try:
                 state = engine.state if engine.state is not None else self.state
                 self.close_hold_notices(repository, state)
                 if not holds_.all_holds(state, engine.now()):
                     continue        # nothing is held: no journal is read
-                for reference, known in list(self.known.items()):
-                    if known.repository != repository or known.ended or not self.fleet.here(reference):
+                journals = self.open_journals(repository, engine) if repository in looped else self.pulled_journals(repository, state)
+                for reference, entries in journals:
+                    if not self.fleet.here(reference):
                         continue
-                    for _, wait in run.waits_in_force(self.journal(engine, known.ref).read(), "pool"):
+                    for _, wait in run.waits_in_force(entries, "pool"):
                         models = wait.get("held_models") or []
                         waits.append((reference, models))
                         for model in models:
@@ -2130,6 +2132,19 @@ class Daemon:
                 self.inbox_changed = True
         except Exception as error:      # a problem that cannot be kept must not stop the queue
             self.log(f"engine: the problems of the held providers were not kept: {error}")
+
+    def open_journals(self, repository, engine):
+        """`(reference, entries)` of the tasks of `repository` the daemon's loop steps and has not seen end."""
+        for reference, known in list(self.known.items()):
+            if known.repository == repository and not known.ended:
+                yield reference, self.journal(engine, known.ref).read()
+
+    def pulled_journals(self, repository, state):
+        """The same for a repository the core pulls, whose tasks the daemon does not know: every journal of this machine (a task that
+        ended has no wait in force)."""
+        for found, name in Journal.all(state):
+            if found == repository:
+                yield f"{repository}#{name}", Journal(repository, name, state).read()
 
     def close_hold_notices(self, repository, state):
         """Once per start: the notices of holds an earlier engine left open in journal 0 are closed."""
@@ -2510,12 +2525,14 @@ class Daemon:
         return datetime.fromtimestamp(self.clock(), timezone.utc)
 
     def show_problems(self):
-        """Mark the places each open problem has reached (`problems.show_by`): the queue, the inbox and Telegram read the marks."""
+        """Take in runner reports, then mark where each open problem has reached (`problems.show_by`)."""
         try:
+            if problems.reported(self.state, self.loaded, self.fleet.runner_problems(), self.moment()):
+                self.inbox_changed = True
             problems.keep_served(self.state, self.served(), self.moment())
             if problems.show_by(self.state, self.loaded, self.moment()):
                 self.inbox_changed = True
-        except OSError as error:
+        except Exception as error:      # a problem that cannot be kept or a file of the fleet that cannot be read must not stop the queue
             self.log(f"engine: the problems were not marked: {error}")
 
     def watch_repairs(self):

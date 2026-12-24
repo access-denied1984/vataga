@@ -25,15 +25,62 @@ AT_ONCE = {place: 0 for place in cases.PLACES}      # its places: no setting del
 
 
 def _of(row):
-    answered_at = row["answered_at"]
+    answered_at, here = row["answered_at"], row.get("answered_here")
     return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], datetime.fromisoformat(row["since"]),
-                   datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"])
+                   datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"],
+                   {machine: tuple(refs) for machine, refs in row.get("elsewhere", {}).items()},
+                   datetime.fromisoformat(here) if here else None)
 
 
 def _row(problem):
+    found = {"key": problem.key, "kind": problem.kind, "name": problem.name, "reason": problem.reason, "since": problem.since.isoformat(),
+             "answered_at": problem.answered_at.isoformat() if problem.answered_at else None, "waiting": list(problem.waiting),
+             "repair": problem.repair, "shown": problem.shown}
+    if problem.elsewhere:
+        found["elsewhere"] = {machine: list(refs) for machine, refs in problem.elsewhere.items()}
+    if problem.answered_here:
+        found["answered_here"] = problem.answered_here.isoformat()
+    return found
+
+
+def public(problem, waiting):
+    """A problem as `GET /api/problems` answers it, with `waiting` as its tasks; a runner reports its own in the same shape."""
     return {"key": problem.key, "kind": problem.kind, "name": problem.name, "reason": problem.reason, "since": problem.since.isoformat(),
-            "answered_at": problem.answered_at.isoformat() if problem.answered_at else None, "waiting": list(problem.waiting),
-            "repair": problem.repair, "shown": problem.shown}
+            "waiting": list(waiting), "repair": problem.repair}
+
+
+def of_report(row):
+    """The problem of a row a runner reported; None when it is no such row."""
+    if not (isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("key", "kind", "name", "reason", "since"))
+            and isinstance(row.get("waiting"), list) and all(isinstance(ref, str) for ref in row["waiting"])
+            and (row.get("repair") is None or isinstance(row["repair"], str))):
+        return None
+    try:
+        since = datetime.fromisoformat(row["since"])
+    except ValueError:
+        return None
+    if since.tzinfo is None:        # it is compared with the hub's aware times
+        return None
+    return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], since, waiting=tuple(row["waiting"]), repair=row.get("repair"))
+
+
+def report(state):
+    """What a runner reports with its poll: its open problems, with the tasks of its own that wait."""
+    return [public(problem, problem.waiting) for problem in open_problems(state) if cases.waited_for(problem)]
+
+
+def reported(state, loaded, reports, now):
+    """On a hub: take `reports`, `{runner: [its problems]}`, as all the runners report now. Whether any problem changed."""
+    def settle(problem):        # settings broken again after a load are told anew, as `unloaded` has it
+        return 0 if problem.kind == SETTINGS else _value(loaded, problem, "settle")
+
+    return cases.reported(File(state), reports, settle, now)
+
+
+def _value(loaded, problem, key):
+    """`providers.<p>.<key>` or `sources.<service>.<key>` of the problem."""
+    value = loaded.provider_problem_value if problem.name in loaded.provider_names() else loaded.source_value
+    return value(problem.name, key)
 
 
 class File:
@@ -136,8 +183,7 @@ def show_by(state, loaded, now):
             return AT_ONCE
         if problem.kind == cases.ENGINE:
             return loaded.value("repairs.show", {})
-        value = loaded.provider_problem_value if problem.name in loaded.provider_names() else loaded.source_value
-        return value(problem.name, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
+        return _value(loaded, problem, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
 
     return show(state, table_of, now)
 

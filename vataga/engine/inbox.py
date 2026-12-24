@@ -551,12 +551,12 @@ def problem_items(state, place):
 def _problem_item(state, problem):
     since = f"since {problem.since.astimezone():%H:%M}"
     if problem.kind == problem_store.SETTINGS:      # of one repository, which its row names; no task waits
-        repository, step, output = problem.name, "settings do not load", f"{problem.reason} ({since})"
+        repository, step, output = problem.name.partition(" on ")[0], "settings do not load", f"{problem.reason} ({since})"
     else:
-        repository = problem.waiting[0].rpartition("#")[0] if problem.waiting else ""
-        waits = "1 task waits" if len(problem.waiting) == 1 else f"{len(problem.waiting)} tasks wait"
+        repository = problem.tasks[0].rpartition("#")[0] if problem.tasks else ""
+        waits = "1 task waits" if len(problem.tasks) == 1 else f"{len(problem.tasks)} tasks wait"
         step = f"{problem.name}: {waits}"
-        output = "\n".join([f"{problem.reason} ({since})", *problem.waiting])
+        output = "\n".join([f"{problem.reason} ({since})", *problem.tasks])
     held = problem.kind != problem_store.SETTINGS and problem.name in holds.providers_held(state).values()
     options = [RELEASE, SEEN] if held else [SEEN]
     return Item(f"{repository}#{NOTICES}", NOTICES, problem.name, step, options, None, output, None, kind="notice", qid=problem_qid(problem))

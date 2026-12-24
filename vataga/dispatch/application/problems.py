@@ -2,10 +2,9 @@
 from typing import ContextManager, Protocol
 
 from vataga.dispatch.domain import problems as rules
-from vataga.dispatch.domain.problems import ENGINE, LOGIN, PLACES, Problem, held_providers, may_ask, reason_of
+from vataga.dispatch.domain.problems import ENGINE, LOGIN, PLACES, Problem, held_providers, may_ask, reason_of, waited_for
 
-__all__ = ["ENGINE", "LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "drop", "held", "held_providers", "leave", "may_ask",
-           "open_problems", "passed", "reason_of", "repairs_held", "seen", "show", "visible", "wait"]
+__all__ = ["ENGINE", "LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "drop", "held", "held_providers", "leave", "may_ask", "open_problems", "passed", "reason_of", "repairs_held", "reported", "seen", "show", "visible", "wait", "waited_for"]
 
 
 class Store(Protocol):
@@ -68,6 +67,19 @@ def held(store: Store, wanted, ours, now) -> bool:
         for key in set(ours) - set(wanted):
             if key in found:
                 found[key] = rules.answered(found[key], now)
+        return found != before
+
+
+def reported(store: Store, reports, settle_of, now) -> bool:
+    """On a hub: `reports`, `{machine: [its open problems]}`, are all that its runners report now; `settle_of(problem)` is the
+    problem's `settle`. Whether any problem changed."""
+    wanted = rules.gathered(reports)
+    with store.changing() as found:
+        before = dict(found)
+        for key, (one, elsewhere) in wanted.items():
+            found[key] = rules.reported(found.get(key), one, elsewhere, now, settle_of(one))
+        for key in set(found) - set(wanted):
+            found[key] = rules.unreported(found[key], now)
         return found != before
 
 
