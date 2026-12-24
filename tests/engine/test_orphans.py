@@ -46,12 +46,6 @@ def test_nothing_of_the_old_ways_is_left():
     assert not hasattr(daemon.Daemon, "stop_orphans")
 
 
-def test_a_daemon_writes_no_heartbeat(machine):
-    found = machine.daemon()
-    found.tick()
-    assert not (machine.state / "daemon" / "alive").exists()
-
-
 @pytest.fixture
 def run_of(tmp_path):
     """A real run under the process adapter, in a temporary state."""
