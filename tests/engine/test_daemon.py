@@ -507,11 +507,14 @@ def test_queued_chat_messages_wait_for_the_first_poll(machine, monkeypatch):
 def test_pause_starts_nothing_new(machine):
     machine.set('[queue]\nmode = "pause"\n')
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     found.tick()
     assert machine.calls == []
     machine.set('[queue]\nmode = "always"\n')
+    from tests.product.core_driver import pull
+    pull(machine.root, REPOSITORY)
+    found.reload()
     found.tick()
     assert machine.calls == [1]
 
@@ -537,9 +540,9 @@ def test_pause_lets_a_running_task_finish_its_step_and_no_more(machine):
 @pytest.mark.parametrize("hour, started", [(23, True), (3, True), (12, False)])
 def test_schedule_starts_work_only_inside_a_window(machine, hour, started):
     machine.set('[queue]\nmode = "schedule"\nschedule = ["22:00-07:00"]\n')
-    machine.clock_now = datetime(2026, 12, 4, hour, 30)
+    machine.time = datetime(2026, 12, 4, hour, 30).timestamp()
     machine.tracker.add(1)
-    machine.daemon().tick()
+    machine.core().tick()
     assert (machine.calls == [1]) is started
 
 
