@@ -304,7 +304,7 @@ RUN_FAILURE = Table({
     "pause_max": Leaf("int", minimum=0, description="The longest `time` hold the backoff reaches, in seconds."),
     "again": Leaf("bool", description="true: the step runs again at once and the run is no failure of the role; false: the result `failed`."),
     "resume": Leaf("bool", description="true: the run that starts again resumes the refused run's session."),
-    "notice": Leaf("str", enum=("held", "always"), description="`held`: the owner is told only while a role has no open model; `always`: at once. Only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
+    "notice": Leaf("str", enum=("held", "always"), description="Not read any more: a hold is shown as the problem of its provider (`providers.<p>.show`). Accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`)."),
 })
 
 # `[workflows.<w>.nodes.<id>]`, `.edges.<id>` and `.interrupts.<id>` of a scheme workflow (docs/engine-settings.md, "Schemes"): each key is a
@@ -605,6 +605,9 @@ SPEC = Table({
         "window": Leaf("int", minimum=1, description="Local: the context window (tokens) a managed runtime starts the model with."),
         "command": _text(),                             # local, runtime `system`: the server command; unset: `runtimes.system.command`
         **PROVIDER_VALUES,
+        "show": Leaf("table", machine=True, description="The same as `sources.<adapter>.show` for a problem of this provider; unset: `sources.default.show`."),
+        "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login; unset: `sources.default.show_login`."),
+        "settle": Leaf("int", machine=True, minimum=0, description="Seconds the provider has to answer before its next failure is a new problem; unset: `sources.default.settle`."),
         "paused_until": Leaf("str", description='The owner\'s pause: `"always"` or an ISO 8601 time with offset; the provider is closed for new choices until then (a time that has passed is no pause).'),
         "budget": Leaf("int", minimum=1),               # api_key: the spend that closes it
         "spent": Leaf("int", machine=True, minimum=0,   # api_key: the spend so far
@@ -1248,6 +1251,10 @@ class Settings:
         """`providers.<p>.<key>`, else the shipped `provider_defaults.<key>`, else None."""
         return self.value(f"providers.{provider}.{key}", self.value(f"provider_defaults.{key}"))
 
+    def provider_problem_value(self, provider, key):
+        """`providers.<p>.<key>` of a problem (`show`, `show_login`, `settle`), else `sources.default.<key>`."""
+        return self.value(f"providers.{provider}.{key}", self.value(f"sources.default.{key}"))
+
     def workflow_value(self, repository, workflow, key, default=None):
         """`repositories.<repository>.workflows.<workflow>.<key>`, else `workflows.<workflow>.<key>` (C5). A leaf is replaced
         whole; a table key (`per`, `on`, `passes`, `limits`) is the shipped table with the repository's leaves laid over it."""
@@ -1806,8 +1813,8 @@ class Settings:
                                 f"or no read of source {adapter} could be sent")
 
     def check_shown(self):
-        """`sources.<adapter>.show` and `show_login` name places of `PLACES`, each with whole seconds from 0."""
-        for path in [f"sources.{adapter}.{key}" for adapter in self.names("sources") for key in ("show", "show_login")]:
+        """`show` and `show_login` of `sources.<adapter>` and `providers.<p>` name places of `PLACES`, each with whole seconds from 0."""
+        for path in [f"{table}.{name}.{key}" for table in ("sources", "providers") for name in self.names(table) for key in ("show", "show_login")]:
             for place, seconds in self.value(path, {}).items():
                 if place not in PLACES:
                     self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")

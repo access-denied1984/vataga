@@ -260,7 +260,10 @@ The tasks that wait for one account of a service (the code host with its git rem
 | `show_login` | `{ queue = 0, inbox = 0, telegram = 0 }` | the same while the reason is a refused login |
 | `settle` | `600` | seconds a service has to answer before its next failure is a new problem |
 
-`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's. `GET /api/problems`
+`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's.
+`providers.<p>` takes the same three keys, with `sources.default` as their shipped values. A hold of a provider is a problem of
+this kind: its tasks are those whose role has no open model, and it closes when the hold ends or a run of the provider succeeds. `release` on its row (also
+`vataga engine answer <question> release`) lets go every hold of its account. `GET /api/problems`
 answers the problems `show.queue` shows now. In the inbox `seen` puts a row away until it is a new problem. `telegram.quiet_hours` holds
 for the message; `telegram.notify` does not filter it.
 
@@ -1393,8 +1396,8 @@ does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`
 the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
 (until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,
 at most `pause_max`), `released` (until `vataga engine providers release <provider>[:<model>]`) or `step`. `again`, `resume`
-and `notice` say whether the step runs again, resumes the session, and when the owner is told; `notice` is read only for a
-kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`), else it must be absent. `continue_prompt` is the prompt
+say whether the step runs again and resumes the session. `notice` is not read any more (a held provider is a problem, above);
+it is still accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`). `continue_prompt` is the prompt
 of a resumed run (`{kind}`, `{detail}`).
 
 A hold is kept in `<state>/holds.json`. `providers.status` closes a held model as `held: <kind>: <reason>` until it

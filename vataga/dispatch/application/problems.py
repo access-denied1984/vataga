@@ -2,10 +2,10 @@
 from typing import ContextManager, Protocol
 
 from vataga.dispatch.domain import problems as rules
-from vataga.dispatch.domain.problems import LOGIN, PLACES, Problem, may_ask, reason_of
+from vataga.dispatch.domain.problems import LOGIN, PLACES, Problem, held_providers, may_ask, reason_of
 
-__all__ = ["LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "leave", "may_ask", "open_problems", "passed", "reason_of", "seen", "show",
-           "visible", "wait"]
+__all__ = ["LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "held", "held_providers", "leave", "may_ask", "open_problems",
+           "passed", "reason_of", "seen", "show", "visible", "wait"]
 
 
 class Store(Protocol):
@@ -30,11 +30,25 @@ def leave(store: Store, ref, now):
             found[key] = rules.left(problem, ref, now)
 
 
-def passed(store: Store, ref, now):
-    """A step of `ref` has got through."""
+def passed(store: Store, ref, now, keep=()):
+    """A step of `ref` has got through; it says nothing of the problems of `keep`."""
     with store.changing() as found:
         for key, problem in found.items():
-            found[key] = rules.passed(problem, ref, now)
+            if key not in keep:
+                found[key] = rules.passed(problem, ref, now)
+
+
+def held(store: Store, wanted, ours, now) -> bool:
+    """The problems of the held providers: `wanted` is `{key: (name, reason, refs, settle)}`; every other key of `ours` (those of the
+    providers) is answered. Whether any problem changed."""
+    with store.changing() as found:
+        before = dict(found)
+        for key, (name, reason, refs, settle) in wanted.items():
+            found[key] = rules.holding(found.get(key), key, name, reason, refs, now, settle)
+        for key in set(ours) - set(wanted):
+            if key in found:
+                found[key] = rules.answered(found[key], now)
+        return found != before
 
 
 def answered(store: Store, key, now):
