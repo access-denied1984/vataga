@@ -346,16 +346,32 @@ def looks_into_findings(engine, workflow):
     return engine.loaded.workflow_value(engine.repository, workflow, "works_on") == WORKS_ON
 
 
-def enter_repair(engine, key, location, commit, waits):
+def enter_repair(engine, key, location, commit, waits, looked, served):
     """Enter the finding of the cause `key` in the repository of `engine` (`repairs.repository`), at `location`, the line of the engine that
-    raised, as `commit` of its code has it. `waits` names the waits of the tasks for the cause: journal 0 keeps those a finding was entered
-    for, so that one cause is entered once, whoever looks and however often. ValueError when the repository runs no workflow for findings."""
+    raised, as `commit` of its code has it. `waits` names the waits for the cause a reader found in the repositories `looked`, of those
+    `served`: journal 0 keeps, for each repository, the waits a finding was entered for, so that one cause is entered once, whoever looks and
+    however often. With no wait, only those that ended are taken off (`location` is not read). ValueError when the repository runs no workflow
+    for findings."""
     journal = Journal(engine.repository, NOTICES, engine.state)
-    filed = next((entry["waits"] for entry in reversed(journal.listed()) if entry.get("repair_cause") == key), [])
-    if repairs.is_new(waits, filed):
+    new, changed = repairs.settle(recorded_waits(journal).get(key, {}), waits, looked, served)
+    if new:
         enter(engine, make(location, *repairs.finding_of(key)), seen_at=commit, again=True, repair=key)
-    if set(waits) - set(filed):
-        journal.append({"repair_cause": key, "waits": sorted(waits), "source": "engine"})
+    for repository, kept in changed.items():
+        journal.append({"repair_cause": key, "repository": repository, "waits": kept, "source": "engine"})
+
+
+def recorded_waits(journal):
+    """`{key: {repository: waits}}` as `journal` (journal 0) last recorded them."""
+    found = {}
+    for entry in journal.listed():
+        if "repair_cause" in entry:
+            found.setdefault(entry["repair_cause"], {})[entry["repository"]] = entry["waits"]
+    return found
+
+
+def waited_causes(engine):
+    """The keys of the causes journal 0 of `engine`'s repository still records a wait for."""
+    return [key for key, kept in recorded_waits(Journal(engine.repository, NOTICES, engine.state)).items() if any(kept.values())]
 
 
 def split_repair(engine, source, parts, loaded):

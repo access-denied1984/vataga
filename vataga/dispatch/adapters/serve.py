@@ -782,7 +782,8 @@ class Core:
         try:
             name = self.loaded.value("repairs.repository")
             target = self.engine(name) if name in self.loaded.names("repositories") and settings.handed_over(self.loaded, name) else None
-            self.repairs.sync(engines, stepped, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc), target,
+            served = [repository for repository in self.loaded.names("repositories") if settings.handed_over(self.loaded, repository)]
+            self.repairs.sync(engines, served, stepped, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc), target,
                               lambda text: self.log(text))
         except Exception as error:      # a problem that cannot be written must not stop the core
             self.log(f"core: the problems of the waits for repair were not kept: {error}")

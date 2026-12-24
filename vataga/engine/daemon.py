@@ -550,23 +550,26 @@ class RepairProblems:
         else:
             self.waits.pop(ref.text(), None)
 
-    def enter(self, target, log):
-        """One finding for each cause a step raised, in the repository of `target`."""
-        causes = {}
+    def enter(self, target, looked, served, log):
+        """One finding for each cause a step raised, in the repository of `target`, from the waits of the repositories `looked`, of those
+        `served`."""
+        causes = {key: [] for key in findings.waited_causes(target)}     # one with no wait left here ends its recorded ones
         for reference, raised in sorted(self.raised.items()):
-            if reference in self.waits:
+            if reference in self.waits and self.waits[reference][0].repository in looked:
                 causes.setdefault(self.waits[reference][1], []).append(raised)
         for key, raised in causes.items():
-            _, line, commit = raised[0]
+            _, line, commit = raised[0] if raised else (None, None, None)
             try:
-                findings.enter_repair(target, key, line, commit, [wait for wait, _, _ in raised])
+                findings.enter_repair(target, key, line, commit, [wait for wait, _, _ in raised], looked, served)
             except Exception as error:      # one cause that cannot be entered must not keep the others, or the problems, out
                 log(f"engine: {target.repository}: no finding was entered for the repair of {key}: {error}")
 
-    def sync(self, engines, stepped, state, source, now, target=None, log=print):
-        """Bring the problems up to what the tasks of `engines`' repositories wait for; `stepped`: the `Ref`s stepped since the last call.
+    def sync(self, engines, served, stepped, state, source, now, target=None, log=print):
+        """Bring the problems up to what the tasks of `engines`' repositories wait for; `served`: all the repositories the engine serves, those
+        another reader looks at among them; `stepped`: the `Ref`s stepped since the last call.
         Whether a problem or a journal changed. `target`: the engine of `repairs.repository`, None when nothing is entered."""
         retired = False
+        self.read &= set(engines)       # one that left is read again when it comes back: its waits may have changed meanwhile
         for repository, engine in sorted(engines.items()):
             if repository not in self.read:
                 for ref, entries in run.journals_of(engine):
@@ -581,7 +584,7 @@ class RepairProblems:
             if ref.repository in engines:
                 waits.setdefault(f"{REPAIR}{key}", (key, []))[1].append(reference)
         if target is not None:
-            self.enter(target, log)
+            self.enter(target, set(engines), set(served), log)
         return problems.held(state, waits, set(engines), now) or retired
 
 
@@ -2559,7 +2562,7 @@ class Daemon:
         try:
             name = self.loaded.value("repairs.repository")
             target = self.engine(name) if name in self.served() else None
-            if self.repairs.sync(engines, stepped, self.state, "daemon", self.moment(), target, self.log):
+            if self.repairs.sync(engines, self.served(), stepped, self.state, "daemon", self.moment(), target, self.log):
                 self.inbox_changed = True
         except Exception as error:      # a problem that cannot be written must not stop the queue
             self.log(f"engine: the problems of the waits for repair were not kept: {error}")
