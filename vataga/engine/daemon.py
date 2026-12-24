@@ -123,7 +123,7 @@ SWEEPS = ("settings changed", "safety pass")    # the wakes of every task: a tas
 
 
 REPAIR, REPAIRED = "repair:", "repaired"      # the token of the notice of a cause tasks wait for, and the result that closes it
-UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # the notice of a repository whose settings do not load
+UNLOADED, UNLOADED_TOKEN = "settings do not load", "settings"      # a repository whose settings do not load
 
 
 def without_host(repository, state, loaded):
@@ -131,27 +131,23 @@ def without_host(repository, state, loaded):
     return SimpleNamespace(repository=repository, state=state, loaded=loaded, host=None)
 
 
-def tell_unloaded(repository, state, error, source):
-    """The one notice, in journal 0 of the repository, of settings that do not load. One the owner has seen is not written
-    again; another reason replaces it."""
-    notices = Journal(repository, 0, state)
-    reason = str(error)
-    entries = notices.read()
-    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
-    if last.get("reason") == reason:
-        return
-    if ask := inbox.open_ask_of(entries, UNLOADED_TOKEN, UNLOADED):
-        notices.append(inbox.closing_step(ask, source, "replaced"))
-    notices.append({"asked": UNLOADED, "token": UNLOADED_TOKEN, "options": {}, "head": None, "reason": reason, "source": source})
+def tell_unloaded(repository, state, error, source, now):
+    """The settings of the repository do not load: one problem of the store. Whether it was not shown before."""
+    close_notice(repository, state, source, "replaced")
+    return problems.unloaded(state, repository, error, now)
 
 
-def close_unloaded(repository, state, source):
+def close_unloaded(repository, state, source, now):
     """The settings of the repository load again."""
+    close_notice(repository, state, source, "loaded")
+    problems.loaded_again(state, repository, now)
+
+
+def close_notice(repository, state, source, result):
+    """An earlier engine told it as a notice of journal 0: one still open is closed."""
     notices = Journal(repository, 0, state)
-    entries = notices.read()
-    last = next((e for e in reversed(entries) if e.get("token") == UNLOADED_TOKEN and ("asked" in e or e.get("result") == "loaded")), {})
-    if "asked" in last:        # also one the owner saw: the same problem later is a new one
-        notices.append(inbox.closing_step(last, source, "loaded"))
+    if ask := inbox.open_ask_of(notices.read(), UNLOADED_TOKEN, UNLOADED):
+        notices.append(inbox.closing_step(ask, source, result))
 
 
 class AlreadyRunning(Exception):
@@ -798,11 +794,12 @@ class Daemon:
                 except settings.SettingsError as error:
                     said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
                     if settings.handed_over(self.loaded, repository):
-                        tell_unloaded(repository, self.state, error, "daemon")
+                        if tell_unloaded(repository, self.state, error, "daemon", self.moment()):
+                            self.inbox_changed = True
                     raise
                 self.unloaded.pop(repository, None)
                 if settings.handed_over(loaded, repository):
-                    close_unloaded(repository, self.state, "daemon")
+                    close_unloaded(repository, self.state, "daemon", self.moment())
                 self.report_old_keys(loaded)
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 found.commit = self.started_at or ""
@@ -2509,6 +2506,7 @@ class Daemon:
     def show_problems(self):
         """Mark the places each open problem has reached (`sources.<service>.show`): the queue, the inbox and Telegram read the marks."""
         try:
+            problems.keep_served(self.state, self.served(), self.moment())
             if problems.show_by(self.state, self.loaded, self.moment()):
                 self.inbox_changed = True
         except OSError as error:

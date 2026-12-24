@@ -50,6 +50,9 @@ def settled(monkeypatch, outcome):
     monkeypatch.setattr(daemon.run, "workflow_of", lambda *_: SimpleNamespace(tags=None))
     monkeypatch.setattr(daemon, "head_in", lambda _: None)
     monkeypatch.setattr(daemon, "agents_running", lambda *_: 0)
+    monkeypatch.setattr(daemon.problems, "stepped", lambda *_: None)
+    given.moment = lambda: PUSHED
+    given.ran = {"r#1": SimpleNamespace(intake=None)}
     given.settle("r#1", outcome)
     return given.known["r#1"]
 

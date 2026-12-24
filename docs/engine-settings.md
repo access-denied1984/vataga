@@ -19,7 +19,8 @@ names the key (and the repository) and nothing is written.
 ## Settings that do not load
 
 A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the daemon
-and the core step the others, and the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
+and the core step the others, and one problem of the kind `settings` says what is wrong, at once in the queue, the inbox and Telegram
+(`GET /api/problems`, `<state>/problems.json`). It closes when the settings load; `seen` puts its row in the inbox away until then.
 What is wrong outside one repository's workflows stops the load as a whole.
 
 ## Keys

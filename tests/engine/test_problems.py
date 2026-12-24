@@ -318,3 +318,102 @@ def test_the_api_answers_the_problems_the_queue_shows(tmp_path):
     validator("routes", "GET /api/problems", "200").validate(found)
     assert found == [{"key": GITHUB, "kind": "service", "name": "github", "reason": "502", "since": NOON.isoformat(),
                       "waiting": ["demo#1"], "repair": None}]
+
+
+# ---- a workflow that does not load
+
+BROKEN = '[repositories.alpha.workflows.task.edges."broken"]\nfrom = "worker"\nto = "nowhere"\n'
+
+
+def machine(tmp_path, extra=""):
+    (tmp_path / "machine.toml").write_text("")
+    (tmp_path / "engine.toml").write_text('[repositories.alpha]\nengine = "new"\ntracker = "fake:alpha"\n' + extra)
+    return tmp_path / "machine.toml"
+
+
+def daemon_at(tmp_path):
+    from types import SimpleNamespace
+
+    from vataga.engine import daemon
+
+    return daemon.Daemon(tmp_path / "machine.toml", state=tmp_path / "state", log=lambda _: None,
+                         connect=lambda loaded, repository: SimpleNamespace(loaded=loaded), clock=NOON.timestamp)
+
+
+def rows(found, place):
+    from vataga.engine import inbox
+
+    return inbox.problem_items(found.state, place)
+
+
+def test_settings_that_do_not_load_are_a_problem_until_they_load(tmp_path):
+    from vataga.engine.journal import Journal
+
+    machine(tmp_path, BROKEN)
+    found = daemon_at(tmp_path)
+    assert found.engine("alpha") is None and found.inbox_changed
+
+    [problem] = problems.open_problems(found.state)     # shown at once in every place, with no task waiting
+    assert (problem.key, problem.kind, problem.name, problem.waiting) == ("settings:alpha", "settings", "alpha", ())
+    assert "nowhere" in problem.reason and sorted(problem.shown) == ["inbox", "queue", "telegram"]
+    for place in ("inbox", "telegram"):
+        [row] = rows(found, place)
+        assert (row.reference, row.step) == ("alpha#0", "settings do not load") and "nowhere" in row.output
+    assert Journal("alpha", 0, found.state).read() == []        # no notice beside it
+
+    assert found.answer_tap(rows(found, "inbox")[0].qid, "seen", "owner") == "ok"
+    found.engine("alpha")
+    assert rows(found, "inbox") == [] and problems.open_problems(found.state)[0].since == problem.since
+
+    machine(tmp_path)
+    found.reload(force=True)
+    assert found.engine("alpha") is not None
+    assert problems.open_problems(found.state) == []
+
+    machine(tmp_path, BROKEN)       # no `settle` for settings: broken again is a new problem, told again
+    found.reload(force=True)
+    found.engine("alpha")
+    assert len(rows(found, "inbox")) == 1
+
+
+def test_the_problem_of_a_repository_no_longer_served_is_closed(tmp_path):
+    machine(tmp_path, BROKEN)
+    found = daemon_at(tmp_path)
+    found.engine("alpha")
+
+    (tmp_path / "engine.toml").write_text("")
+    found.reload(force=True)
+    found.show_problems()
+
+    assert problems.open_problems(found.state) == []
+
+
+@pytest.mark.parametrize("broken", [True, False])
+def test_the_notice_an_earlier_engine_left_is_closed(tmp_path, broken):
+    from vataga.engine import daemon, inbox
+    from vataga.engine.journal import Journal
+
+    machine(tmp_path, BROKEN if broken else "")
+    state = tmp_path / "state"
+    Journal("alpha", 0, state).append({"asked": daemon.UNLOADED, "token": daemon.UNLOADED_TOKEN, "options": {}, "head": None,
+                                       "reason": "nowhere", "source": "daemon"})
+
+    daemon_at(tmp_path).engine("alpha")
+
+    assert inbox.open_ask_of(Journal("alpha", 0, state).read(), daemon.UNLOADED_TOKEN, daemon.UNLOADED) is None
+
+
+def test_the_cli_answers_a_problem_by_its_id(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from vataga import cli
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    wait(None, None, key="settings:alpha", kind="settings")
+    problems.show(None, lambda problem: SHOW, at(3600))
+    qid = f"problem:settings:alpha@{NOON.isoformat()}"
+    args = SimpleNamespace(reference=qid, config=machine(tmp_path), option="seen", text=None, words=None)
+
+    assert cli.run_engine_answer(args) == 0
+    assert problems.visible(None, "inbox") == []
+    assert cli.run_engine_answer(SimpleNamespace(**{**vars(args), "option": None})) == 2

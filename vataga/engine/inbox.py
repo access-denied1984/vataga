@@ -530,11 +530,18 @@ def problem_qid(problem):
 
 def problem_items(state, place):
     """The problems shown in `place`, each one row for all the repositories and tasks that wait for it."""
-    return [Item(f"{problem.waiting[0].rpartition('#')[0] if problem.waiting else ''}#{NOTICES}", NOTICES, problem.name,
-                 f"{problem.name}: {len(problem.waiting)} tasks wait", [SEEN], None,
-                 "\n".join([f"{problem.reason} (since {problem.since.astimezone():%H:%M})", *problem.waiting]), None, kind="notice",
-                 qid=problem_qid(problem))
-            for problem in problem_store.visible(state, place)]
+    return [_problem_item(problem) for problem in problem_store.visible(state, place)]
+
+
+def _problem_item(problem):
+    since = f"since {problem.since.astimezone():%H:%M}"
+    if problem.kind == problem_store.SETTINGS:      # of one repository, which its row names; no task waits
+        repository, step, output = problem.name, "settings do not load", f"{problem.reason} ({since})"
+    else:
+        repository = problem.waiting[0].rpartition("#")[0] if problem.waiting else ""
+        step = f"{problem.name}: {len(problem.waiting)} tasks wait"
+        output = "\n".join([f"{problem.reason} ({since})", *problem.waiting])
+    return Item(f"{repository}#{NOTICES}", NOTICES, problem.name, step, [SEEN], None, output, None, kind="notice", qid=problem_qid(problem))
 
 
 def listing(state, engine_of, read=None, loaded=None):

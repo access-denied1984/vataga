@@ -50,7 +50,7 @@ def _beta_stepped(scene):
 def _notice_of_alpha(scene):
     found = scene.started
     items = api_json.items(scene.state, found.engines().get, found.facts().get, found.loaded)
-    assert any(one["qid"].startswith("alpha#0") and "nowhere" in str(one) for one in items), items
+    assert any(one["ref"] == "alpha#0" and one["kind"] == "notice" and "nowhere" in str(one) for one in items), items
 
 
 @given("the next commit of the engine refuses the settings of the machine")

@@ -219,10 +219,10 @@ class Core:
                     loaded = self.load(repository, self.machine_file)
                 except settings.SettingsError as error:
                     said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
-                    daemon.tell_unloaded(repository, self.state, error, "core")
+                    daemon.tell_unloaded(repository, self.state, error, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                     raise
                 self.unloaded.pop(repository, None)
-                daemon.close_unloaded(repository, self.state, "core")
+                daemon.close_unloaded(repository, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
                     found.intake = self.intake

@@ -22,6 +22,8 @@ from .decisions import Wait
 from .journal import state_root
 
 PROBLEMS = "problems.json"
+SETTINGS = "settings"      # the kind of the problem of a workflow that does not load
+AT_ONCE = {place: 0 for place in rules.PLACES}      # its places: no setting delays what the owner alone can mend
 
 
 def _of(row):
@@ -95,7 +97,12 @@ def show(state, table_of, now):
 
 def show_by(state, loaded, now):
     """`show` with the tables of the settings: `sources.<service>.show`, `show_login` while the login is refused."""
-    return show(state, lambda problem: loaded.source_value(problem.name, "show_login" if problem.reason.startswith(rules.LOGIN) else "show"), now)
+    def table_of(problem):
+        if problem.kind == SETTINGS:
+            return AT_ONCE
+        return loaded.source_value(problem.name, "show_login" if problem.reason.startswith(rules.LOGIN) else "show")
+
+    return show(state, table_of, now)
 
 
 def seen(state, key, since, now):
@@ -104,6 +111,26 @@ def seen(state, key, since, now):
 
 def visible(state, place):
     return cases.visible(File(state), place)
+
+
+# ---- the settings of a repository
+
+def unloaded(state, repository, error, now):
+    """The settings of `repository` do not load (`error`): its problem, shown at once. Whether it was not shown before."""
+    key = f"{SETTINGS}:{repository}"
+    wait(state, key, SETTINGS, repository, str(error), None, now, 0)      # no `settle`: broken again after a load is told anew
+    return show(state, lambda problem: AT_ONCE if problem.key == key else {}, now)
+
+
+def loaded_again(state, repository, now):
+    answered(state, f"{SETTINGS}:{repository}", now)
+
+
+def keep_served(state, served, now):
+    """The problem of the settings of a repository no longer in `served` is over: nothing would load it again."""
+    for problem in open_problems(state):
+        if problem.kind == SETTINGS and problem.name not in served:
+            answered(state, problem.key, now)
 
 
 # ---- the service of an engine a task waits for
