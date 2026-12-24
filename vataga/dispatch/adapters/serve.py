@@ -108,7 +108,13 @@ def read_queue(engine, now):
         tree = queue_tree.with_blockers(tree, number, tracker.blockers(number))
     for number in queue_tree.outside_due(tree):
         tree = queue_tree.with_outside(tree, tracker.task(number))
-    return works_on.QueueRead(replace(tree, unnamed=tuple(unnamed), unresolved=tuple(unresolved)), entries)
+    return works_on.QueueRead(replace(tree, unnamed=tuple(unnamed), unresolved=tuple(unresolved)), entries, members)
+
+
+def member_tasks(engine, queue) -> dict:
+    """`{reference: Task}` of the members of the epics of the read `queue`, closed ones too."""
+    rows = [task for members in (queue.members or {}).values() for task in members] if queue is not None else []
+    return {reference: task for task in rows if (reference := works_on.member_text(engine, task.number)) is not None}
 
 
 @dataclass
@@ -129,7 +135,8 @@ class Core:
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
                  load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), machine=None, checkout=None, remote=None,
-                 door=None, machine_check=None):
+                 door=None, machine_check=None, local_time=datetime.now):
+        self.local_time = local_time      # the date and time the epics and the listed tasks are stamped with
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.check_machine_with = machine_check or (lambda *args: machines.causes(*args))     # `(loaded, repository, state, now)` -> the causes
         self.machine_causes, self.token_causes, self.next_check = {}, {}, {}      # by repository: what stops it from taking a task; when it is next looked at
@@ -559,6 +566,7 @@ class Core:
             if queue is not None:
                 self.keep_queue(through.repository, queue)
             found = daemon.find(through, create=True, queue=queue)
+            facts.record_listed(self.state, through.repository, found.marks, {**member_tasks(through, queue), **found.tasks}, self.stamp())
             self.record_facts(through, {ref.text() for ref, _ in found})
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
@@ -571,6 +579,17 @@ class Core:
 
     def keep_queue(self, repository, queue):
         facts.record_queue(self.state, repository, queue.tree)
+
+    def stamp(self):
+        return self.local_time().isoformat(timespec="seconds")
+
+    def close_in_tree(self, flight, outcome):
+        """A step that closes its task (a node tagged `closes`) was journalled ok: the epic of the task shows it before the next pass."""
+        name = flight.ref.name()
+        if outcome.result != "ok" or not name.isdigit():
+            return
+        if "closes" in run.workflow_of(flight.engine, flight.ref).tags(getattr(outcome.decision, "name", None)):
+            facts.close_in_tree(self.state, flight.ref.repository, int(name), self.stamp())
 
     def record_facts(self, engine, listed):
         """The facts of the tasks the core knows that the pass did not list (closed, or taken from the queue), for the task list: no step reads
@@ -908,6 +927,7 @@ class Core:
             else:
                 outcome = self.count_refusal(flight, outcome)
                 problems.stepped(flight.engine, self.intake, reference, outcome, datetime.fromtimestamp(now, timezone.utc))
+                self.close_in_tree(flight, outcome)
             self.stepped.append(flight.ref)
             self.log(f"core: {reference}: {run.render(outcome)}")
             entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()

@@ -295,14 +295,10 @@ def test_rows_carry_epic_and_position(machine):
     assert row["position"] == found.epics_stored()[f"{REPOSITORY}#10"].order.index(13) + 1
 
 
-def test_row_epic_not_read(machine):
-    from tests.engine.test_daemon import with_epic
-    found = with_epic(machine)
-    found.tick()
-    found.epic_snap.clear()
-    found.epic_where.clear()                                # the epic is known, its first snapshot is not read yet
-    row = epic_rows(found, machine)[f"{REPOSITORY}#13"]
-    assert row["epic"] == {"ref": f"{REPOSITORY}#10", "read": False} and row["position"] is None
+def test_row_epic_not_read():
+    member = daemon.Row(f"{REPOSITORY}#13", "task 13", "", "waiting", "", "", "none", "task", "13", 13, "now")
+    row, = daemon.placed([member], {f"{REPOSITORY}#10": [member.reference]}, {})      # the epic is known, its snapshot is not read yet
+    assert row.epic == {"ref": f"{REPOSITORY}#10", "read": False} and row.position is None
 
 
 def test_row_no_epic(machine):

@@ -29,6 +29,7 @@ from vataga import cli
 from vataga.accounts import endpoint
 from vataga.common import versions
 from vataga.engine import api, chat, daemon, inbox, isolation, pin, problems, processes, providers, queue_tree, refs, run, settings, store, works_on
+from vataga.dispatch.adapters import facts as core_facts
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
@@ -1266,7 +1267,7 @@ def with_epic(machine, members=range(11, 18), closed=(11, 12)):
         machine.tracker.add(number, "ready", "closed" if number in closed else "open")
     machine.tracker.members[10] = list(members)
     machine.by_ref = lambda engine, ref: Outcome(Wait("owner yes on merge"))
-    return machine.daemon()
+    return machine.core()
 
 
 def snapshot(found):
@@ -1283,7 +1284,7 @@ def test_epic_snapshot_counts(machine):
 
 
 def test_a_task_row_taken_as_an_epic_keeps_the_labels(machine):
-    found = with_epic(machine)
+    found = machine.daemon()
     task = Task(10, "task 10", "open", "queue", labels=("qa",), subtasks=1)
     engine = SimpleNamespace(tracker=SimpleNamespace(epic_members=lambda id: []))
     entries, _ = found.queue_entries(engine, [QueueEntry("task", task=task)], None)
@@ -1294,11 +1295,10 @@ def test_epic_entry_from_tree(machine):
     found = with_epic(machine)
     found.tick()
     first = snapshot(found)
-    closed, _ = queue_tree.closed(found.trees[REPOSITORY], 13)
-    found.trees[REPOSITORY] = closed                        # the tree moved: nothing is read, the entry follows it
+    core_facts.close_in_tree(machine.state, REPOSITORY, 13, "2026-12-05T09:00:00")      # the tree moved: nothing is read, the entry follows it
     entry = snapshot(found)
     assert entry.progress() == "done 3, all 7" and entry.members[13].state == "closed"
-    assert entry.order == tuple(range(11, 18)) and entry.read_at == found.trees[REPOSITORY].read_at
+    assert entry.order == tuple(range(11, 18)) and entry.read_at == found.queue_trees()[REPOSITORY].read_at
     assert entry.first_read == first.first_read and entry.members[13].first_seen == first.members[13].first_seen
 
 
@@ -1309,9 +1309,11 @@ def close_by(machine, found, number, step):
             machine.tracker.tasks[number] = machine.tracker.tasks[number].__class__(number, "task", "closed", None, "u", "")
             return Outcome(Step(step), "ok")
         return Outcome(Wait("owner yes on merge"))
+    for _ in range(8):
+        found.tick()                        # the members that are ready are stepped first: they share one slot
+    found.core.harvest(machine.time)
     machine.by_ref = behave
-    found.wake(f"{REPOSITORY}#{number}", "test")
-    found.tick()
+    found.step_once(f"{REPOSITORY}#{number}")
     machine.by_ref = lambda engine, ref: Outcome(Wait("owner yes on merge"))
 
 
@@ -1371,7 +1373,7 @@ def test_first_read_immutable(machine):
     found.tick()
     later = snapshot(found)
     assert later.read_at == first.read_at + 1800 and later.first_read == first.first_read == "2026-12-04T12:00:00"
-    again = machine.daemon()
+    again = machine.core()
     machine.clock_now = datetime(2026, 12, 7, 8, 0)
     machine.time += 1800
     again.tick()
@@ -1423,7 +1425,7 @@ def listed(found):
 
 def test_listed_kept_from_queue(machine):
     put_task(machine, 1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     entry = listed(found)[f"{REPOSITORY}#1"]
     assert entry == store.Listed("task 1", ("bug",), "2026-11-01T10:00:00Z", "2026-12-04T12:00:00", "2026-12-04T12:00:00")
@@ -1431,7 +1433,7 @@ def test_listed_kept_from_queue(machine):
 
 def test_listed_survives_leaving_list(machine):
     put_task(machine, 1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     before = listed(found)[f"{REPOSITORY}#1"]
     machine.clock_now = datetime(2026, 12, 5, 9, 0)
@@ -1443,7 +1445,7 @@ def test_listed_survives_leaving_list(machine):
 
 def test_listed_last_listed_moves_while_listed(machine):
     put_task(machine, 1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.clock_now = datetime(2026, 12, 5, 9, 0)
     machine.time += 1800
@@ -1454,7 +1456,7 @@ def test_listed_last_listed_moves_while_listed(machine):
 
 def test_listed_survives_restart(machine):
     put_task(machine, 1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.daemon().listed() == listed(found) != {}
 
@@ -1474,14 +1476,14 @@ def test_epic_member_listed(machine):
 def test_unseen_task_not_counted(machine):
     put_task(machine, 1)
     put_task(machine, 2, status="ready")                # a bug issue never queued, in no epic
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert list(listed(found)) == [f"{REPOSITORY}#1"]
 
 
 def test_listed_never_pruned(machine):
     put_task(machine, 1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.clock_now = datetime(2027, 1, 20, 9, 0)
     machine.tracker.add(1, "taken")

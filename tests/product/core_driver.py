@@ -95,7 +95,7 @@ class CoreDriver:
         if not cached:      # `cached`: the case is about what the core's cache of the sources tells it
             core.intake, core.cache = None, {}
         if now:
-            front.now = now
+            front.now = core.local_time = now
         OPEN.append(self)
 
     def _load(self, *args, **kwargs):
@@ -120,7 +120,9 @@ class CoreDriver:
             self.front.close_refusal = value
         elif name == "clock":
             self.__dict__["_time"] = value
-        elif name == "now" or name in self.FRONT:
+        elif name == "now":
+            self.front.now = self.core.local_time = value
+        elif name in self.FRONT:
             setattr(self.front, name, value)
         else:
             raise AttributeError(f"a step sets {name}, which the core's driver does not know")

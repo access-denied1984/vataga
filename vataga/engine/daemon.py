@@ -1234,8 +1234,7 @@ class Daemon:
             before = self.stored.references.get(reference)
             found[reference] = before if known.facts is None and before is not None else store.Entry(known.facts, known.pr, known.read_at)
         found = {**found, **{reference: entry for reference, entry in self.stored.references.items() if reference not in found}}
-        pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}      # the core reads those and keeps them
-        return {**found, **{reference: entry for reference, entry in core_facts.load(self.state).items() if reference.rpartition("#")[0] in pulled}}
+        return {**found, **self.of_pulled(core_facts.load(self.state))}      # the core reads those and keeps them
 
     def queue_trees(self):
         """`{repository: store.QueueTree}`: this daemon's trees, and those the core keeps of the repositories it reads."""
@@ -1244,34 +1243,29 @@ class Daemon:
 
     def epics_stored(self):
         """`{reference of an epic: store.EpicEntry}`: the snapshots of the epics, derived from the queue trees; an epic the tree does not hold
-        (yet) keeps the entry the file had. Nothing is read."""
+        (yet) keeps the entry the file had. Those of the repositories the core pulls are as its passes keep them. Nothing is read."""
         for reference, (repository, id) in self.epic_where.items():
             tree = self.trees.get(repository)
             node = tree.nodes.get(queue_tree.key(id)) if tree is not None else None
             if node is not None and node.epic:
                 self.epic_snap[reference] = self.epic_entry(tree, node, id, self.epic_snap.get(reference))
-        return dict(self.epic_snap)
+        return {**self.epic_snap, **self.of_pulled(core_facts.epics(self.state))}
+
+    def of_pulled(self, kept):
+        """The entries of `kept` (by reference) of the repositories the core pulls."""
+        pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}
+        return {reference: entry for reference, entry in kept.items() if reference.rpartition("#")[0] in pulled}
 
     def epic_entry(self, tree, node, id, before):
-        """The `store.EpicEntry` of the epic `node` of `tree`: its members as the tree holds them (a member the tree lacks is left out),
-        `first_read` and each `first_seen` kept from `before`, the time the tree's read."""
-        stamp = self.now().isoformat(timespec="seconds")
-        seen = before.members if before is not None else {}
-        numbers = [n for n in node.members if n in tree.nodes]
-        members = {n: store.Member(tree.nodes[n].state, tree.nodes[n].title, seen[n].first_seen if n in seen else stamp) for n in sorted(numbers)}
-        return store.EpicEntry(id, node.title, members, tuple(queue_tree.dependency_order(tree, numbers)), tree.read_at,
-                               before.first_read if before is not None else stamp)
+        return core_facts.epic_entry(tree, node, id, before, self.now().isoformat(timespec="seconds"))
 
     def listed(self):
         """`{reference: store.Listed}`: the tasks the lists and the epics showed, kept after they leave. Nothing is read."""
-        return dict(self.listed_tasks)
+        return {**self.listed_tasks, **self.of_pulled(core_facts.listed(self.state))}
 
     def note_listed(self, reference, task):
         """Keep what a read of the queue list or of an epic showed of `task`: `first_listed` never changes, `last_listed` moves with each read."""
-        stamp = self.now().isoformat(timespec="seconds")
-        before = self.listed_tasks.get(reference)
-        self.listed_tasks[reference] = store.Listed(task.title, tuple(task.labels), task.created,
-                                                    before.first_listed if before is not None else stamp, stamp)
+        self.listed_tasks[reference] = core_facts.listed_entry(task, self.listed_tasks.get(reference), self.now().isoformat(timespec="seconds"))
 
     def save_facts(self):
         """The file `<state>/daemon/facts.json`, after each poll (atomically): a restart or a CLI without a daemon lists from it."""

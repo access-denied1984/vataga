@@ -1,22 +1,4 @@
-epics = [
-    "tests/engine/test_daemon.py::test_an_epic_whose_list_mark_changes_is_read_again_at_once",
-    "tests/engine/test_daemon.py::test_dependency_order_change",
-    "tests/engine/test_daemon.py::test_epic_entry_from_tree",
-    "tests/engine/test_daemon.py::test_epic_member_added_first_seen",
-    "tests/engine/test_daemon.py::test_epic_member_listed",
-    "tests/engine/test_daemon.py::test_epic_snapshot_counts",
-    "tests/engine/test_daemon.py::test_epic_snapshot_survives_restart",
-    "tests/engine/test_daemon.py::test_first_read_immutable",
-    "tests/engine/test_daemon.py::test_listed_kept_from_queue",
-    "tests/engine/test_daemon.py::test_listed_last_listed_moves_while_listed",
-    "tests/engine/test_daemon.py::test_listed_never_pruned",
-    "tests/engine/test_daemon.py::test_listed_survives_leaving_list",
-    "tests/engine/test_daemon.py::test_listed_survives_restart",
-    "tests/engine/test_daemon.py::test_member_closing_after_first_poll",
-    "tests/engine/test_daemon.py::test_unseen_task_not_counted",
-    "tests/engine/test_lists_read_nothing.py::test_row_epic_not_read",
-    "tests/engine/test_lists_read_nothing.py::test_rows_carry_epic_and_position",
-]
+epics = []
 daemon = [
     "tests/engine/test_daemon.py::test_a_base_equal_to_the_start_commit_changes_nothing",
     "tests/engine/test_daemon.py::test_a_base_that_moved_wakes_the_task",
