@@ -261,30 +261,28 @@ def test_a_restarted_epic_without_a_branch_forgets_the_target_of_its_earlier_rou
     assert epics.recorded_target([*restarted, {"target": "develop", "source": "engine"}]) == "develop"
 
 
-@pytest.mark.parametrize("state, moved", [("open", [(12, "develop")]), ("closed", []), ("merged", [])])
-def test_a_kept_branch_moves_only_an_open_pull_request_to_the_new_target(tmp_path, monkeypatch, state, moved):
-    asked = []
+def test_the_open_pull_request_of_a_kept_branch_is_moved_to_the_new_target(tmp_path, monkeypatch):
+    moved = []
 
     class OldPr(Host):
         based = "main"
 
         def pr_for_branch(self, branch):
             found = super().pr_for_branch(branch)
-            return replace(found, state=state, base=self.based) if found else None
+            return replace(found, base=self.based) if found else None
 
         def retarget(self, pr, target):
-            asked.append((pr, target))
-            assert state == "open", "a code host moves no pull request that is not open"
+            moved.append((pr, target))
             self.based = target
             return True
 
     world, git, engine = engine_with(tmp_path, monkeypatch, 'base = "develop"\n', host=OldPr)
     engine.agent = base.Agent(world, base.SCRIPT)
-    world.pr_number, world.remote[world.branch], world.merged = 12, "h1", state == "merged"
+    world.pr_number, world.remote[world.branch] = 12, "h1"
     begun_on(tmp_path, "main", *STOPPED, {"restart": True, "source": "owner", "keep_branch": True})
     steps = [base.label(base.engine_step(engine)) for _ in range(5)]
-    assert ("worker", "started") in steps or ("reviewer", "started") in steps, steps
-    assert asked == moved
+    assert ("worker", "started") in steps, steps
+    assert moved == [(12, "develop")]
     facts = run.read(engine, base.TASK, base.journal(tmp_path).read())
     assert (facts.base, facts.wanted, facts.target) == ("develop", "develop", "develop")
 

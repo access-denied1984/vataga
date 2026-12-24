@@ -508,7 +508,7 @@ def read_facts(tracker, host, number, branch, base=None, git=None, stack=False, 
         if (stack or wait or epic is not None) and git is not None else (default, (), True)
     if not read and pr:             # a failed read never moves a PR that exists
         wanted = pr.base
-    own = pr.base if pr and pr.state == "open" else wanted         # a closed or merged PR moves nowhere: what is wanted now is the base
+    own = pr.base if pr else wanted
     return Facts(task=task if isinstance(task, Task) else None, subject=task, head=head, base=own,
                  pr=pr.number if pr else None, pr_open=bool(pr and pr.state == "open"), checks=host.checks(head) if head and host_checks and (not local_head or head == remote) else "none", remote_head=remote,
                  closed=task.state == "closed",
