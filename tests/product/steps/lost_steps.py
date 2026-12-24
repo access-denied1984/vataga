@@ -29,7 +29,8 @@ NODE = "run it"
 RUN_LIFE = 3600      # seconds the sleeping process of a real run lives: a left one must not end by itself while a check looks for it
 COMMAND_NODE = ('[workflows.task.nodes."close replaced PR"]\nnext = "run it"\n'
                 '[workflows.task.nodes."run it"]\nkind = "command"\nrun = ["sleep", "%d"]\nrepeat = "safe"\n'
-                'passes = ["ok"]\nnext = "worker"\n') % RUN_LIFE
+                'passes = ["ok"]\nnext = "worker"\n'
+                '[workflows.task.edges."run it: owner"]\nfrom = "run it"\nto = "@owner"\n') % RUN_LIFE
 
 
 @pytest.fixture(autouse=True)
@@ -203,7 +204,6 @@ def _three_times(scene):
         before = len([e for e in entries(world) if e.get("error") == "worker"])
         drive(world, lambda: (world.advance(world.daemon.value("daemon.poll_interval") + 1),
                               len([e for e in entries(world) if e.get("error") == "worker"]) > before)[1], "a step of task 1")
-    world.wait_until(lambda: any(e.get("asked") for e in entries(world)), what="the question")
     scene.ctx = context(world)          # the inbox steps read it
 
 

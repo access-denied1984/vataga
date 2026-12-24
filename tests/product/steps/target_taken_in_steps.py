@@ -323,17 +323,18 @@ def _asked(scene, count):
 
 
 def about(scene, step):
-    return [item["step"] for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"] == step]
+    """The questions of task 1 about `step`, by name: `<step>` or `<step>: <result>`."""
+    return [item["step"] for item in application.list_inbox(scene.ctx) if item["ref"] == reference(1) and item["step"].split(":")[0] == step]
 
 
 @then("the inbox holds a question about the merge of task 1")
 def _about_the_merge(scene):
-    assert about(scene, "merge") == ["merge"]
+    assert about(scene, "merge") == ["merge: refused"]
 
 
 @then("the inbox holds a question about the pushed head of task 1")
 def _about_the_push(scene):
-    assert about(scene, "push") == ["push"]
+    assert about(scene, "push") == ["push: not shown"]
 
 
 @then("the inbox holds no question about the checks of task 1")
@@ -343,7 +344,7 @@ def _no_question(scene):
 
 @then("the inbox holds a question about the checks of task 1")
 def _a_question(scene):
-    assert about(scene, "checks") == ["checks"]
+    assert about(scene, "checks") == ["checks: none"]
 
 
 @then("task 1 goes on to its pull request once its checks appear and pass")

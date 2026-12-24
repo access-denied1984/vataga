@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.engine.older_scheme import pin_older
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.application.ready import record_event
 from vataga.engine import inbox, refs
@@ -59,8 +60,13 @@ def test_a_step_that_raises_is_journalled_and_tried_again_at_the_next_pass(world
     assert [row.reference for row in found.core.store.ready(found.clock() + found.poll_interval + 1)] == ["alpha#1"], "ready at the next pass"
 
 
+def older_round(found):
+    pin_older(Journal("alpha", 1, found.state), found.core.engine("alpha").loaded, "alpha")
+
+
 def test_a_step_that_raises_failures_times_asks_the_owner_and_is_stepped_no_more(world):
     found = world(fake=raises)
+    older_round(found)
     limit = found.core.value("daemon.failures")
     settle_turns(found, limit + 4)
     entries = Journal("alpha", 1, found.state).read()
@@ -85,6 +91,7 @@ def ends(entry, outcome):
 ], ids=["refused", "failed result of a retries node"])
 def test_a_step_that_fails_without_raising_asks_at_the_failures_bound_and_is_stepped_no_more(world, node, entry, result):
     found = world(fake=ends(entry, Outcome(Step(node), result)))
+    older_round(found)
     limit = found.core.value("daemon.failures")
     settle_turns(found, limit + 4)
     entries = Journal("alpha", 1, found.state).read()
@@ -94,6 +101,7 @@ def test_a_step_that_fails_without_raising_asks_at_the_failures_bound_and_is_ste
 
 def test_a_lost_run_is_run_again_at_once_until_the_lost_bound_asks_the_owner(world):
     found = world(fake=ends({"aborted": "worker", "lost": True}, Outcome(Step("worker"))))
+    older_round(found)
     limit = found.core.value("daemon.lost_limit")
     settle_turns(found, 1)
     for _ in range(limit + 4):        # the clock stands still: only a task that is ready at once is stepped
@@ -106,6 +114,7 @@ def test_a_lost_run_is_run_again_at_once_until_the_lost_bound_asks_the_owner(wor
 
 def test_the_core_asks_nothing_while_an_answer_holds_the_task(world, monkeypatch):
     found = world(fake=raises)
+    older_round(found)
     value = found.core.value
     monkeypatch.setattr(found.core, "value", lambda key: 0 if key == "inbox.answer_wait" else value(key))      # the setting's least is 1 s
     journal = Journal("alpha", 1, found.state)
@@ -281,7 +290,7 @@ def test_a_rate_limited_step_waits_for_the_reset_of_the_limit(world, monkeypatch
     found = world(fake=raises)
     settle_turns(found, 1)
     core, now = found.core, found.clock()
-    flight = SimpleNamespace(ref=refs.of_name(core.loaded, "alpha", "1"), lease=SimpleNamespace(reference="alpha#1"))
+    flight = SimpleNamespace(ref=refs.of_name(core.loaded, "alpha", "1"), lease=SimpleNamespace(reference="alpha#1"), engine=core.engine("alpha"))
     monkeypatch.setattr(github.STATS, "reset", now + 1234)
     error = Limited("403")
     error.failed_step = ("worker", "")

@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
+from ..dispatch.application.problems import PLACES
 from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
@@ -317,6 +318,7 @@ NODE = Table({
     "options": _names("The owner's answers of an ask: at most three, each of one to three words.", max_items=3, max_words=3),
     "timeout": Leaf("int", minimum=1),
     "max_visits": Leaf("int", minimum=1),
+    "recheck": Leaf("int", minimum=1, description="A `wait` node: seconds after which it is decided again."),
     "repeat": Leaf("str", enum=("safe",)),
     "approves": Leaf("str", enum=("head", "target")),
     "interruptible": Leaf("bool", description="A `wait` node an interrupt may leave."),
@@ -386,6 +388,7 @@ PROVIDER_VALUES = {         # keys of `providers.<p>` that `provider_defaults` h
     "orphan_after": Leaf("int", minimum=1, description="Local: seconds after which a model server whose engine process is gone is stopped."),
     "check_timeout": Leaf("int", minimum=1, description="Local: seconds a runtime's check may take."),
     "min_memory": Leaf("int", minimum=0, description="Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."),
+    "deny_terms": Leaf("bool", description="The roles this provider runs for a `public` repository are given the words of the deny list with their task."),
 }
 PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime": Leaf("str", description="The runtime of a local provider that sets none: a key of `runtimes.RUNTIMES`."), **PROVIDER_VALUES}.items()}
 
@@ -410,9 +413,7 @@ SPEC = Table({
         "poll_wait": Leaf("int", minimum=1, own=True),
         "retry_wait": Leaf("int", minimum=1, own=True),
         "request_timeout": Leaf("int", minimum=1, own=True),
-        "lease_ttl": Leaf("int", minimum=10),
-        "on_lost": Leaf("str", enum=("ask", "wait")),
-        "fallback": Leaf("str", enum=("own", "none", "all"), own=True),
+        "lease_ttl": Leaf("int", minimum=10, description="The old name of `lease.ttl`, read as it while it is set."),
         "follow": Leaf("bool", own=True),
         "join_code_ttl": Leaf("int", minimum=60),
         "update_requires_checks": Leaf("bool"),
@@ -582,6 +583,9 @@ SPEC = Table({
         "poll_interval": Leaf("int", minimum=10, description="Seconds between two passes of a source of a repository with no webhook; a pending check and the head of a target are read again after it."),
         "webhook_poll_interval": Leaf("int", minimum=60, description="Seconds between two passes of a source of a repository whose webhook is on."),
         "max_age": Leaf("int", minimum=10, description="Seconds after which a cached fact that no list read since answered is stale."),
+        "show": Leaf("table", machine=True, description="`{place: seconds}`: how long after its start a problem of this service is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."),
+        "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login: waiting does not cure it."),
+        "settle": Leaf("int", machine=True, minimum=0, description="Seconds a service has to answer before its next failure is a new problem."),
     })),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
@@ -1049,6 +1053,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
             raise SettingsError(f"{file}: {here} is gone: whether a skill is available is the client's own listing (`describe`), not a folder; remove it", here, toml_key(found))
         elif key == "chat_send" and path.startswith("agents."):
             raise SettingsError(f"{file}: {here} is gone: a chat message is a turn of the adapter's own run; name the adapter in `agents.<a>.program`", here, toml_key(found))
+        elif path == "hub" and key in ("on_lost", "fallback"):
+            raise SettingsError(f"{file}: {here} is gone: a lease that expires returns its task", here, toml_key(found))
         elif moved(here):
             raise SettingsError(f"{file}: {here} moved to {moved(here)}", here, toml_key(found))
         elif here.endswith("findings.queue_at_once"):
@@ -1354,6 +1360,11 @@ class Settings:
     def is_scheme(self, repository, workflow):
         return self.derived(("is_scheme", repository, workflow), lambda: self.scheme_table(repository, workflow) is not None)
 
+    def unread_limits(self):
+        """`(file, key)` of each failure limit a file sets: a new round does not read it (its scheme says what a failure does)."""
+        return [(self.files[layer], key) for key in ("daemon.failures", "daemon.lost_limit")
+                for layer, _ in self.history.get(key, ()) if layer != SHIPPED]
+
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
@@ -1636,8 +1647,10 @@ class Settings:
         self.check_adapters()
         self.check_question_bounds()
         self.check_answered_by()
+        self.check_shown()
         self.check_no_progress_roles()
         self.check_pulled()
+        self.check_runners_pull()
         self.check_budgets()
         self.check_rules()
         self.check_role_effort()
@@ -1763,16 +1776,24 @@ class Settings:
                 self.fail(path, f"names the tool {parts[3]!r}, which is not one of {', '.join(TOOLS)}")
 
     def check_pulled(self):
-        """A pulled repository is handed over (`engine = "new"`), and no runner is on for it: until #1297 the fleet's leases and the core's
-        never hold one repository."""
+        """A pulled repository is handed over (`engine = "new"`)."""
         for repository in self.names("repositories"):
             path = f"repositories.{repository}.core"
             if self.values.get(path, (None,))[0] != PULLED:
                 continue
             if not handed_over(self, repository):
                 self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
-            if any(machine != machine_name(self) for machine in self.value(f"repositories.{repository}.on", [])):
-                self.fail(path, f'= "{PULLED}" needs the leases of the hub', repository)
+
+    def check_runners_pull(self):
+        """On a hub a runner is on only for a pulled repository: it takes its tasks under a lease, from the core's store."""
+        if not self.value("hub.port") or self.value("hub.url"):
+            return
+        hub_name = machine_name(self)
+        for repository in self.names("repositories"):
+            path = f"repositories.{repository}.on"
+            if any(name != hub_name for name in self.value(path) or ()) and not pulled(self, repository):
+                raise SettingsError(f'{self.where(path)}: {path}: a runner takes tasks only of a repository that says core = "{PULLED}"',
+                                    path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
     def check_budgets(self):
         """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""
@@ -1783,6 +1804,15 @@ class Settings:
                             f"sources.{adapter}.budget.writes_reserve")
                 self.fail(path, f"is {reserve} but sources.{adapter}.budget.requests is {requests}: the reserve must be below the requests, "
                                 f"or no read of source {adapter} could be sent")
+
+    def check_shown(self):
+        """`sources.<adapter>.show` and `show_login` name places of `PLACES`, each with whole seconds from 0."""
+        for path in [f"sources.{adapter}.{key}" for adapter in self.names("sources") for key in ("show", "show_login")]:
+            for place, seconds in self.value(path, {}).items():
+                if place not in PLACES:
+                    self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")
+                if type(seconds) is not int or seconds < 0:
+                    self.fail(path, f"gives {place!r} {seconds!r}: seconds are a whole number from 0")
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""
@@ -2171,6 +2201,8 @@ def load(repository=None, machine_file=None, machine_text=None, *, shipped=None,
                 raise SettingsError(f"{file}: {path} is this machine's own key; the hub may not send it", path, key)
             values[path] = (value, layer)
             history.setdefault(path, []).append((layer, value))
+    if "hub.lease_ttl" in values and values["lease.ttl"][1] == SHIPPED:
+        values["lease.ttl"] = values["hub.lease_ttl"]
     from .fleet import known        # the fleet package imports settings
     fleet_on = bool(hub_url) or bool(machine_values.get("hub.port"))
     found = Settings(values, files, repo, segments, history, shipped, machine_file=machine_file,

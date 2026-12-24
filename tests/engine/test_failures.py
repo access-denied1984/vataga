@@ -108,6 +108,13 @@ def test_a_round_under_an_older_pin_still_counts_a_conflict_towards_gave_up(regi
     assert daemon.failures(entries, "merge base") == expected
 
 
+def test_three_conflicts_in_a_row_count_no_failure_under_the_current_pin():
+    pinned = {"scheme": {"registry": pin.REGISTRY, "name": "epic", "digest": "d", "body": {}}}
+    conflicts = [aborted("merge base", conflict=True) for _ in range(3)]
+    assert daemon.failures([pinned, *conflicts], "merge base") == 0
+    assert count([pinned, *conflicts]) == (0, 0, "")
+
+
 @pytest.mark.parametrize("after, expected", [([], True), ([result("base conflict", "retry")], False),
                                              ([result("base conflict", "retry"), aborted("merge base", conflict=True)], True)])
 def test_a_node_is_aborted_until_a_result_follows(after, expected):

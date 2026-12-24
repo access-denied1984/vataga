@@ -12,6 +12,7 @@ import pytest
 from vataga.engine import interpret, processes, run, scheme, settings
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.refs import Ref
+from tests.engine import schemes
 from tests.engine.test_run import REPOSITORY, Crash, build
 
 REF = Ref(REPOSITORY, "cmd", "7", "c-")
@@ -27,7 +28,7 @@ def table(argv, repeat=True, extra=""):
             f'[workflows.cmd.nodes."run it"]\nkind = "command"\nrun = {json.dumps(argv)}\n'
             + ('repeat = "safe"\n' if repeat else "") + extra +
             '[workflows.cmd.nodes.done]\nkind = "end"\nreason = "done"\n'
-            '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n')
+            '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n' + schemes.fails("cmd"))
 
 
 def load(tmp_path, argv, repeat=True, extra="", other=""):

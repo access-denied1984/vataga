@@ -11,6 +11,7 @@ SERVICE_KINDS = ("limit", "unavailable", "auth")      # a run its provider refus
 RUN_CAUSES = (LOST, "too large", "no result", "client")      # a run that ended outside the model, the service's refusals aside
 FAILED_CAUSES = (ERROR, REFUSED)      # what `daemon.failures` bounds
 ALL_BUT_LOST = (ERROR, REFUSED, *(cause for cause in RUN_CAUSES if cause != LOST))      # `failures_in_row`
+FACTS = "facts"      # the step an `error` entry names when the facts of a task cannot be read; `{"read": FACTS}` ends its count
 NOT_A_RESULT = ("started", "asked", "ended", "aborted")
 CONFLICT_REGISTRY = 5      # the pin registry from which a conflict is no failure
 
@@ -61,6 +62,17 @@ def in_row(entries, step, causes, retries=lambda step: True):
     return found
 
 
+def unread(entries):
+    """Whether the last reads of the facts failed: no read has worked since, and the owner has not answered."""
+    return in_row(entries, FACTS, (ERROR,)) > 0
+
+
+def counts_unread(service, limited_until, refused_token):
+    """Whether a failed read of the facts is a failure of the task. A failure of a service is none: `service` is the reason an adapter gives
+    for one, `limited_until` says until when a source takes no requests, `refused_token` why a token was refused; each is None when not so."""
+    return service is None and limited_until is None and refused_token is None
+
+
 def last(entries, retries):
     """`(entry, step, cause)` of the last failure while nothing came after it (a result of any step, a read that worked, an entry of the
     owner), else None."""
@@ -74,6 +86,32 @@ def last(entries, retries):
     return None
 
 
+def waiting(entries, retries):
+    """The `repair` entry of the wait for repair that still stands, else None. It stands until its step has a result, its read works, the
+    owner answers or acts, or the round stops or ends: a try that fails again is the same wait."""
+    found = None
+    for entry in entries:
+        if "repair" in entry:
+            found = entry
+        elif found and (entry.get("source") == "owner" or "stopping" in entry or "ended" in entry or entry.get("read") == found["repair"]
+                        or (_result(entry) and entry["step"] == found["repair"] and not failure(entry, retries))):
+            found = None
+    return found
+
+
+def key(entry, step, cause):
+    """The key of the cause of a failure `entry`: tasks with one key wait for one cause. A raised step: the place recorded with it (the
+    type of the error and the function), whatever the step; else the step and the cause."""
+    return (cause == ERROR and entry.get("place")) or f"{step}:{cause}"
+
+
+def untold(waits, told):
+    """What the notices of the causes need. `waits`: `{key: tasks that wait}`; `told`: `{key: tasks the standing notice named}`. Returns
+    `(tell, over)`: the keys whose notice is to be written, for a task it did not name, and the keys no task waits for any more."""
+    return (sorted(k for k, tasks in waits.items() if set(tasks) - set(told.get(k, ()))),
+            sorted(k for k in told if not waits.get(k)))
+
+
 def words_in_row(entries, node):
     """The results `forbidden word` of `node` since its last other result."""
     found = 0
@@ -83,3 +121,30 @@ def words_in_row(entries, node):
                 break
             found += 1
     return found
+
+
+def standing_question(entries, asks, answering):
+    """`(asked entry, left to the owner)` of the question of an ask a failure leads to (`asks`) while it stands, else None. It is held (`holds`)
+    until the ask has a result, or the owner stops the task, or the round ends. The answering role (its nodes, `answering`) is not started
+    again for it once it raised, was refused or was lost, returned `failed`, or the facts could not be read."""
+    found, left = None, False
+    for entry in entries:
+        if entry.get("holds") and entry.get("asked") in asks:
+            if found is None or found["asked"] != entry["asked"]:
+                found, left = entry, False
+        elif found:
+            if (_result(entry) and entry["step"] == found["asked"]) or entry.get("action") == "stop" or "ended" in entry:
+                found = None
+            else:
+                left = left or _gave_no_answer(entry, answering, found["asked"])
+    return (found, left) if found else None
+
+
+def _gave_no_answer(entry, answering, ask):
+    """Whether `entry` says the answering role will give no answer to `ask`."""
+    if entry.get("error") in (*answering, "facts"):
+        return not entry.get("transient")
+    aborted = entry.get("aborted")
+    if isinstance(aborted, str) and aborted in answering:
+        return entry.get("spends") is not False and not entry.get("stage")
+    return _result(entry) and entry["step"] in answering and entry["result"] == "failed" and entry.get("answers") == ask

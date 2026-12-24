@@ -476,7 +476,12 @@ class FlowAgent:
 REPO = 'repositories.demo.'
 WORKER_ONLY = trimmed(["pr branch", "worker", "reply in threads"], prefix=REPO, extra=(     # a worker in place of the fixer: the snapshot is taken by the first node under per.threads
     f'[{REPO}workflows."pr comments".nodes."pr branch"]\nnext = "worker"\n'
-    f'[{REPO}workflows."pr comments".nodes.worker]\nkind = "role"\nrole = "worker"\nper = ["threads"]\nnext = "reply in threads"\n'
+    f'[{REPO}workflows."pr comments".nodes.worker]\nkind = "role"\nrole = "worker"\nper = ["threads"]\nnext = "reply in threads"\non_limit = "worker: round limit"\n'
+    f'[{REPO}workflows."pr comments".edges."pr branch: owner"]\nfrom = "pr branch"\nto = "@owner"\n'
+    f'[{REPO}workflows."pr comments".edges."reply in threads: owner"]\nfrom = "reply in threads"\nto = "@owner"\n'
+    f'[{REPO}workflows."pr comments".edges."worker: owner"]\nfrom = "worker"\nto = "@owner"\n'
+    f'[{REPO}workflows."pr comments".nodes."worker: round limit"]\nkind = "ask"\noptions = ["stop"]\n'
+    f'[{REPO}workflows."pr comments".edges."worker: round limit: stop"]\nfrom = "worker: round limit"\nto = "done"\nwhen = "result == \'stop\'"\n'
     f'[{REPO}workflows."pr comments".nodes."reply in threads"]\nnext = "done"\n'))
 ASK_ON_REPLY_REMOVED = trimmed(drop=["owner yes on reply"], prefix=REPO,
                                extra=f'[{REPO}workflows."pr comments".nodes.push]\nnext = "reply in threads"\n')

@@ -1,4 +1,5 @@
 """The hub's runner listener (C5 join), the owner's machine routes (C10) and `vataga machine join`."""
+from tests.engine import held_leases
 from vataga import shipped
 import json
 import socket
@@ -178,7 +179,7 @@ def test_machine_online_by_its_latest_poll(server, monkeypatch):
     monkeypatch.setattr(channel, "SEEN", {})
     monkeypatch.setattr(channel, "BOOT", clock.elapsed() - 10_000)    # a worker older than the window
     token = join(server)[1]["token"]
-    store.grant(server.state, "owner/app#1", "beta", (1, "alpha"))
+    held_leases.hold(server.state, "owner/app#1", "beta", (1, "alpha"))
     assert hub(server, "POST", "/api/hub/poll", {"machine": "beta"}, headers={"authorization": f"Machine {token}"})[0] == 200
     by = {r["name"]: r for r in owner(server, "GET", "/api/machines")[1]}
     assert by["beta"]["online"] and by["beta"]["leases"] == ["owner/app#1"]

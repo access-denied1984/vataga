@@ -847,6 +847,7 @@ PUSHING = LOCAL + (      # the nodes of the publishing, as a repository's layer 
     f'[{TASK_LOCAL}.nodes."push target"]\nkind = "action"\ndo = "push target"\npasses = ["ok"]\nmax_visits = 3\non_limit = "push target: round limit"\nnext = "task status: done"\n'
     f'[{TASK_LOCAL}.edges."push target: moved"]\nfrom = "push target"\nto = "push target"\nwhen = "result == \'moved\'"\norder = 1\n'
     f'[{TASK_LOCAL}.edges."push target: changed"]\nfrom = "push target"\nto = "owner yes on push target"\nwhen = "result == \'changed\'"\norder = 2\n'
+    f'[{TASK_LOCAL}.edges."push target: owner"]\nfrom = "push target"\nto = "@owner"\n'
     f'[{TASK_LOCAL}.nodes."push target: round limit"]\nkind = "ask"\noptions = ["one more round", "stop"]\n'
     f'[{TASK_LOCAL}.edges."push target: round limit: one more round"]\nfrom = "push target: round limit"\nto = "push target"\nwhen = "result == \'one more round\'"\norder = 1\n'
     f'[{TASK_LOCAL}.edges."push target: round limit: stop"]\nfrom = "push target: round limit"\nto = "stop"\nwhen = "result == \'stop\'"\norder = 2\n'
@@ -962,7 +963,7 @@ def test_the_no_check_question_is_answerable_without_the_code_host(tmp_path, mon
     repo, git, outside, engine = local(tmp_path, monkeypatch, world, repository="")
     drive_until(engine, "stop")
     [item] = inbox.listing(engine.state, lambda repository: engine)
-    assert item.step == "checks" and item.pr is None
+    assert item.step == "checks: none" and item.pr is None
     outcome = answer_of(engine, refs_of(engine, "7"), "stop")
     assert outcome.decision.reason if hasattr(outcome.decision, "reason") else True
 

@@ -13,9 +13,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ...adapters.github.git_tools import git as run_git
+from ...adapters.github.git_tools import CONTENT_REFUSALS, classified, git as run_git
 from .. import targets
-from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
+from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushContentRefused, PushRefused, PushUnknown, RemoteMoved
 
 FETCHED = "refs/vataga/fetched"      # where the git source's pass keeps each ref a step wanted
 IDENTITY = ("-c", "user.name=vataga", "-c", "user.email=vataga@localhost")   # only when git has none
@@ -168,10 +168,13 @@ def keep_work(folder, branch, message, ref):
 
 
 def rejection(name, error):
-    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise."""
+    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise. A failure of the service is no rejection, and one
+    that came before anything was sent says so (`write`)."""
     text = (error.stderr or "").strip()
-    if not any(line in text for line in REJECTIONS):
-        raise PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}") from error
+    if getattr(error, "reason", None) or not any(line in text for line in REJECTIONS):
+        unknown = PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}")
+        unknown.write = getattr(error, "write", unknown.write)
+        raise unknown from error
     return text
 
 
@@ -526,8 +529,18 @@ class GitAdapter:
         try:     # no force of any kind: git itself refuses a push that is not a fast-forward
             run_git(folder, "push", self.remote, f"HEAD:refs/heads/{branch}")
         except subprocess.CalledProcessError as error:
-            raise self._rejected(folder, branch, expected_remote_head, rejection(branch, error)) from error
+            text = rejection(branch, error)
+            if any(line in text for line in CONTENT_REFUSALS):
+                raise self._content_refused(folder, branch, expected_remote_head, text) from error
+            raise self._rejected(folder, branch, expected_remote_head, text) from error
         return True
+
+    def _content_refused(self, folder, branch, expected, text):
+        """The refusal of the content of `branch`, with the host's answer and the commits that were never pushed."""
+        known = [f"^{expected}"] if expected else []
+        unpushed = run_git(folder, "log", "--format=%h %s", "HEAD", *known, *self._public())
+        return PushContentRefused(f"{branch}: the remote refused the push for what its commits hold: {text[-1500:]}\n"
+                                  f"The host reads every commit, so a new commit on top does not help: write anew the commits never pushed:\n{unpushed}")
 
     # ---- delivery into a target branch: every write to a target runs under the integration lock
 
@@ -702,7 +715,8 @@ class GitAdapter:
         if any(line in text for line in REMOTE_RULES):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-        found.check_returncode()
+        if found.returncode:
+            raise classified(subprocess.CalledProcessError(found.returncode, found.args, found.stdout, found.stderr), "ls-remote")
         if (found.stdout.split() or [None])[0] == (expected or None):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")

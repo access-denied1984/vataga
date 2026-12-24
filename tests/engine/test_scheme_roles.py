@@ -207,6 +207,10 @@ BY_SETTING = PROBE.replace('start = "take task"', 'start = "advisor"') + """
 kind = "role"
 role = "{setting:questions.answered_by}"
 next = "take task"
+
+[workflows."probe".edges."advisor: else"]
+from = "advisor"
+to = "@owner"
 """
 ANSWERED_BY = '[repositories.demo.questions]\nanswered_by = "orchestrator"\n'
 STANDS_IN = '[roles.orchestrator]\nverdicts = ["answer", "done", "ask_owner", "investigate", "drop"]\npasses = ["done"]\n'

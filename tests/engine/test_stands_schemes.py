@@ -133,7 +133,7 @@ def test_region_edges_go_through_stands(workflow):
         if edge.to in REGION:
             assert edge.from_ in REGION | UP, edge.id
         if edge.from_ in REGION:
-            assert edge.to in REGION | {"stands down"} or (edge.to == "@owner" and edge.id == f"{edge.from_}: else"), edge.id
+            assert edge.to in REGION | {"stands down"}, edge.id
         if edge.to == "stands down":
             assert edge.from_ in REGION, edge.id
     assert not {i.to for i in scheme.interrupts} & REGION
@@ -146,7 +146,7 @@ def test_region_edges_go_through_stands(workflow):
 def test_every_shipped_scheme_names_the_ways_of_stands_up(workflow):
     scheme = LOADED.scheme(None, workflow)
     ways = {(edge.when, edge.to) for edge in scheme.edges_from("stands up")}
-    assert {("passed()", "qa"), ("", "@owner"), ("result == 'no scenario'", "qa: no scenario"), ("result == 'failed'", "stands up: failed"),
+    assert {("passed()", "qa"), ("result == 'no scenario'", "qa: no scenario"), ("result == 'failed'", "stands up: failed"),
             ("result == 'no tool'", "stands up: no tool")} == ways
     assert scheme.nodes["stands up: failed"].options == ("retry", "QA without it", "stop")
     assert scheme.nodes["stands up: no tool"].options == ("retry", "stop")

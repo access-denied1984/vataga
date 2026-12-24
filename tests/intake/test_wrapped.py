@@ -1,4 +1,7 @@
 """`Intake.read_wanted`: a failed read of one wanted key does not stop the others, and is not tried again before the poll interval."""
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +54,28 @@ def test_a_failed_read_does_not_stop_the_other_wanted_keys(scene):
     scene.intake.read_wanted(scene.engine)
     assert sorted(scene.host.asked) == [1, 2]
     assert scene.store.entry(Key("host", "pr", (2,))) is not None
+
+
+def test_a_failed_read_is_given_to_the_task_that_waits_for_it(scene):
+    scene.intake.read_wanted(scene.engine)
+    assert [(reference, key, str(error)) for reference, key, error in scene.intake.unread] == [(f"{REPOSITORY}#1", Key("host", "pr", (1,)), "down")]
+
+
+def test_a_failed_read_is_given_to_no_task_of_another_repository(scene):
+    scene.store.add_wanted(Key("host", "pr", (1,)), "o/other#1", 1000.0)
+    scene.intake.read_wanted(scene.engine)
+    assert [reference for reference, _key, _error in scene.intake.unread] == [f"{REPOSITORY}#1"]
+
+
+def test_a_transient_failure_of_the_source_is_given_to_no_task(scene, monkeypatch):
+    class Unanswered(RuntimeError):
+        reason, write = "transient", False
+
+    def down(number):
+        raise Unanswered("502")
+    monkeypatch.setattr(scene.host, "pr", down)
+    scene.intake.read_wanted(scene.engine)
+    assert not scene.intake.unread
 
 
 def test_a_failed_key_is_not_read_again_before_the_poll_interval(scene):
@@ -111,3 +136,10 @@ def test_a_failed_git_fetch_is_not_tried_again_before_the_poll_interval(scene):
     scene.intake.git_pass(scene.engine)
     scene.intake.git_pass(scene.engine)
     assert scene.engine.git.calls == [()]
+
+
+def test_a_module_of_the_engine_imported_first_meets_no_import_cycle_through_the_intake():
+    # a fresh interpreter: in this one the modules are already imported, so a cycle would not show
+    done = subprocess.run([sys.executable, "-c", "import vataga.engine.choice_facts"], cwd=Path(__file__).resolve().parents[2],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

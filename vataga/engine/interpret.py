@@ -17,6 +17,7 @@ skips this limit check.
 """
 from dataclasses import replace
 
+from ..dispatch.application import failures
 from ..questions import application as questions
 from . import cel, journal_facts  # noqa: F401  (registers the journal facts)
 from .agent import FAILED
@@ -26,7 +27,7 @@ from .fact_registry import fact
 from .per import PER, entry_value
 from .replay import Live, replay, role_of  # noqa: F401  (Live is re-exported)
 from .rounds import NOTHING, begun, last_ended, restart_cut, stopping_of
-from .scheme_check import RUNS, answers_questions, is_route
+from .scheme_check import FAILURE_COUNTS, JOURNAL_ALONE, RUNS, _names, answers_questions, failure_asks, is_route
 from .vocabulary import HELD
 
 OWNER = "@owner"
@@ -119,6 +120,13 @@ def _held(journal, token=""):
     return None
 
 
+def standing_question(scheme, entries):
+    """`(asked entry, left to the owner)` of the standing question of an ask a failure leads to, else None."""
+    if not (asks := failure_asks(scheme)):
+        return None
+    return failures.standing_question(entries, asks, {id for id, node in scheme.nodes.items() if answers_questions(node)})
+
+
 class _Chain:
     """The decision from a position, with whether it is a question."""
 
@@ -178,6 +186,10 @@ class _Chain:
         latest = self.r.path[-1].entry if self.r.path else {}
         if latest.get("answers") == node:
             return self._owners_question(node, latest)
+        standing = standing_question(self.scheme, self.r.entries)
+        if standing and standing[0]["asked"] == node and standing[1]:
+            self.question = True
+            return Ask(node, dict.fromkeys(self.scheme.nodes[node].options, ""))
         env = Env(self.facts, self.r, node)
         for edge in self.scheme.edges_from(node):
             if is_route(self.scheme, edge) and _true(edge.when, env):
@@ -289,6 +301,51 @@ def _interrupt(scheme, facts, r, phase, waiting=False):
     return None
 
 
+def _read_by(text):
+    calls, names = _names(text)
+    return calls | names
+
+
+def waits_out_failures(scheme):
+    """Whether an interrupt of the scheme reads how often a step failed: the scheme says what a failure does, so the engine asks nobody."""
+    return any(_read_by(one.when) & FAILURE_COUNTS for one in scheme.interrupts)
+
+
+def held_by_journal(scheme, facts, journal, live):
+    """The wait a `first` interrupt holds the task at (`_interrupted_by_journal`), else None."""
+    node, env = _interrupted_by_journal(scheme, facts, journal, live)
+    return node if node and node.kind == "wait" and not _true(node.until or "false", env) else None
+
+
+def asked_by_journal(scheme, facts, journal, live):
+    """The ask a failure leads to when a `first` interrupt that holds now (`_interrupted_by_journal`) leads there, else None."""
+    node, _env = _interrupted_by_journal(scheme, facts, journal, live)
+    return node.id if node and node.id in failure_asks(scheme) else None
+
+
+def _interrupted_by_journal(scheme, facts, journal, live):
+    """`(the node the first `first` interrupt that holds leads to, the scope it was decided in)`, decided from the journal and the facts'
+    `engine_commit` and `now` alone; `(None, None)` when none holds, or when an interrupt before it needs the facts of the task. The owner's
+    Stop and an ended round's own end come first."""
+    journal = [x for x in journal if isinstance(x, dict)]
+    if stopping_of(journal):
+        return None, None
+    journal = journal[restart_cut(journal):]
+    entries = journal[last_ended(journal) + 1:] if scheme.again_when else journal
+    r = replay(scheme, entries, live)
+    if r.ended:
+        return None, None
+    env = Env(facts, r)
+    for one in sorted(scheme.interrupts, key=lambda i: (i.order, i.id)):
+        if one.phase != "first":
+            continue
+        if not _read_by(one.when) <= JOURNAL_ALONE:
+            return None, None
+        if _true(one.when, env):
+            return scheme.nodes[one.to], env
+    return None, None
+
+
 def _after(scheme, facts, r, chain, decision):
     """The `after` interrupts act on a step or a wait the chain ended at, not on a question, the end or a holding wait."""
     if chain.question or chain.holding or isinstance(decision, End):
@@ -356,6 +413,11 @@ def decide(scheme, facts, journal, live):
     if asked := _held(journal):
         return [asked]
     chain = _Chain(scheme, facts, r)
+    if standing := standing_question(scheme, entries):      # it holds the task, however old the failure is
+        name, left = standing[0]["asked"], standing[1]
+        if not left and r.path and r.path[-1].entry.get("answers") == name:
+            return [chain.leave(r.path[-1].node)]
+        return [chain._asked(name)]
     if not r.path:
         ahead = chain.enter(scheme.start)
         ended = False

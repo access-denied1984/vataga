@@ -129,24 +129,8 @@
         },
         "lease_ttl": {
           "type": "integer",
-          "minimum": 10
-        },
-        "on_lost": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "ask",
-            "wait"
-          ]
-        },
-        "fallback": {
-          "type": "string",
-          "minLength": 1,
-          "enum": [
-            "own",
-            "none",
-            "all"
-          ]
+          "minimum": 10,
+          "description": "The old name of `lease.ttl`, read as it while it is set."
         },
         "follow": {
           "type": "boolean"
@@ -1489,6 +1473,11 @@
                   "type": "integer",
                   "minimum": 1
                 },
+                "recheck": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "A `wait` node: seconds after which it is decided again."
+                },
                 "repeat": {
                   "type": "string",
                   "minLength": 1,
@@ -1798,6 +1787,19 @@
             "type": "integer",
             "minimum": 10,
             "description": "Seconds after which a cached fact that no list read since answered is stale."
+          },
+          "show": {
+            "type": "object",
+            "description": "`{place: seconds}`: how long after its start a problem of this service is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
+          },
+          "show_login": {
+            "type": "object",
+            "description": "The same while the reason is a refused login: waiting does not cure it."
+          },
+          "settle": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds a service has to answer before its next failure is a new problem."
           }
         }
       }
@@ -1851,6 +1853,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+        },
+        "deny_terms": {
+          "type": "boolean",
+          "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
         }
       }
     },
@@ -1979,6 +1985,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
+          },
+          "deny_terms": {
+            "type": "boolean",
+            "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
           },
           "paused_until": {
             "type": "string",
@@ -3417,7 +3427,7 @@
             "notice_lines": {
               "type": "integer",
               "minimum": 1,
-              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+              "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
             },
             "outcomes": {
               "type": "object",
@@ -4284,7 +4294,7 @@
               "notice_lines": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+                "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
               },
               "outcomes": {
                 "type": "object",
@@ -4741,6 +4751,11 @@
                       "max_visits": {
                         "type": "integer",
                         "minimum": 1
+                      },
+                      "recheck": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "A `wait` node: seconds after which it is decided again."
                       },
                       "repeat": {
                         "type": "string",
