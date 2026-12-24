@@ -22,7 +22,7 @@ def _on(pulled_hub):
     pulled_hub.now += pulled_hub.ttl + 1        # past the wait of a store made just now
 
 
-@given("the hub and the runner beta are on for a pulled repository that prefers beta")
+@given("the hub and the runner beta are on for a repository that prefers beta")
 def _prefers(pulled_hub):
     pulled_hub.prefer(["beta"])
     pulled_hub.core = pulled_hub.start_core()

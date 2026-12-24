@@ -1,6 +1,6 @@
 Feature: A daemon that died
-  Only the owner's action ends a task as stopped. A run lost because its daemon died, or because its process was killed,
-  is recorded as lost and run again.
+  Only the owner's action ends a task as stopped. A run whose process was killed is recorded as lost and run again; the end of the
+  daemon ends no run.
 
   Rule: A lost run is run again and is not a failure
 
@@ -88,30 +88,3 @@ Feature: A daemon that died
       And the owner stops task 1
       When a new daemon starts
       Then the journal of task 1 ends its round as stopped by the owner
-
-  Rule: A daemon is gone only when nobody holds its lock, and its runs are then recorded as lost
-
-    @task-1125
-    Scenario: A daemon gone for longer than the grace does not stop the task
-      Given task 1 is in work and its worker runs
-      And the daemon dies and nobody holds the lock for longer than the grace
-      When a new daemon starts
-      Then the journal of task 1 records the worker as lost because the daemon was gone
-      And the journal of task 1 holds no stop
-      And the round of task 1 has not ended
-      And the worker of task 1 is started again
-
-    @task-1125
-    Scenario: A daemon that made no tick for longer than the grace is not gone
-      Given task 1 is in work and its worker runs
-      And the daemon holds its lock but has made no tick for longer than the grace
-      When the daemon is killed and a new daemon starts at once
-      Then the worker of task 1 is not stopped
-      And nothing is recorded as lost for task 1
-
-    @task-1125
-    Scenario: The watcher keeps watching after a daemon dies twice
-      Given the daemon died, its watcher saw it and a new daemon started
-      When the new daemon dies too and nobody holds the lock for longer than the grace
-      Then the runs of the new daemon are stopped
-      And the next daemon records them as lost because the daemon was gone

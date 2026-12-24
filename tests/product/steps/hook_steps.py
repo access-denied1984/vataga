@@ -217,7 +217,7 @@ def _every(scene, seconds):
 
 # ---- a delivery of a pulled repository reaching the daemon
 
-@when(parsers.parse('a delivery "issues" of alpha for task 1 reaches the API of the daemon'))
+@when(parsers.parse('a delivery "issues" of alpha for task 1 reaches the API'))
 def _reaches(scene):
     scene.calls_before = len(scene.update.calls)
 
@@ -236,6 +236,6 @@ def _hook_event(scene):
     assert [body for *_, body in scene.update.core.store.events("alpha#1", "hook")] != []
 
 
-@then("the daemon made no request for alpha")
+@then("the API made no request for alpha")
 def _daemon_no_request(scene):
     assert [call for call in scene.update.calls if call[:2] == ("daemon", "alpha")] == []
