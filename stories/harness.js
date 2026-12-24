@@ -16,9 +16,9 @@ export function ensureShared() {
   }
 }
 
-// render(screen, page, arg) -> the page's <main>; it fills when the screen's reads answer, and `ready` settles then.
+// render(screen, page, arg, show) -> the page's <main>; it fills when the screen's reads answer, and `ready` settles then.
 // A failed read is shown as the frame shows it, as a `.err` line.
-export function render(screen, page, arg) {
+export function render(screen, page, arg, show = () => {}) {
   ensureShared();
   frame.footer(null);   // the footer and the notice are outside the story's canvas: what the last story left there goes
   frame.notice("");
@@ -27,7 +27,7 @@ export function render(screen, page, arg) {
   main.id = "page";
   const root = { fresh: true, live: () => true, replaceChildren: (...children) => main.replaceChildren(...children) };
   const again = () => pages[page].render(root, arg);
-  SCREENS[screen].register(pages, { ...frame, refresh: again, show: () => {}, back: () => {}, count: () => {}, state: { pending: null, messages: {} } });
+  SCREENS[screen].register(pages, { ...frame, refresh: again, show, back: () => {}, count: () => {}, state: { pending: null, messages: {} } });
   main.ready = again().catch((error) => {
     main.replaceChildren(frame.el("p", { class: "err" }, error.message));
     main.dataset.failed = "";

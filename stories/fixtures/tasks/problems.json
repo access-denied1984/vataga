@@ -1,0 +1,30 @@
+{
+  "route": "GET /api/problems",
+  "status": 200,
+  "schema": "2304fcec6623b4e5d20fc283e6a0c75b8f967c7de2f67018671a9e2daf647416",
+  "body": [
+    {
+      "key": "service:github",
+      "kind": "service",
+      "name": "GitHub",
+      "reason": "HTTP 503",
+      "since": "2026-12-07T14:05:00Z",
+      "waiting": [
+        "demo/app#11",
+        "demo/app#12"
+      ],
+      "repair": null
+    },
+    {
+      "key": "repair:open-pr",
+      "kind": "engine",
+      "name": "open PR",
+      "reason": "KeyError in open_pr",
+      "since": "2026-12-07T13:40:00Z",
+      "waiting": [
+        "demo/app#13"
+      ],
+      "repair": "demo/engine#40"
+    }
+  ]
+}
