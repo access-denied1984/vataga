@@ -1,6 +1,8 @@
 """A runner's HTTP client of its hub's leases (`remote.client`) against the hub's routes."""
+import contextlib
 import json
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -80,3 +82,27 @@ def test_a_lease_given_away_is_answered_not_raised(served):
 def test_a_refused_request_is_unreachable(served, body):
     with pytest.raises(remote.Unreachable):
         served.post("take", body)
+
+
+@pytest.mark.parametrize("granted", [None, 30])         # the hub's `ttl`, once it has said it, may be shorter than the runner's `lease.ttl`
+def test_a_call_of_the_hub_cannot_outlast_a_lease(tmp_path, monkeypatch, granted):
+    """The core's turn waits for these calls, and renews no lease meanwhile: three of them fit in a third of a lease."""
+    (tmp_path / "token").write_text("synthetic-token\n")
+    machine = tmp_path / "machine.toml"
+    machine.write_text("")
+    (tmp_path / "engine.toml").write_text(f'[machine]\nname = "beta"\n[hub]\nurl = "https://hub.invalid"\ntoken_file = "{tmp_path / "token"}"\n')
+    loaded = settings.load(None, machine, shipped=shipped.DIR)
+    waits = []
+
+    def urlopen(request, timeout):
+        waits.append(timeout)
+        rows = [] if granted is None else [{"reference": "app#1", "ttl": granted}]
+        content = json.dumps({"leases": rows}).encode()
+        return contextlib.nullcontext(SimpleNamespace(status=200, read=lambda: content))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    post = remote.client(lambda: loaded, machine)
+    for what in ("take", "renew", "done"):
+        post(what, {})
+    ttl = granted or loaded.value("lease.ttl")
+    assert all(3 * wait < ttl / 3 for wait in waits[1:]) and 3 * waits[0] < loaded.value("lease.ttl") / 3

@@ -24,7 +24,7 @@ from vataga.dispatch.adapters.store import NO_GENERATION, Store
 from vataga.dispatch.adapters import hub, remote as hub_link, runs
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
-from vataga.dispatch.application.leases import renew_leases, return_expired, take_ready
+from vataga.dispatch.application.leases import inherit_leases, renew_leases, return_expired, take_ready
 from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import after, order
 from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
@@ -175,10 +175,12 @@ class Core:
         if self.store.meta("restored") is None:
             count = restore(self.store, self.journals(self.pulled), bool(self.loaded.value("hub.port")), now)
             self.log(f"core: the store is made again from the journals: {count} tasks ready")
-        held = [(lease.reference, lease.generation) for lease in self.store.leases() if lease.executor.machine == self.machine and lease.executor != self.executor]
-        lost = renew_leases(self.store, self.executor, held, lambda reference: NO_GENERATION, now)
-        for item in lost:
-            self.log(f"core: the lease of {item.reference} is lost")
+        if self.remote:
+            inherit_leases(self.store, self.executor)
+        else:
+            held = [(lease.reference, lease.generation) for lease in self.store.leases() if lease.executor.machine == self.machine and lease.executor != self.executor]
+            for item in renew_leases(self.store, self.executor, held, lambda reference: NO_GENERATION, now):
+                self.log(f"core: the lease of {item.reference} is lost")
         self.watch_all()
         for lease in self.store.leases():
             if lease.executor == self.executor:

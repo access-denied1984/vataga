@@ -4,7 +4,7 @@
 """
 from typing import Callable
 
-from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Ready, Taken, renew, take
+from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Ready, Taken, inherit, renew, take
 
 
 def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None, may: Callable[[str], bool] | None = None) -> list[Lease]:
@@ -61,3 +61,11 @@ def renew_leases(store, executor: Executor, held: list[tuple[str, Generation]], 
             else:
                 lost.append(got)
     return lost
+
+
+def inherit_leases(store, executor: Executor) -> None:
+    """A restarted runner holds the leases of its machine's earlier epochs at once, each to the end it had."""
+    for found in store.leases():
+        if found.executor.machine == executor.machine and found.executor != executor:
+            with store.transaction() as tx:
+                tx.put_lease(inherit(found, executor))

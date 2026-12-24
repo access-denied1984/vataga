@@ -40,7 +40,12 @@ class RunnerWorld:
             '[repositories.app]\ntracker = "fake:app"\ncode_host = "github"\nbase = "main"\nmachines = ["alpha", "beta"]\n')
         self.hub, self.state, self.reachable, self.agent, self.steps = hub, folder / "state", True, Agent(), []
         self.starts_run = False         # whether a step leaves a run that goes on
-        self.core = serve.Core(self.machine, state=self.state, pool=pool or Inline(), clock=lambda: hub.now, log=lambda text: None,
+        self.pool = pool or Inline()
+        self.start()
+
+    def start(self):
+        """A core of beta on its state; after `close`, the next epoch of it."""
+        self.core = serve.Core(self.machine, state=self.state, pool=self.pool, clock=lambda: self.hub.now, log=lambda text: None,
                                connect=self.connect, step=self.step, checkout=SimpleNamespace(head=lambda: None), remote=self.post)
         self.core.start()
 

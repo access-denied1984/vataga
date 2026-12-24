@@ -59,10 +59,6 @@
       "restart"
     ],
     "machine": "alpha",
-    "ahead": {
-      "count": 2,
-      "as_of": "2026-12-07T10:00:00Z"
-    },
     "runs": [
       {
         "machine": "alpha",

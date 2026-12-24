@@ -156,3 +156,31 @@ def test_a_runner_without_the_hub_starts_no_step_after_the_hubs_expiry(short_hub
     short_beta.agent.running.clear()
     short_beta.turn(2)
     assert short_beta.steps == ["app#1"]
+
+
+@pytest.mark.parametrize("later", [1, 200])     # before and after the lease's end
+def test_a_restarted_runner_does_not_extend_its_lease_by_itself(hub, beta, later):
+    hub.ready(1)
+    beta.starts_run = True
+    beta.turn()
+    until = beta.holds()["app#1"].until
+    beta.close()
+    hub.now += later
+    beta.reachable = False
+    beta.start()
+    lease = beta.holds()["app#1"]
+    assert lease.until == until and lease.executor == beta.core.executor
+
+
+def test_a_restarted_runner_without_the_hub_starts_no_step_after_its_lease(hub, beta):
+    hub.ready(1)
+    beta.starts_run = True
+    beta.turn()
+    beta.close()
+    hub.now += hub.ttl + 1
+    beta.reachable = False
+    beta.agent.running.clear()
+    beta.start()
+    beta.turn(2)
+    beta.turn(2)
+    assert beta.steps == ["app#1"]
