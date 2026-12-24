@@ -921,7 +921,7 @@ class Core:
             found = [str(reference) for reference in params.get("refs") or () if str(reference).rpartition("#")[0] == repository]
             scopes = [f"issue:{reference.rpartition('#')[2]}" for reference in found] + (["repo"] if params.get("repository") == repository else [])
             sources = [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")]
-            readers = record_hook(self.intake.store, sources, scopes)
+            readers = record_hook(self.intake.store, sources, scopes, repository=repository)
             known = {reference for reference, *_ in self.store.refs(repository)}
             woken = [reference for reference in dict.fromkeys([*found, *readers]) if reference in known]
             for reference in woken:

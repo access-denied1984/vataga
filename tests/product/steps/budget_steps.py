@@ -389,7 +389,7 @@ def at_the_ask(scene, **options):
 def owner_says_yes(cw):
     inbox.apply_answer(cw.engine, inbox.qid_of(REFERENCE, journal(cw.ctx).read()) or "", {"option": "yes", "text": None})
     pr = next(iter(cw.ctx.world.prs.values()))
-    cache_steps.read_into(cw.store, "github", cw.engine.host, Key("host", "branch_head", (pr.base,)), cw.ctx.world.remote.get(pr.base), T0)
+    cache_steps.read_into(cw.store, "github", cw.engine.host, Key("host", "branch_head", (pr.base,), cw.engine.repository), cw.ctx.world.remote.get(pr.base), T0)
     cw.pr = pr
 
 
