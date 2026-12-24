@@ -4,17 +4,21 @@ Four things must hold or every task would fail one after another: the limits of 
 disk has room (free space, inodes, and a file can be written), and the repository's checks can run (the program of its `check`
 command and the interpreter of the agents' hooks exist). Each failure is a `Cause`; the daemon takes nothing for a repository that has
 one, tells the owner once per cause, and takes tasks again when the cause is gone at a later poll.
+
+Besides these, `machine.needs` of the settings lists what the machine needs; `unmet` checks the list when the daemon starts.
 """
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import providers
+from ..common import deny_terms
+from . import agents, providers, settings, skills, test_runs
 from .journal import state_root
 
 MIB = 2 ** 20
@@ -130,3 +134,108 @@ def causes(loaded, repository, state, now):
         pass        # `disk` tells it as a folder that cannot be written
     places = [("state", state), ("tmp", tempfile.gettempdir())]
     return limits(loaded, now, state) + disk(loaded, places) + checks(loaded, repository)
+
+
+@dataclass(frozen=True)
+class Need:
+    """One `[machine.needs.<name>]`."""
+    name: str
+    check: str          # a command, or a name of `ENGINE_CHECKS`
+    fix: str            # "": only told
+    condition: str      # the key `for`; "": every task
+    inside: bool
+    every: int
+    timeout: int
+    show: dict
+
+
+def needs(loaded):
+    """The needs of the machine, in the order of the settings."""
+    names = dict.fromkeys(found[2] for found in loaded.segments.values() if found[:2] == settings.NEEDS)
+    found = []
+    for name in names:
+        value = lambda key, default: loaded.value(f"machine.needs.{name}.{key}", default)
+        found.append(Need(name, value("check", ""), value("fix", ""), value("for", ""), value("inside", False),
+                          value("every", 3600), value("timeout", 600), value("show", {"queue": 0, "inbox": 0, "telegram": 0})))
+    return found
+
+
+def _missing_skills(loaded, repositories, state):
+    """The skills of each role that the agent of its first model does not list."""
+    found, asked = [], set()
+    for merge in repositories.values():
+        port = skills.connect(merge)
+        for role in merge.names("roles"):
+            names, models = merge.value(f"roles.{role}.skills", []), merge.value(f"roles.{role}.models", [])
+            if not names or not models:
+                continue
+            adapter = agents.adapter_name(merge, models[0].partition(":")[0])
+            words = agents.client_of(merge, models[0])
+            key = (adapter, tuple(names), tuple(sorted(words.items())))
+            if key in asked:
+                continue
+            asked.add(key)
+            missing, failed = port.check(adapter, names, words)
+            if missing:
+                found.append(f"the {adapter} agent lacks the skills {', '.join(missing)}" + (f" (listing failed: {failed})" if failed else ""))
+    return list(dict.fromkeys(found))
+
+
+def _full_disk(loaded, repositories, state):
+    return [cause.text for cause in disk(loaded, [("state", state), ("tmp", tempfile.gettempdir())])]
+
+
+def _missing_programs(loaded, repositories, state):
+    return list(dict.fromkeys(cause.text for repository, merge in repositories.items() for cause in checks(merge, repository)))
+
+
+def _unread_deny_list(loaded, repositories, state):
+    """The list matters only when a repository is public: without it nothing is written there (guard.py)."""
+    if not any(merge.value(f"repositories.{repository}.public", False) for repository, merge in repositories.items()):
+        return []
+    try:
+        deny_terms.load(deny_terms.path())
+    except (OSError, UnicodeDecodeError) as error:
+        return [f"the deny list {deny_terms.path()} cannot be read ({error.__class__.__name__})"]
+    return []
+
+
+# `check = "<name>"`: `(loaded, {repository: its merge}, state)` -> why the need is not met, [] when it is
+ENGINE_CHECKS = {
+    "skills": _missing_skills,
+    "isolation": lambda loaded, repositories, state: [],      # only ever checked inside the isolation, which `unmet` does not judge
+    "disk": _full_disk,
+    "check program": _missing_programs,
+    "deny list": _unread_deny_list,
+}
+
+
+def _failed(command, timeout):
+    """Why `command` did not exit 0 within `timeout` seconds; None when it did. Every process it started is killed at the timeout."""
+    try:
+        process = subprocess.Popen(["sh", "-c", command], env=test_runs.inherited(os.environ), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as error:
+        return f"`{command}` did not start: {error.strerror or error}"
+    try:
+        code = process.wait(timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        return f"`{command}` ran longer than {timeout} seconds"
+    return f"`{command}` exited {code}" if code else None
+
+
+def unmet(loaded, repositories, state):
+    """A cause `need:<name>` for each need of `loaded` that its check finds unmet; `repositories` is `{name: its merge}` of those
+    served. Nothing is mended. A need with `inside` is not judged here: outside the isolation the answer would be another."""
+    state = Path(state) if state is not None else state_root()
+    found = []
+    for need in needs(loaded):
+        if need.inside:
+            continue
+        named = ENGINE_CHECKS.get(need.check)
+        why = named(loaded, repositories, state) if named else list(filter(None, [_failed(need.check, need.timeout)]))
+        if why:
+            found.append(Cause(f"need:{need.name}", "; ".join(why)))
+    return found

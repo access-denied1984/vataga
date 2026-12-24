@@ -295,6 +295,24 @@ While a repository has a cause it starts no new step (a step that is running goe
 per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
 and the repository takes tasks again at that poll (up to one poll interval after the cause clears); nothing is to be restarted. Both settings are in the machine and settings layers.
 
+## `machine.needs`: what the machine needs
+
+`[machine.needs.<name>]` is one need. The daemon checks the list when it starts and logs what is unmet; it runs no `fix` yet.
+
+| Key | Meaning | Left out |
+|---|---|---|
+| `check` | a command (exit 0: met), or a check of the engine: `skills`, `disk`, `check program`, `deny list`, `isolation` | required |
+| `fix` | the command that mends the need; `""`: only told | `""` |
+| `for` | a condition over `repository`, `workflow`, `role`, `agent` | every task |
+| `inside` | the check runs in the isolation of the runs it is for; such a need is not checked yet | `false` |
+| `every` | seconds between two checks (the daemon checks only at its start now) | 3600 |
+| `timeout` | seconds either command may run | 600 |
+| `show` | `{place: seconds}`, as `sources.<service>.show` | 0 everywhere |
+
+The five checks of the engine are the shipped needs. The keys are commands the engine runs, so only the shipped settings and the
+machine's own `engine.toml` write them: a settings repository and a hub are refused, and so is the public listener, whatever
+`web.public_readonly` says.
+
 ## `report.reading_reuse`: a recent limit reading is not read again
 
 Before a role starts the engine reads each subscription's limits (`claude -p /usage`, the Codex app-server). The readings are

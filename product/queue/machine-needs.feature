@@ -12,13 +12,13 @@ Feature: What the machine needs
       And the worker of task 1 was run 1 time
       And the inbox holds no question of task 1
 
-    @target @task-1432
+    @task-1432
     Scenario: What passes its check is left alone
       Given the skills of the worker are installed
       When the engine starts
       Then no command that installs was run
 
-    @target @task-1432
+    @task-1432
     Scenario: The public page cannot write a command that mends
       When the public listener is sent another command for the need "skills"
       Then it is refused, and the settings are as before

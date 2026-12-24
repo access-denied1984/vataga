@@ -1,0 +1,177 @@
+"""`machine.needs`: the list of what the machine needs, who may write it and how it is checked (vataga/engine/machine_check.py)."""
+import pytest
+
+from vataga import shipped
+from vataga.engine import describe, settings, settings_view
+from vataga.engine import machine_check
+from vataga.engine.fleet import routes
+from tests.engine.test_daemon import Inline, Machine
+
+UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
+SHIPPED_NEEDS = ["skills", "isolation", "disk", "check program", "deny list"]
+
+
+@pytest.fixture(autouse=True)
+def no_config(monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+
+
+def load(tmp_path, text=""):
+    (tmp_path / "engine.toml").write_text(text)
+    return settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
+def only(tmp_path, text, extra=""):
+    """The settings with the shipped needs made to pass and `text` as the need `n`."""
+    silenced = "".join(f'[machine.needs."{name}"]\ncheck = "true"\n' for name in SHIPPED_NEEDS)
+    return load(tmp_path, f"{silenced}[machine.needs.n]\n{text}\n{extra}")
+
+
+def unmet(loaded, tmp_path, repositories=None):
+    return [cause.key for cause in UNMET(loaded, repositories or {}, tmp_path / "state")]
+
+
+def test_the_five_needs_are_shipped_and_only_told(tmp_path):
+    found = {need.name: need for need in machine_check.needs(load(tmp_path))}
+    assert sorted(found) == sorted(SHIPPED_NEEDS)
+    assert all(need.check == need.name and need.fix == "" for need in found.values())
+    assert [name for name, need in found.items() if need.inside] == ["isolation"]
+
+
+def test_a_need_the_owner_adds_has_the_defaults(tmp_path):
+    found = {need.name: need for need in machine_check.needs(load(tmp_path, '[machine.needs."claude skills"]\ncheck = "true"\n'))}
+    need = found["claude skills"]
+    assert (need.fix, need.condition, need.inside, need.every, need.timeout) == ("", "", False, 3600, 600)
+    assert need.show == {"queue": 0, "inbox": 0, "telegram": 0}
+
+
+@pytest.mark.parametrize("command, expected", [("true", []), ("false", ["need:n"]), ("no-such-program-xyz", ["need:n"])])
+def test_a_command_meets_the_need_by_exit_0(tmp_path, command, expected):
+    assert unmet(only(tmp_path, f'check = "{command}"'), tmp_path) == expected
+
+
+def test_a_command_over_its_timeout_is_not_met(tmp_path):
+    loaded = only(tmp_path, 'check = "sleep 30"\ntimeout = 1')        # 1 s: the shortest timeout the settings take
+    assert unmet(loaded, tmp_path) == ["need:n"]
+
+
+def test_a_check_runs_no_command_that_mends(tmp_path):
+    assert unmet(only(tmp_path, f'check = "false"\nfix = "touch {tmp_path / "mended"}"'), tmp_path) == ["need:n"]
+    assert not (tmp_path / "mended").exists()
+
+
+def test_a_need_checked_inside_the_isolation_is_not_judged_outside(tmp_path):
+    assert unmet(only(tmp_path, 'check = "false"\ninside = true'), tmp_path) == []
+
+
+@pytest.mark.parametrize("listed, expected", [
+    (["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"], []),
+    ([], ["need:n"])])
+def test_the_skills_check_asks_the_client_listing(tmp_path, monkeypatch, listed, expected):
+    monkeypatch.setattr(describe, "of", lambda *args: {"protocol": 1, "capabilities": {}, "skills": listed})
+    loaded = only(tmp_path, 'check = "skills"')
+    assert unmet(loaded, tmp_path, {"demo": loaded}) == expected
+
+
+@pytest.mark.parametrize("public, listed, expected", [(True, False, ["need:n"]), (True, True, []), (False, False, [])])
+def test_the_deny_list_check_matters_for_a_public_repository(tmp_path, monkeypatch, public, listed, expected):
+    terms = tmp_path / "deny_terms.txt"
+    if listed:
+        terms.write_text("secret\n")
+    monkeypatch.setenv("VATAGA_DENY_TERMS", str(terms))
+    loaded = only(tmp_path, 'check = "deny list"', f"[repositories.demo]\npublic = {str(public).lower()}\n")
+    assert unmet(loaded, tmp_path, {"demo": loaded}) == expected
+
+
+def test_the_disk_and_check_program_checks_are_the_ones_of_the_machine_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(machine_check, "disk", lambda loaded, places: [machine_check.Cause("disk:tmp", "tmp is full")])
+    monkeypatch.setattr(machine_check, "checks", lambda loaded, repository: [machine_check.Cause("checks:x", f"{repository}: x is missing")])
+    loaded = only(tmp_path, 'check = "disk"', '[machine.needs.m]\ncheck = "check program"\n')
+    found = UNMET(loaded, {"demo": loaded}, tmp_path / "state")
+    assert [(cause.key, cause.text) for cause in found] == [("need:n", "tmp is full"), ("need:m", "demo: x is missing")]
+
+
+@pytest.mark.parametrize("text, said", [
+    ('fix = "true"', "check"),
+    ('check = "true"\nevery = 0', "at least 1"),
+    ('check = "true"\ntimeout = 0', "at least 1"),
+    ('check = "true"\nshow = {{ web = 0 }}', "not one of"),
+    ('check = "true"\nfor = "agent =="', "not a condition"),
+    ('check = "true"\nfor = "task == 1"', "task"),
+    ('check = "true"\nfor = "touched(\'a\')"', "touched")])
+def test_a_need_that_cannot_be_read_is_refused(tmp_path, text, said):
+    with pytest.raises(settings.SettingsError, match=said):
+        load(tmp_path, f"[machine.needs.n]\n{text.replace('{{', '{').replace('}}', '}')}\n")
+
+
+def test_a_condition_over_the_four_names_is_taken(tmp_path):
+    load(tmp_path, """[machine.needs.n]\ncheck = "true"\nfor = "agent == 'claude' && role != 'qa' && repository == 'a' && workflow == 'b'"\n""")
+
+
+@pytest.mark.parametrize("file", ["engine/demo.toml", "fleet/demo.toml"])
+def test_only_the_machines_own_file_writes_a_need(tmp_path, file):
+    """`engine/`: the settings repository; `fleet/`: what a hub sent, kept after `hub promote`."""
+    folder = tmp_path / "machine"
+    folder.mkdir()
+    if file.startswith("engine/"):
+        repo = tmp_path / "repo"
+        (repo / "engine").mkdir(parents=True)
+        (repo / file).write_text('[machine.needs.n]\ncheck = "true"\n')
+        (folder / "machine.toml").write_text(f'config_repo = "{repo}"\n')
+    else:
+        (folder / "fleet").mkdir()
+        (folder / file).write_text('[machine.needs.n]\ncheck = "true"\n')
+    with pytest.raises(settings.SettingsError, match="machine.needs.n.check"):
+        settings.load("demo", folder / "machine.toml", shipped=shipped.DIR)
+
+
+def context(tmp_path, listener, text=""):
+    return settings_view.Context(listener, load(tmp_path, text))
+
+
+@pytest.mark.parametrize("set_, reset", [
+    ({"machine.needs.skills.fix": "x"}, []), ({"machine.needs.new.check": "x"}, []), ({}, ["machine.needs.skills.fix"]),
+    ({}, ["machine.needs.skills"]), ({}, ["machine.needs"]), ({}, ["machine"])])
+def test_the_public_listener_writes_no_need_whatever_public_readonly_says(tmp_path, set_, reset):
+    open_ = '[web]\npublic_readonly = []\nsettings_edit = ["local", "public"]\n[machine.needs.skills]\nfix = "true"\n'
+    with pytest.raises(settings_view.Refused) as refused:
+        settings_view.check_edit(context(tmp_path, "public", open_), set_, reset)
+    assert refused.value.status == 403
+    settings_view.check_edit(context(tmp_path, "local", open_), set_, reset)
+
+
+@pytest.mark.parametrize("table", ["machine", "machine.needs", "machine.needs.skills"])
+def test_the_public_listener_resets_no_table_of_needs_of_another_machine(tmp_path, table):
+    with pytest.raises(settings_view.Refused):
+        routes.check_public_tables(load(tmp_path, "[web]\npublic_readonly = []\n"), [table])
+
+
+@pytest.mark.parametrize("listener, readonly", [("public", True), ("local", False)])
+def test_the_page_shows_a_need_as_the_listener_may_write_it(tmp_path, listener, readonly):
+    load(tmp_path, '[web]\npublic_readonly = []\nsettings_edit = ["local", "public"]\n')
+    body = settings_view.view(tmp_path / "machine.toml", None, listener, section="machine", state=tmp_path / "state")
+    found = {entry["path"]: entry for entry in body["sections"]}
+    assert found["machine.needs.skills.check"]["readonly"] is readonly
+
+
+def test_the_daemon_checks_the_needs_once_when_it_starts(tmp_path, monkeypatch):
+    seen, said = [], []
+    monkeypatch.setattr(machine_check, "unmet", lambda *args: seen.append(args) or [machine_check.Cause("need:n", "n is missing")])
+    found = Machine(tmp_path).daemon()
+    found.log = said.append
+    found.tick()
+    found.tick()
+    assert len(seen) == 1
+    assert [cause.key for cause in found.unmet_needs] == ["need:n"]
+    assert any("n is missing" in line for line in said)
+
+
+def test_a_check_of_the_needs_that_fails_does_not_stop_the_daemon(tmp_path, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(machine_check, "unmet", broken)
+    said = []
+    found = Machine(tmp_path).daemon()
+    found.log = said.append
+    found.tick()
+    assert any("boom" in line for line in said)

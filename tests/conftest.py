@@ -39,6 +39,7 @@ def machine_ready(monkeypatch):
     The test of the check itself calls its functions, or hands the daemon its own `machine_check`."""
     from vataga.engine import machine_check
     monkeypatch.setattr(machine_check, "causes", lambda *args: [])
+    monkeypatch.setattr(machine_check, "unmet", lambda *args: [], raising=False)
 
 
 def node_binary() -> str:

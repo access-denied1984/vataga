@@ -721,6 +721,8 @@ class Daemon:
         self.check_machine_with = machine_check or (lambda *args: machine_check_.causes(*args))     # `(loaded, repository, state, now)` -> the causes
         self.machine_causes = {}        # repository -> the `machine_check.Cause`s of its last check: it takes no task while there are any
         self.token_causes = {}          # repository -> the cause its last poll showed when the tracker refused the token
+        self.needs_checked = False      # whether the check of `machine.needs` of the start was begun
+        self.unmet_needs = []           # the `machine_check.Cause`s that check found
         self.looked = set()             # the repositories where a step has started since the daemon began (`moving`)
         self.pause_looked = False       # whether `pause_reads` has looked at the notices of a pause since the daemon began
         self.idle_open = set()          # the repositories whose journal 0 holds an open `IDLE` notice
@@ -1858,6 +1860,17 @@ class Daemon:
             self.machine_causes[repository] = []
             self.log(f"engine: {repository}: the machine was not checked: {error}")
 
+    def check_needs(self):
+        """Check `machine.needs` (`machine_check.unmet`) and log what is unmet; a check that fails itself is logged too."""
+        try:
+            repositories = {repository: engine.loaded for repository, engine in self.looped_engines().items()}
+            self.unmet_needs = list(machine_check_.unmet(self.loaded, repositories, self.state))
+        except Exception as error:
+            self.log(f"engine: what the machine needs was not checked: {error}")
+            return
+        for cause in self.unmet_needs:
+            self.log(f"engine: the need {cause.key.partition(':')[2]} is not met: {cause.text}")
+
     def notice_machine(self, repository, engine):
         """One inbox notice per cause in the repository's journal 0 (token `machine:<key>`), opened once while the cause lasts and closed when it is gone."""
         wanted = {f"machine:{cause.key}": cause for cause in [*self.machine_causes.get(repository, ()), *filter(None, [self.token_causes.get(repository)])]}
@@ -2464,6 +2477,9 @@ class Daemon:
         self.reload()
         self.migrate()
         self.connect_notifier()
+        if not self.needs_checked:
+            self.needs_checked = True
+            self.pool.submit(self.check_needs)      # a command may run for minutes: the loop goes on
         now = self.clock()
         asked = self.read_adapter_events()
         if self.last_poll is not None and now - self.last_poll > 2 * self.value("daemon.webhook_poll_interval"):

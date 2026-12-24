@@ -490,7 +490,7 @@ def put_machine_settings(server, query, headers, body):
 def check_public_tables(loaded, reset):
     """403 for the reset of a table a `web.public_readonly` pattern reaches into: which of its leaves the other machine set is
     not known here."""
-    patterns = [pattern.split(".") for pattern in loaded.value("web.public_readonly")]
+    patterns = [list(settings.NEEDS), *(pattern.split(".") for pattern in loaded.value("web.public_readonly"))]
     for key in reset:
         found = settings.parse_key(key)
         if settings.is_table(found) and any(all(part in ("*", segment) for part, segment in zip(pattern, found)) for pattern in patterns):
