@@ -64,7 +64,7 @@ def run(ctx, node):
     if node.done_when and interpret.condition(ctx.flow.scheme, node.done_when, ctx.facts, ctx.entries, ctx.flow.live):
         return Done("ok", note="already done")
     folder = workspace(ctx)
-    if stop := command_wait(ctx, step, folder):
+    if stop := command_wait(ctx, node.id, folder):
         return stop
     words = {"folder": str(folder), "branch": ctx.branch or "", "head": ctx.facts.head or "", "ref": ctx.ref.text()}
     try:
