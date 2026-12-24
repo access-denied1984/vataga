@@ -123,7 +123,8 @@ daemon that finds another commit at its start (first install, a manual checkout,
 nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
 
 A chat turn in flight is a run like any other and is not waited for: the next daemon reads its reply, and the send gate covers
-only the start of the send (recording the turn's handle and starting its agent), not the turn itself. A step in flight is waited
+only the start of the send (recording the turn's handle, starting a managed provider's model, which may take up to its
+`start_timeout`, and starting its agent), not the turn itself. A step in flight is waited
 for at most `daemon.update_wait` seconds (shipped `120`, from the moment the code moved), then the daemon exits 75 with it cut
 off; a message that comes during the update stays queued for the next daemon, and when the update fails and there is no restart
 the running daemon sends it then. An agent or a command that outlives its step is not waited for either; the next daemon finds
@@ -1255,7 +1256,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `provider_defaults.slots` / `providers.<p>.slots` | int ≥ 1 | `1` | Runs that may use the server at once. |
 | `provider_defaults.port` / `providers.<p>.port` | int 0..65535 | `0` | The port a managed runtime serves on; 0: a free one. |
 | `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the daemon unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the daemon unloads a model nothing uses, whatever this says. |
-| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry of the state file lives. |
+| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry without a pid lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
 | `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
 | `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
@@ -1272,7 +1273,14 @@ retries failed loads until GPU memory runs out` (recorded in `tests/engine/data/
 
 The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read`, `runtimes.update` under
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
-drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
+drops `starting` entries without a pid when older than `start_timeout`, and `starting` and `using` entries with a pid when their process is gone.
+
+A chat turn with a session that ran on a managed provider takes an entry in `starting`, whatever `slots` says, starts the model
+(`ensure`) and gives the agent its address and `key_file`. Once the agent runs, the entry becomes one in `using` with the pid of the
+run's leader, removed when the turn ends; the end is the provider's `last_use`. While it is held, the model is not unloaded and the chat
+counts against `slots`. The message fails, and no agent is started, with `<p> is paused by the owner` for a paused provider, with
+`a keyed local model cannot be reached inside the isolation boundary` for a keyed one when the run must be isolated, and with
+`model start failed: <reason>` when the model does not start.
 
 A role that chooses a managed provider takes a place in `starting` (under the model-choice lock, refused when the runs and the
 places taken reach `slots`), starts the model outside that lock (`ensure`, within `start_timeout`), then starts the agent and gives the

@@ -200,7 +200,7 @@ class System:
             if found["state"] in ("starting", "ready") and found["url"] and _alive(unit):
                 owned(found, os.getpid(), _started(os.getpid()))
                 outcome["url"], outcome["joined"] = found["url"], True
-                found["starting"][handle] = {"since": _now().isoformat()}
+                found["starting"][handle] = {"since": _now().isoformat(), "waiter": True}
                 return found
             if _alive(unit):                # a unit of ours the state file does not know: start from nothing
                 stopped = run(["systemctl", "--user", "stop", unit_name(loaded, provider)], min(remaining(), loaded.provider_value(provider, "check_timeout")))
@@ -224,7 +224,7 @@ class System:
                 return found
             outcome["url"] = url = f"http://127.0.0.1:{port}"
             return {**found, "runtime": self.name, "state": "starting", "port": port, "url": url, "unit": unit_name(loaded, provider),
-                    "starting": {**found["starting"], handle: {"since": _now().isoformat()}}}
+                    "starting": {**found["starting"], handle: {"since": _now().isoformat(), "waiter": True}}}
 
         def finish(found, ready, reason=None, stop=False):
             if found["url"] != outcome["url"] or found["state"] not in ("starting", "ready"):
@@ -234,7 +234,7 @@ class System:
                 outcome["interrupted"] = True
                 return found
             found["starting"].pop(handle, None)
-            if stop and not found["starting"] and found["state"] == "starting":
+            if stop and not any(entry.get("waiter") for entry in found["starting"].values()) and found["state"] == "starting":
                 stopped = run(["systemctl", "--user", "stop", unit_name(loaded, provider)], loaded.provider_value(provider, "check_timeout"))
                 if stopped.returncode == 0:
                     found.update(state="failed", port=None, url=None, unit=None, engine=None)

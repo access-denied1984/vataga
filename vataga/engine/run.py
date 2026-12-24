@@ -3577,7 +3577,7 @@ def record(ctx, step, done):
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     if last.get("runs") == "agent" and (provider := str(last.get("model", "")).partition(":")[0]) and runtimes.managed(ctx.loaded, provider):
         try:        # before the append: once the entry closes the run, the idle clock already counts from now
-            runtimes.used(ctx.engine.state if ctx.engine.state is not None else state_root(), provider)
+            runtimes.touch(ctx.engine.state if ctx.engine.state is not None else state_root(), provider)
         except OSError:
             pass        # a clock not written only unloads the model a little early; the result must still be journaled
     ctx.journal.append(entry)
