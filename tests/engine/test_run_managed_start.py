@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from vataga import shipped
+from vataga.agents.protocol import Endpoint
 from vataga.engine import model_choice, providers, run, runtimes, settings
 from vataga.engine.journal import Journal
 from vataga.engine.runtimes import Failed, Ready, RuntimeState
@@ -19,6 +20,7 @@ SETTINGS = """
 adapter = "none"
 [providers.laptop]
 kind = "local"
+agent = "codex"
 runtime = "system"
 models = ["q"]
 model_path = "/models/q.gguf"
@@ -253,7 +255,7 @@ def test_ensure_runs_outside_the_choice_lock(tmp_path, fake):
 
 
 def test_external_unchanged(tmp_path, monkeypatch):
-    (tmp_path / "engine.toml").write_text(SETTINGS.replace('runtime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace('agent = "codex"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096',
                                                            f'url = "{URL}"'))
     loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
     seen = []
@@ -280,3 +282,102 @@ def test_open_fact_reads_state_only(tmp_path, fake, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     edited = providers.plan("worker", loaded, datetime.now(timezone.utc), state=tmp_path / "state")
     assert edited.matched == ("no_cloud",) and edited.models == ["laptop:q"]
+
+
+# the endpoint the agent is started with, and the closure of a keyed endpoint model under isolation
+
+EXTERNAL = 'agent = "codex"\nruntime = "system"\nmodels = ["q"]\nmodel_path = "/models/q.gguf"\nwindow = 4096'
+
+
+def keyed(tmp_path, body, isolation=""):
+    key = tmp_path / "key"
+    key.write_text("synthetic-key\n")
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace(EXTERNAL, body.format(key=key, url=URL)) + isolation)
+    return settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR), key
+
+
+ISOLATED = '[isolation]\nrequire = "all"\nadapter = "bwrap"\n'
+KEYED_MANAGED = EXTERNAL + '\nkey_file = "{key}"'
+KEYED_EXTERNAL = 'agent = "codex"\nurl = "{url}"\ntimeout = 5\nendpoint = true\nkey_file = "{key}"'
+REASON = "a keyed local model cannot be reached inside the isolation boundary"
+
+
+def test_managed_endpoint_in_run_spec(tmp_path, fake):
+    loaded, key = keyed(tmp_path, KEYED_MANAGED)
+    engine, _ = worker_step(loaded, tmp_path)
+    spec, = [started["spec"] for started in engine.agent.started]
+    assert (spec.endpoint.url, spec.endpoint.key_file) == (URL, str(key))
+
+
+def test_managed_endpoint_without_key_in_run_spec(tmp_path, fake):
+    engine, _ = worker_step(load(tmp_path), tmp_path)
+    assert engine.agent.started[0]["spec"].endpoint == Endpoint(URL, None)
+
+
+def test_external_endpoint_true_in_run_spec(tmp_path):
+    loaded, key = keyed(tmp_path, KEYED_EXTERNAL)
+    to_the_worker(loaded, tmp_path, 7)
+    engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
+    run.step(engine, ref(7))
+    assert engine.agent.started[0]["spec"].endpoint == Endpoint(URL, str(key))
+
+
+def test_external_without_endpoint_has_none(tmp_path, fake):
+    (tmp_path / "engine.toml").write_text(SETTINGS.replace(EXTERNAL, f'agent = "codex"\nurl = "{URL}"\ntimeout = 5'))
+    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+    to_the_worker(loaded, tmp_path, 7)
+    engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
+    run.step(engine, ref(7))
+    assert engine.agent.started[0]["spec"].endpoint is None
+
+
+@pytest.mark.parametrize("body", [KEYED_MANAGED, KEYED_EXTERNAL])
+def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch, body):
+    monkeypatch.setattr(run.isolation, "check", lambda loaded, folder=None: None)
+    loaded, _ = keyed(tmp_path, body, ISOLATED)
+    to_the_worker(loaded, tmp_path, 7)
+    reasons, waits = [], []
+    real_wait = run.values_wait
+
+    def choose(role, loaded_, now, **kwargs):
+        reasons.append(kwargs["lacks"]("laptop:q"))
+        return providers.choose(role, loaded_, now, **kwargs)
+
+    def values_wait(ctx, env, words=None):
+        waits.append(real_wait(ctx, env, words))
+        return waits[-1]
+
+    monkeypatch.setattr(run, "values_wait", values_wait)
+    run.step(engine_of(loaded, tmp_path, 7, choose), ref(7))
+    assert reasons and all(reason.endswith(REASON) for reason in reasons)
+    assert starts(tmp_path, 7) == ["cloud:c"]
+    assert fake.ensured == []                       # the model server was never started for it
+    assert waits == [None]                          # the role took its next model: no values_wait is pending
+
+
+def test_keyed_local_open_without_isolation(tmp_path, fake):
+    loaded, _ = keyed(tmp_path, KEYED_MANAGED)
+    worker_step(loaded, tmp_path)
+    assert starts(tmp_path, 7) == ["laptop:q"]
+
+
+def test_unkeyed_local_open_when_isolated(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(run.isolation, "check", lambda loaded, folder=None: None)
+    loaded, _ = keyed(tmp_path, EXTERNAL, ISOLATED)
+    worker_step(loaded, tmp_path)
+    assert starts(tmp_path, 7) == ["laptop:q"]
+
+
+@pytest.mark.parametrize("body", [KEYED_MANAGED, KEYED_EXTERNAL])
+def test_key_content_is_in_no_spec_and_no_journal(tmp_path, fake, body):
+    from dataclasses import asdict
+    import json
+    loaded, key = keyed(tmp_path, body)
+    to_the_worker(loaded, tmp_path, 7)
+    engine = engine_of(loaded, tmp_path, 7, lambda role, loaded_, now, **kwargs: providers.Pick("laptop:q"))
+    run.step(engine, ref(7))
+    spec = engine.agent.started[0]["spec"]
+    assert "synthetic-key" not in json.dumps(asdict(spec)) and spec.endpoint.key_file == str(key)
+    entries = journal(tmp_path, 7)
+    assert any(entry.get("runs") == "agent" and entry.get("model") == "laptop:q" for entry in entries)
+    assert "synthetic-key" not in json.dumps(entries)

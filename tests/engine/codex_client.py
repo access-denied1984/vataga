@@ -8,7 +8,7 @@ from pathlib import Path
 
 AGENTS = Path(__file__).resolve().parent.parent / "agents"
 RECORDED = {"verdict": "done", "data": {"summary": "all done"}}
-SESSION = "01a27eff-4dee-7c20-9ad7-72ab542d9f9c"          # the thread id of the recording
+SESSION = "01a299e4-39f1-7610-ae41-22ea6dd78de0"          # the thread id of the recording
 
 
 def install(tmp_path, monkeypatch, result=None, case="final") -> str:

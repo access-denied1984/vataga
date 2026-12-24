@@ -132,13 +132,37 @@ def test_session_created_with_profile_model_cwd(short, monkeypatch):
     assert run.outcome["session"] == session_of("final")
 
 
-def test_endpoint_sent_and_key_masked(short, monkeypatch):
+def test_hermes_session_gets_base_url_and_key(short, monkeypatch):
     key = short / "key"
     key.write_text("done")      # the word the model answers with, so a missing mask shows
     run = Run(short, monkeypatch, "final", endpoint=protocol.Endpoint("http://x/v1", str(key)))
     [params] = run.sent("session.create")
     assert (params["base_url"], params["api_key"]) == ("http://x/v1", "done")
     assert "all done" not in (run.home / "events.jsonl").read_text()
+
+
+def test_endpoint_key_change_read_at_next_start(short, monkeypatch):
+    key = short / "key"
+    key.write_text("first-key\n")
+    endpoint = protocol.Endpoint("http://x/v1", str(key))
+    assert Run(short, monkeypatch, "final", endpoint=endpoint).sent("session.create")[0]["api_key"] == "first-key"
+    key.write_text("second-key\n")
+    assert Run(short, monkeypatch, "final", endpoint=endpoint).sent("session.create")[0]["api_key"] == "second-key"
+
+
+def test_no_key_in_argv_run_json_events_outcome_journal(short, monkeypatch):
+    key = short / "key"
+    key.write_text("synthetic-endpoint-key\n")
+    run = Run(short, monkeypatch, "final", endpoint=protocol.Endpoint("http://x/v1", str(key)))
+    assert run.sent("session.create")[0]["api_key"] == "synthetic-endpoint-key"       # only in the create parameters
+    leaked = [path.name for path in run.home.rglob("*") if path.is_file() and "synthetic-endpoint-key" in path.read_text(errors="replace")]
+    assert leaked == [] and "synthetic-endpoint-key" not in run.log.read_text()      # run folder (events, outcome) and the clients' argv
+
+
+def test_no_profile_means_the_default_profile(short, monkeypatch):
+    run = Run(short, monkeypatch, "final", client={"profile": ""}, endpoint=protocol.Endpoint("http://x/v1", None))
+    [params] = run.sent("session.create")
+    assert "profile" not in params and "api_key" not in params and params["base_url"] == "http://x/v1"
 
 
 def test_session_model_is_the_client_model_not_the_provider_word(short, monkeypatch):
@@ -359,6 +383,31 @@ def test_describe_plugin_null_when_not_loaded(short, monkeypatch):
     with FakeGateway(entries) as fake:
         monkeypatch.setenv("FAKE_URL", fake.url)
         assert hermes.describe({"binary": FAKE})["plugin"] is None
+
+
+def describe_with_catalog(short, monkeypatch, **changed):
+    """`describe` over the recording, the answer of `commands.catalog` changed by `changed`."""
+    entries = recording("describe")
+    catalog = next(frame["result"] for _, frame in entries if "skill_count" in (frame.get("result") or {}))
+    catalog.update({key: value(catalog[key]) for key, value in changed.items()})
+    monkeypatch.setenv("FAKE_LOG", str(short / "log"))
+    with FakeGateway(entries) as fake:
+        monkeypatch.setenv("FAKE_URL", fake.url)
+        return hermes.describe({"binary": FAKE, "profile": "work"}), fake
+
+
+def test_describe_lists_the_skills_of_plugins_too(short, monkeypatch):
+    row = {"usage": 0, "origin": "local"}
+    found, fake = describe_with_catalog(short, monkeypatch, skills=lambda skills: {**skills, "/superpowers:verification-before-completion": row})
+    assert fake.problem is None
+    assert "superpowers:verification-before-completion" in found["skills"] and "test-driven-development" in found["skills"]
+    assert not [name for name in found["skills"] if name.startswith("/")]
+    assert [frame["params"] for frame in fake.seen if frame["method"] == "commands.catalog"] == [{"profile": "work"}]
+
+
+def test_describe_fails_when_hermes_cannot_tell_the_skills_of_plugins(short, monkeypatch):
+    with pytest.raises(RuntimeError, match="no module named x"):
+        describe_with_catalog(short, monkeypatch, plugin_discovery_error=lambda _: "no module named x")
 
 
 # --- the program ------------------------------------------------------------------------------------------------------------

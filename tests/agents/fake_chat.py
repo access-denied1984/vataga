@@ -12,8 +12,9 @@ USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
 
 
 class FakeChat:
-    def __init__(self, steps=(), fallback="done"):
+    def __init__(self, steps=(), fallback="done", key=None):
         self.steps, self.requests, self.fallback = list(steps), [], fallback
+        self.key, self.auth = key, []      # with a `key`, a request without `Bearer <key>` is answered 401; `auth` keeps every header seen
         self._lock = threading.Lock()
         outer = self
 
@@ -28,6 +29,14 @@ class FakeChat:
                 self.wfile.write(b'{"data":[{"id":"fake"}]}')
 
             def do_POST(self):
+                outer.auth.append(self.headers.get("authorization"))
+                if outer.key is not None and self.headers.get("authorization") != f"Bearer {outer.key}":
+                    self.rfile.read(int(self.headers.get("content-length", 0)))
+                    self.send_response(401)
+                    self.send_header("content-type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error": {"message": "invalid api key", "type": "invalid_request_error"}}')
+                    return
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
                 with outer._lock:
                     outer.requests.append(body)

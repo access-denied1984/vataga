@@ -303,3 +303,13 @@ def test_program_paths_follow_interpreter_parent_symlinks_without_exposing_sibli
     paths = isolation.program_paths()
     assert str(interpreter) in paths
     assert str(real) not in paths and str(tmp_path) not in paths
+
+
+def test_provider_key_file_content_is_a_protected_value(tmp_path, monkeypatch):
+    """A keyed endpoint provider's key is a credential: it is masked inside, and a launch that holds it is refused."""
+    (tmp_path / "key").write_text("synthetic-endpoint-key\n")
+    loaded = load(tmp_path, f'[providers.box]\nkind = "local"\nruntime = "external"\nurl = "http://127.0.0.1:9"\nendpoint = true\nkey_file = "{tmp_path / "key"}"\n')
+    monkeypatch.setattr(isolation, "_outside", lambda *args, **kwargs: "")
+    assert "synthetic-endpoint-key" in isolation.credential_values(loaded)
+    assert str(tmp_path / "key") in isolation.hidden(loaded)
+    assert isolation.holding(loaded, {"A": "x", "B": "pre synthetic-endpoint-key post"}) == "B"

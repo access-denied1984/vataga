@@ -44,13 +44,27 @@ def client_of(loaded, model) -> dict[str, str]:
     name = adapter_name(loaded, model.partition(":")[0])
     plain = model.partition(":")[2]
     client = {key: value if isinstance(value, str) else json.dumps(value, sort_keys=True) for key, value in loaded.table(f"agents.{name}.client").items()}
-    return {"hook_wait": str(loaded.value("agents.hook_wait", 20)), **client, **words_of(loaded, model), "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
+    words = words_of(loaded, model)
+    if endpoint_of(loaded, model.partition(":")[0]):        # no profile of its own is made for it: `agents.hermes.profiles.<p>` or the client's default
+        words["profile"] = loaded.table("agents.hermes.profiles").get(model.partition(":")[0], "")
+    return {"hook_wait": str(loaded.value("agents.hook_wait", 20)), **client, **words, "model": loaded.table(f"agents.{name}.models").get(plain, plain)}
 
 
-def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None, question=None) -> RunSpec:
+def endpoint_of(loaded, provider) -> bool:
+    """Whether the agent reaches `provider`'s model at a base URL: its runtime is managed, or it is `external` with `endpoint = true`."""
+    from . import runtimes
+    return runtimes.managed(loaded, provider) or bool(loaded.provider_value(provider, "endpoint"))
+
+
+def key_file_of(loaded, provider) -> str | None:
+    """The file with `provider`'s bearer key (`~` expanded), or None."""
+    path = loaded.value(f"providers.{provider}.key_file")
+    return str(Path(path).expanduser()) if path else None
+
+
+def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), kind="role", resume=None, permission=None, endpoint=None, question=None) -> RunSpec:
     """The `RunSpec` of one run of `role` on `model`: every field from the settings, `repository` (None: the probe's, no hooks) and
-    what the caller prepared (`folder`, `prompt`, `effort`, `tools`; a chat turn: `kind` "chat", the `resume`d session and its `permission`;
-    `question`: the open question the run answers, as `answer_schema.of` takes it). A value a run resolves from `{env:}` or `{file:}` is not here:
+    what the caller prepared (`folder`, `prompt`, `effort`, `tools`, `endpoint`: where the model is, as `Endpoint`; a chat turn: `kind` "chat", the `resume`d session and its `permission`). A value a run resolves from `{env:}` or `{file:}` is not here:
     it travels only in the stdin payload."""
     provider = model.partition(":")[0]
     name = adapter_name(loaded, provider)
@@ -59,7 +73,7 @@ def spec_of(loaded, repository, role, model, folder, prompt, effort, tools=(), k
     found = agent_hooks.entries(loaded, repository) if repository else {}
     chat = kind == "chat"
     return RunSpec(
-        kind=kind, role=role, model=model, effort=effort, endpoint=None, folder=str(folder), tmpdir="", prompt=prompt, resume=resume,
+        kind=kind, role=role, model=model, effort=effort, endpoint=endpoint, folder=str(folder), tmpdir="", prompt=prompt, resume=resume,
         verdicts=() if chat else tuple(loaded.value(f"roles.{role}.verdicts", ["done"])),
         result_schema=None if chat else answer_schema.of(loaded, role, question),
         permission=permission or ("write" if loaded.value(f"roles.{role}.writes_code", False) else "read"),

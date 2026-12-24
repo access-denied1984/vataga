@@ -1,0 +1,8 @@
+codex: codex-cli 0.178.0
+hermes: Hermes Agent v1.0.8 (2026.9.24) · stable · local a6a705983d77
+command: python -m tests.agents.record_endpoint  # adapter -> the real client; the model server answers 401 without `Bearer <key>`
+
+codex key_file=given: {"verdict": "done", "authorization": ["Bearer synthetic-endpoint-key"]}
+codex key_file=absent: {"verdict": "failed", "authorization": ["none"]}
+hermes key_file=given: {"verdict": "done", "authorization": ["Bearer synthetic-endpoint-key", "other"]}
+hermes key_file=absent: {"verdict": "failed", "authorization": ["other"]}

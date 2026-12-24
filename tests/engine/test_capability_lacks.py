@@ -123,3 +123,44 @@ def test_hook_wait_not_under_the_profile_timeout_closes_the_model(tmp_path, monk
 def test_a_disabled_profile_timeout_never_closes(tmp_path, monkeypatch):
     answering(monkeypatch, {**GATED, "hook_timeout": None})
     assert run.capability_lacks(hermes_ctx(tmp_path), "worker")("hermes:sonnet") is None
+
+
+# a model reached by address (an endpoint provider)
+
+ENDPOINT = ('[providers.box]\nkind = "local"\nruntime = "external"\nurl = "http://127.0.0.1:9"\nendpoint = true\nmodels = ["q"]\n'
+            '[providers.box]\nagent = "{agent}"\n{key}[roles.worker]\nmodels = ["box:q"]\n')
+
+
+def endpoint_ctx(tmp_path, agent, key=""):
+    text = ENDPOINT.replace('[providers.box]\nagent', 'agent').format(agent=agent, key=f'key_file = "{key}"\n' if key else "")
+    return ctx_of(tmp_path, text)
+
+
+def test_claude_endpoint_closed(tmp_path, monkeypatch):
+    answering(monkeypatch, ANSWER)         # `endpoint: False`, as Claude's `describe`
+    assert run.capability_lacks(endpoint_ctx(tmp_path, "claude"), "worker")("box:q") == "claude cannot reach a model by address"
+
+
+def test_endpoint_adapter_may_reach_by_address(tmp_path, monkeypatch):
+    answering(monkeypatch, {**ANSWER, "capabilities": {**ANSWER["capabilities"], "endpoint": True}})
+    assert run.capability_lacks(endpoint_ctx(tmp_path, "codex"), "worker")("box:q") is None
+
+
+def test_a_cloud_model_is_not_asked_for_an_endpoint(tmp_path, monkeypatch):
+    answering(monkeypatch, ANSWER)
+    assert run.capability_lacks(ctx_of(tmp_path), "worker")("claude:sonnet") is None
+
+
+def test_keyed_endpoint_closed_only_when_isolated(tmp_path, monkeypatch):
+    answering(monkeypatch, {**ANSWER, "capabilities": {**ANSWER["capabilities"], "endpoint": True}})
+    ctx = endpoint_ctx(tmp_path, "codex", key=tmp_path / "key")
+    assert run.capability_lacks(ctx, "worker")("box:q") is None
+    monkeypatch.setattr(run, "isolated", lambda ctx: {"isolate": True})
+    assert run.capability_lacks(ctx, "worker")("box:q") == "a keyed local model cannot be reached inside the isolation boundary"
+    assert run.capability_lacks(endpoint_ctx(tmp_path, "codex"), "worker")("box:q") is None      # no key: open
+
+
+def test_the_isolation_reason_comes_before_the_endpoint_one(tmp_path, monkeypatch):
+    answering(monkeypatch, ANSWER)
+    monkeypatch.setattr(run, "isolated", lambda ctx: {"isolate": True})
+    assert run.capability_lacks(endpoint_ctx(tmp_path, "claude", key=tmp_path / "key"), "worker")("box:q") == "claude cannot reach a model by address"

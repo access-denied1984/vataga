@@ -52,6 +52,12 @@ def worker_prompt(tmp_path, loaded):
     return world, agent, engine
 
 
+def test_a_role_is_told_the_name_a_client_lists_a_plugins_skill_under(tmp_path):
+    """Hermes loads the skill of a plugin by its full name only."""
+    prompt = skills.connect(settings_with(tmp_path)).prompt(["verification-before-completion"])
+    assert "`superpowers:<name>`" in prompt
+
+
 def test_a_worker_with_the_shipped_skills_is_told_to_load_the_three(tmp_path):
     world, agent, engine = worker_prompt(tmp_path, settings_with(tmp_path))
     prompt = agent.started[0]["prompt"]
