@@ -448,7 +448,7 @@ def _possible(expr, result, passes=None):
 def _never_given(scheme, node, result):
     """Whether no code gives `node` the result: a question check never returns its word, and a `setup` that an interrupt enters is run again by it
     before any edge is read, so its `failed` is followed nowhere."""
-    if result == question_check.NONE:
+    if node.kind == "role" and result == question_check.NONE:
         return True
     return node.kind == "action" and _do(node) == "setup" and result == FAILED and any(i.to == node.id for i in scheme.interrupts)
 

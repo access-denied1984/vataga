@@ -131,3 +131,9 @@ def test_a_stand_brought_up_again_without_qa_asks_as_the_first_try_does(result, 
     decision = decide(cut, [e("stands up again", result, "h1", "engine")])
     assert isinstance(decision, (Ask, Step))
     assert (decision.step if isinstance(decision, Ask) else decision.answers) == ask
+
+
+def test_an_ask_option_named_no_question_asked_needs_an_edge():
+    nodes = {"q": {"kind": "ask", "options": ["no question asked", "stop"]}, "done": {"kind": "end"}}
+    scheme = parse("task", {"start": "q", "nodes": nodes, "edges": {"e": {"from": "q", "to": "done", "when": "result == 'stop'"}}})
+    assert untaken(scheme_check.check(scheme, Roles())) == gap("no question asked", node="q")
