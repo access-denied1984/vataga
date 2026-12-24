@@ -24,7 +24,7 @@ from tests.product.update_world import UpdateWorld
 FIXTURES = Path(__file__).parents[2] / "engine" / "fixtures" / "github" / "hooks"
 BRANCH = "feat/sp-1/the-task"
 PR = Pr(7, "open", "c0ffee", "main", BRANCH)
-QUEUE = Key("tracker", "queue", ())
+QUEUE = Key("tracker", "queue", (), "alpha")
 
 
 def slug_alpha(monkeypatch):
@@ -83,7 +83,7 @@ def delivery(world, event, change):
 def seed_pr(world):
     """The cache holds the pull request of task 1's branch, which task 1 read."""
     store = world.core.intake.store
-    key = Key("host", "pr_for_branch", (BRANCH,))
+    key = Key("host", "pr_for_branch", (BRANCH,), "alpha")
     store.put(key, "github", PR, None, world.clock())
     store.add_reader(key, "alpha#1")
     return key
@@ -172,7 +172,7 @@ def _pass_finds(scene):
 def _process_adapter(scene, monkeypatch):
     world = hooked_world(scene, monkeypatch)
     store = world.core.intake.store
-    scene.key = Key("tracker", "task", (3,))
+    scene.key = Key("tracker", "task", (3,), "alpha")
     store.put(scene.key, "fake", world.engines["alpha"].tracker.task(3), None, world.clock())
     store.add_reader(scene.key, "alpha#3")
     with world.core.store.transaction() as tx:
@@ -217,7 +217,7 @@ def _every(scene, seconds):
 
 # ---- a delivery of a pulled repository reaching the daemon
 
-@when(parsers.parse('a delivery "issues" of alpha for task 1 reaches the API of the daemon'))
+@when(parsers.parse('a delivery "issues" of alpha for task 1 reaches the API'))
 def _reaches(scene):
     scene.calls_before = len(scene.update.calls)
 
@@ -236,6 +236,6 @@ def _hook_event(scene):
     assert [body for *_, body in scene.update.core.store.events("alpha#1", "hook")] != []
 
 
-@then("the daemon made no request for alpha")
+@then("the API made no request for alpha")
 def _daemon_no_request(scene):
     assert [call for call in scene.update.calls if call[:2] == ("daemon", "alpha")] == []

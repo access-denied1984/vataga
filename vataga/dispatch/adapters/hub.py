@@ -9,14 +9,16 @@ itself, continues the replica.
 import json
 import time
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from vataga.dispatch.adapters import front
 from vataga.dispatch.adapters.store import NO_GENERATION, Store
+from vataga.dispatch.application import problems as problem_cases
 from vataga.dispatch.application.leases import renew_leases, take_ready
 from vataga.dispatch.application.ready import report_done
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, kept_for
-from vataga.engine import providers, refs, settings
+from vataga.engine import problems, providers, refs, settings
 from vataga.engine.fleet import channel, loss, placement, replica, store as fleet_store, writers
 from vataga.engine.fleet.ports import Hold
 from vataga.engine.journal import NOTICES, Journal, state_root
@@ -56,12 +58,12 @@ def _layer(loaded, repository: str):
 
 def _listed(state, reference: str) -> dict:
     """What the cache holds of the task, for the model rules that read its labels or its size."""
-    number = reference.rpartition("#")[2]
+    repository, _, number = reference.rpartition("#")
     if not number.isdigit() or not front.core_file(state).exists():
         return {}
     intake = open_intake(front.core_file(state), time.time, lambda text: None)
     try:
-        task = task_of(intake.store, int(number))
+        task = task_of(intake.store, repository, int(number))
     finally:
         intake.store.close()
     return {} if task is None else {reference: task}
@@ -159,7 +161,13 @@ def take(state, loaded, executor: Executor, slots: dict[str, int], repositories:
         lost = loss.blocked(state, executor.machine)         # a machine being lost is given nothing new
         free = {} if lost else {repository: count for repository, count in slots.items()
                 if repository in repositories and repository in loaded.names("repositories") and settings.pulled(loaded, repository)}
-        taken = take_ready(store, executor, free, now, may=lambda reference: may_take(state, loaded, store, executor.machine, reference))
+        found = problems.open_problems(state)
+
+        def may(reference, taken):
+            return (problem_cases.may_ask(found, reference, taken)
+                    and may_take(state, loaded, store, executor.machine, reference))
+
+        taken = take_ready(store, executor, free, now, may=may)
         raise_fences(state, loaded, taken)
         return back + taken
     finally:
@@ -182,10 +190,15 @@ def renew(state, loaded, executor: Executor, held: list[tuple[str, Generation]],
 def done(state, loaded, executor: Executor, reference: str, generation: Generation, outcome: dict, now: float) -> bool:
     store = _opened(state, loaded)
     try:
-        return report_done(store, executor, reference, generation, outcome["decision"], outcome.get("result"), outcome.get("more", False),
-                           outcome.get("retry_at"), outcome.get("retry", True), outcome.get("note", ""), now, outcome.get("running", 0))
+        taken = report_done(store, executor, reference, generation, outcome["decision"], outcome.get("result"), outcome.get("more", False),
+                            outcome.get("retry_at"), outcome.get("retry", True), outcome.get("note", ""), now, outcome.get("running", 0))
     finally:
         store.close()
+    if taken and outcome.get("own_failure", False):
+        problems.leave(state, reference, datetime.fromtimestamp(now, timezone.utc))
+    elif taken and outcome["decision"] != "wait":
+        problems.passed(state, reference, datetime.fromtimestamp(now, timezone.utc))
+    return taken
 
 
 def held_at(state, loaded, machine: str, reference: str, generation: Generation) -> bool:

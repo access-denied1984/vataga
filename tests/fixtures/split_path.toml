@@ -143,3 +143,9 @@ from = "split task: round limit"
 to = "orchestrator"
 when = "role_answers('split task: round limit') && visits('split task: round limit') < 2"
 order = 0
+
+# The other workflow whose worker gets the verdict `split` from the role above: it is the owner's there.
+[workflows."task local".edges."worker: split"]
+from = "worker"
+to = "@owner"
+when = "result == 'split'"

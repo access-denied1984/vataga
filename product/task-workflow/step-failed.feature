@@ -27,7 +27,7 @@ Feature: A step that keeps failing
       When the daemon steps task 2 until it waits
       Then the worker of task 2 was run 1 time
 
-    @target @task-1469
+    @task-1469
     Scenario: A repository that wants to be asked is asked
       Given the settings lead the interrupt "step fails" of the workflow task to an ask
       And the step "push" of task 1 raises in every run
@@ -36,26 +36,26 @@ Feature: A step that keeps failing
       Then the inbox holds that ask of task 1 once
       And the step "push" of task 1 was run 3 times
 
-    @target @task-1468
+    @task-1468
     Scenario: A task whose facts cannot be read waits for repair
       Given every read of task 1 is answered with 404
       When the daemon steps task 1 until it waits
       Then the facts of task 1 were read 3 times
       And task 1 waits for repair
 
-    @target @task-1468
+    @task-1468
     Scenario: A task whose facts cannot be read waits for repair in the core too
       Given the core serves the repository
       And every read of task 1 is answered with 404
       When the core steps task 1 until it waits
       Then task 1 waits for repair
 
-    @target @task-1468
+    @task-1468
     Scenario: Failed reads with a good read between them are not counted together
       Given one read of task 1 failed 3 times, and a read worked after each of them
       Then the condition "failures_in_row == 0" holds for task 1
 
-    @target @task-1469
+    @task-1469
     Scenario: An ask the interrupt leads to is the owner's when the orchestrator cannot start
       Given the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers
       And the orchestrator cannot be started
@@ -63,7 +63,7 @@ Feature: A step that keeps failing
       When the daemon steps task 1 until it waits
       Then the inbox holds that ask of task 1 once
 
-    @target @task-1469
+    @task-1469
     Scenario: The orchestrator tries a failing step again
       Given the settings lead the interrupt "step fails" of the workflow task to an ask that the orchestrator answers
       And the step "push" of task 1 raised 3 times and works again
@@ -88,7 +88,7 @@ Feature: A step that keeps failing
         | the engine starts on another commit |
         | an hour passes                      |
 
-    @target @task-1424
+    @task-1424
     Scenario: A workflow that says nothing of a failure is refused
       Given the settings hold a workflow that runs steps and has no interrupt that reads "failures_in_row"
       When the settings are loaded
@@ -101,7 +101,7 @@ Feature: A step that keeps failing
       When the daemon steps task 1 until it waits
       Then the inbox holds the question "push: gave up" of task 1
 
-    @target @task-1469
+    @task-1469
     Scenario: The owner tries a task that waits for repair again
       Given task 1 waits for repair after its step "push" raised 3 times
       And the step "push" works again
@@ -150,7 +150,7 @@ Feature: A step that keeps failing
       Then the condition "failures_in_row == 0" holds for task 1
 
     @task-1422
-    Scenario Outline: The core counts as the daemon does
+    Scenario Outline: The core counts the failures of a step
       Given the core serves the repository
       And the step "<step>" of task 1 <fails> 3 times in a row
       Then the condition "<condition>" holds for task 1
@@ -164,13 +164,13 @@ Feature: A step that keeps failing
 
   Rule: Every result of a step has an edge
 
-    @target @task-1424
+    @task-1424
     Scenario: A result that no edge takes is refused when the settings load
       Given the settings hold a workflow whose step "merge" has no edge for the result "refused"
       When the settings are loaded
       Then they are refused, and the problem names "merge" and "refused"
 
-    @target @task-1424
+    @task-1424
     Scenario: The answering role gets a merge that was refused first
       Given the orchestrator answers the questions of the repository
       And the code host refuses the merge of task 1

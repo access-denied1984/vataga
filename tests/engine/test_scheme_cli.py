@@ -4,6 +4,7 @@ import io
 
 from vataga import cli
 from vataga.engine import scheme_cli, settings
+from tests.engine import schemes
 from tests.engine.test_daemon import Machine, machine  # noqa: F401  (fixture)
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
 
@@ -13,10 +14,12 @@ start = "worker"
 [workflows.flowx.nodes.worker]
 kind = "role"
 role = "worker"
+on_limit = "round limit"
 next = "reviewer"
 [workflows.flowx.nodes.reviewer]
 kind = "role"
 role = "reviewer"
+on_limit = "round limit"
 passes = ["go"]
 [workflows.flowx.nodes.done]
 kind = "end"
@@ -31,7 +34,17 @@ when = "result == 'no_go'"
 [workflows.flowx.edges."reviewer: rest"]
 from = "reviewer"
 to = "@owner"
-'''
+[workflows.flowx.nodes."round limit"]
+kind = "ask"
+options = ["stop"]
+[workflows.flowx.edges."round limit: stop"]
+from = "round limit"
+to = "done"
+when = "result == 'stop'"
+[workflows.flowx.edges."worker: rest"]
+from = "worker"
+to = "@owner"
+''' + schemes.fails("flowx")
 
 
 def loaded_for(home_):
@@ -50,7 +63,7 @@ def test_check_prints_nodes_edges_interrupts_facts_and_needs_host(home):
     lines = out.splitlines()
     assert code == 0
     assert "workflow flowx" in lines
-    assert "nodes: 3  edges: 5  interrupts: 0" in lines
+    assert "nodes: 5  edges: 7  interrupts: 1" in lines
     assert any(line.startswith("fact needs_work  ports host.threads  cost 1/per_decision") for line in lines)
     assert "needs_host: threads" in lines
 

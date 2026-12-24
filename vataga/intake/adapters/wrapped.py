@@ -25,6 +25,7 @@ class Intake:
     log: Callable[[str], None] = lambda text: None
     failed: dict = dataclasses.field(default_factory=dict)      # Key -> when its read last failed: it is not read again before the poll interval
     retry_at: dict = dataclasses.field(default_factory=dict)    # repository -> when its last pass, ended by a busy source, may come again
+    unread: list = dataclasses.field(default_factory=list)      # `(reference, key, error)`: a task waits for what could not be read; the core takes them
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
@@ -41,7 +42,8 @@ class Intake:
         return Account(self.store, name, budget=lambda: budget_of(loaded, source), rate_reserve=reserve, clock=self.clock,
                        metered=hasattr(getattr(engine, kind), "set_meter"), log=self.log)
 
-    def account_name(self, engine, kind: str, source: str) -> str:
+    @staticmethod
+    def account_name(engine, kind: str, source: str) -> str:
         loaded, repository = engine.loaded, engine.repository
         if source == GIT:
             return account_of(GIT, "", repository)
@@ -67,7 +69,7 @@ class Intake:
             found[kind] = Cached(getattr(engine, kind), source, self.account(engine, kind), wrote=context.sent, kind=kind, store=self.store,
                                  now=self.clock, max_age=engine.loaded.source_value(source, "max_age"),
                                  poll_interval=engine.loaded.source_value(source, "poll_interval"),
-                                 reference=ref.text() if ref is not None else None)
+                                 reference=ref.text() if ref is not None else None, repository=engine.repository)
         return dataclasses.replace(engine, tracker=found["tracker"], host=found["host"], git=found["git"], intake=None)
 
     # ---- the passes
@@ -81,7 +83,8 @@ class Intake:
                 continue
             found[kind] = Cached(getattr(engine, kind), source, self.account(engine, kind), wrote=lambda: False, kind=kind, store=self.store,
                                  now=self.clock, max_age=engine.loaded.source_value(source, "max_age"),
-                                 poll_interval=engine.loaded.source_value(source, "poll_interval"), through=True, readied=readied)
+                                 poll_interval=engine.loaded.source_value(source, "poll_interval"), through=True, readied=readied,
+                                 repository=engine.repository)
         return found
 
     def source_pass(self, engine, discover):
@@ -95,7 +98,7 @@ class Intake:
         self.retry_at.pop(engine.repository, None)
         limited: dict[str, float] = {}      # port -> until when its source takes no request
         for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]:
-            entry = self.store.entry(Key(kind, method, tuple(args)))
+            entry = self.store.entry(Key(kind, method, tuple(args), engine.repository))
             if kind in limited or (entry is not None and max(entry.read_at, entry.listed_at or 0.0) >= started):        # what a list read of this pass answered is read once
                 continue
             try:
@@ -112,7 +115,7 @@ class Intake:
     def lists_marked(self, engine) -> bool:
         """Whether an event marked a list of the repository's pass stale (a new task, a new pull request). A list of a source that is busy or full
         waits for its source: it brings no pass."""
-        found = [Key(kind, method, tuple(args)) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]]
+        found = [Key(kind, method, tuple(args), engine.repository) for kind, method, args in [*self.plugin_lists(engine), *lists_of(engine)]]
         free = {kind for kind in {key.port for key in found} if not self.account(engine, kind).room("read")}
         return marked(self.store, [key for key in found if key.port in free])
 
@@ -127,7 +130,8 @@ class Intake:
         """Each stale entry a task of the repository waits for, read once. A source that is busy or full is left for later: the others are read."""
         sources = self.sources(engine)
         readied, now = [], self.clock()
-        mine = lambda key, reference: key.port in ("tracker", "host") and reference.partition("#")[0] in (engine.repository, "")
+        mine = lambda key, reference: (key.repository == engine.repository and key.port in ("tracker", "host")
+                                       and reference.partition("#")[0] in (engine.repository, ""))
         self.meter(engine)
         for kind in ("tracker", "host"):
             source = sources[kind]
@@ -136,7 +140,8 @@ class Intake:
                              belongs=lambda key, reference, kind=kind: key.port == kind and mine(key, reference))
             poll = engine.loaded.source_value(source, "poll_interval")
             port = Cached(getattr(engine, kind), source, self.account(engine, kind), wrote=lambda: False, kind=kind, store=self.store, now=self.clock,
-                          max_age=engine.loaded.source_value(source, "max_age"), poll_interval=poll, through=True, readied=readied)
+                          max_age=engine.loaded.source_value(source, "max_age"), poll_interval=poll, through=True, readied=readied,
+                          repository=engine.repository)
             for key in keys:
                 if now < self.failed.get(key, -poll) + poll:
                     continue
@@ -147,6 +152,9 @@ class Intake:
                 except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
                     self.failed[key] = now
                     self.log(f"intake: {key.text()}: the read failed: {error}")
+                    from vataga.engine import run      # it imports modules that import this one
+                    if run.counts_unread(error):       # the core tells the tasks that wait for it
+                        self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
                     continue
                 self.failed.pop(key, None)
         return readied
@@ -154,18 +162,18 @@ class Intake:
     def read_waited(self, engine) -> list[tuple[str, str]]:
         """A pass of only the keys a task of the repository waits for: the stale facts of its tracker and host, and the git remote when a step wants a ref."""
         readied = self.read_wanted(engine)
-        if any(key.port == "git" and reference.partition("#")[0] in (engine.repository, "") for key, reference in self.store.wanted()):
+        if any(key.port == "git" and key.repository == engine.repository for key, _ in self.store.wanted()):
             readied += self.git_pass(engine)
         return merge(readied)
 
     def git_pass(self, engine) -> list[tuple[str, str]]:
         """The git remote's pass: one fetch of its branches and one of the refs a step wants, each into `refs/vataga/fetched/<ref>`."""
         now = self.clock()
-        wanted = [(key, reference) for key, reference in self.store.wanted() if key.port == "git" and reference.partition("#")[0] in (engine.repository, "")]
-        refs = list(dict.fromkeys(key.args[0] for key, _ in wanted if key.args))
-        fetches = [(Key("git", "fetch", ()), ())]
+        wanted = [key for key, _ in self.store.wanted() if key.port == "git" and key.repository == engine.repository]
+        refs = list(dict.fromkeys(key.args[0] for key in wanted if key.args))
+        fetches = [(Key("git", "fetch", (), engine.repository), ())]
         if refs:
-            fetches.append((Key("git", "fetch", tuple(refs)), tuple(f"+{ref}:{FETCHED}/{ref}" for ref in refs)))
+            fetches.append((Key("git", "fetch", tuple(refs), engine.repository), tuple(f"+{ref}:{FETCHED}/{ref}" for ref in refs)))
         readied = []
         poll = engine.loaded.source_value(GIT, "poll_interval")
         for key, specs in fetches:
@@ -178,7 +186,7 @@ class Intake:
                 self.log(f"intake: git {key.text()}: the fetch failed: {error}")
                 continue
             self.failed.pop(key, None)
-            for done in ([key] if not specs else [Key("git", "fetch", (ref,)) for ref in refs]):
+            for done in ([key] if not specs else [Key("git", "fetch", (ref,), engine.repository) for ref in refs]):
                 readied += apply_read(self.store, GIT, done, True, None, now, {})
         return readied
 

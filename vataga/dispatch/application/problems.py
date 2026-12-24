@@ -1,0 +1,108 @@
+"""The use cases over the store of problems; the rules are `vataga/dispatch/domain/problems.py`, whose names other code takes from here."""
+from typing import ContextManager, Protocol
+
+from vataga.dispatch.domain import problems as rules
+from vataga.dispatch.domain.problems import ENGINE, LOGIN, PLACES, Problem, held_providers, may_ask, reason_of
+
+__all__ = ["ENGINE", "LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "drop", "held", "held_providers", "leave", "may_ask",
+           "open_problems", "passed", "reason_of", "repairs_held", "seen", "show", "visible", "wait"]
+
+
+class Store(Protocol):
+    def read(self) -> dict[str, Problem]:
+        """Every problem by its key, the answered ones too."""
+        ...
+
+    def changing(self) -> ContextManager[dict[str, Problem]]:
+        """The same, read and written as one step under the store's lock: what the block leaves in it is kept."""
+        ...
+
+
+def wait(store: Store, key, kind, name, reason, ref, now, settle) -> Problem:
+    with store.changing() as found:
+        found[key] = rules.met(found.get(key), key, kind, name, reason, ref, now, settle)
+        return found[key]
+
+
+def leave(store: Store, ref, now):
+    with store.changing() as found:
+        for key, problem in found.items():
+            found[key] = rules.left(problem, ref, now)
+
+
+def drop(store: Store, ref, now):
+    """Nothing steps `ref` again: it waits for no problem."""
+    with store.changing() as found:
+        for key, problem in found.items():
+            found[key] = rules.dropped(problem, ref, now)
+
+
+def repairs_held(store: Store, waits, looked, now) -> bool:
+    """Bring the problems of the causes up to `waits` (`{key: (cause, tasks)}`), what the journals of the repositories `looked` say.
+    Whether one of them changed."""
+    with store.changing() as found:
+        before = dict(found)
+        for key in {*waits, *(key for key, problem in found.items() if problem.kind == ENGINE and problem.open)}:
+            cause, tasks = waits.get(key, ("", ()))
+            problem = rules.held(found.get(key), key, cause, tasks, looked, now)
+            if problem is not None:
+                found[key] = problem
+        return found != before
+
+
+def passed(store: Store, ref, now, keep=()):
+    """A step of `ref` has got through; it says nothing of the problems of `keep`."""
+    with store.changing() as found:
+        for key, problem in found.items():
+            if key not in keep:
+                found[key] = rules.passed(problem, ref, now)
+
+
+def held(store: Store, wanted, ours, now) -> bool:
+    """The problems of the held providers: `wanted` is `{key: (name, reason, refs, settle)}`; every other key of `ours` (those of the
+    providers) is answered. Whether any problem changed."""
+    with store.changing() as found:
+        before = dict(found)
+        for key, (name, reason, refs, settle) in wanted.items():
+            found[key] = rules.holding(found.get(key), key, name, reason, refs, now, settle)
+        for key in set(ours) - set(wanted):
+            if key in found:
+                found[key] = rules.answered(found[key], now)
+        return found != before
+
+
+def answered(store: Store, key, now):
+    with store.changing() as found:
+        if key in found:
+            found[key] = rules.answered(found[key], now)
+
+
+def counts_from(store: Store, key, written):
+    """`rules.counts_from` for a write of the service of `key`."""
+    return rules.counts_from(store.read().get(key), written)
+
+
+def open_problems(store: Store) -> list[Problem]:
+    """The open problems, the earliest first."""
+    return sorted((problem for problem in store.read().values() if problem.open), key=lambda problem: (problem.since, problem.key))
+
+
+def show(store: Store, table_of, now) -> bool:
+    """Mark the places whose time has come; `table_of(problem)` is its settings' table. Whether any was marked."""
+    marked = False
+    with store.changing() as found:
+        for key, problem in found.items():
+            if problem.open:
+                found[key] = rules.due(problem, table_of(problem), now)
+                marked = marked or found[key] != problem
+    return marked
+
+
+def seen(store: Store, key, since, now):
+    with store.changing() as found:
+        if key in found:
+            found[key] = rules.seen(found[key], since, now)
+
+
+def visible(store: Store, place) -> list[Problem]:
+    return [problem for problem in open_problems(store) if rules.visible(problem, place)]

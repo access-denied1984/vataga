@@ -3,7 +3,7 @@
 import pytest
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, findings, inbox, replay, scheme_check, settings
+from vataga.engine import application, cel, findings, inbox, replay, scheme_check, settings
 from vataga.engine.scheme_check import answers_questions
 from tests.product.steps import settings_steps
 from tests.product.steps.workflow_steps import BRANCH, REFERENCE, ctx_of, journal, settings_of, step_until_it_waits
@@ -182,12 +182,23 @@ def role_nodes(scene):
                 yield workflow, scheme, node
 
 
+def _covers(expr, option):
+    """Whether a guard names `result == '<option>'` (or `result in [..., '<option>', ...]`)."""
+    for e in scheme_check._walk(expr):
+        if isinstance(e, cel.Cmp) and isinstance(e.left, cel.Name) and e.left.parts == ("result",):
+            if e.op == "==" and isinstance(e.right, cel.Lit) and e.right.value == option:
+                return True
+            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(isinstance(i, cel.Lit) and i.value == option for i in e.right.items):
+                return True
+    return False
+
+
 def _self_route(scheme, node, result):
     """Whether an edge of the node returns to it on `result`, spelled `result == '<x>'` or in a list."""
     for edge in scheme.edges_from(node.id):
         if edge.to != node.id or not edge.return_ or not edge.when:
             continue
-        if scheme_check._covers(scheme_check._parsed(edge.when), result):
+        if _covers(scheme_check._parsed(edge.when), result):
             return True
     return False
 

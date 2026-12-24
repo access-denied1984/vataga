@@ -19,7 +19,8 @@ names the key (and the repository) and nothing is written.
 ## Settings that do not load
 
 A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the daemon
-and the core step the others, and the inbox holds one notice `settings do not load` for it, with the problem. The notice closes when the settings load.
+and the core step the others, and one problem of the kind `settings` says what is wrong, at once in the queue, the inbox and Telegram
+(`GET /api/problems`, `<state>/problems.json`). It closes when the settings load; `seen` puts its row in the inbox away until then.
 What is wrong outside one repository's workflows stops the load as a whole.
 
 ## Keys
@@ -54,6 +55,10 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
   the shipped one included. The first error stops the load; the others are in `Settings.problems`, the warnings in `Settings.warnings`.
 - A workflow has `steps` or `nodes`, not both: setting both is an error naming both keys (until the old format is gone).
 - A settings reload (a file edit or a PUT) with a scheme that does not pass keeps the old settings and logs the error. A file edit that breaks only one repository's workflows is taken, and stops that repository (see "Settings that do not load"). A PUT that would break them, or that leaves them broken, is refused.
+- Every result of a step or an ask has an edge that takes it: a default edge (no `when`), or a guard that is true for that result. A node
+  with a result no edge takes is refused, and the error names both; a written edge to `@owner` is enough. A role's results follow its
+  settings: a `verdicts` entry or the words of its `check` (such as `no scenario` of `walk`) need an edge on every node that runs the role,
+  in every workflow. A node with a limit of visits or rounds needs `on_limit`, except the answering role's.
 - `options` of an `ask` node are at most three, each of one to three words.
 - A `command` node runs `run`, a program and its arguments, in the task's worktree; no shell parses them. The words `{folder}`, `{branch}`,
   `{head}`, `{ref}`, `{file:PATH}` (the file's content) and `{env:NAME}` are replaced; another `{word}`, or a `NAME` that `env` does not list,
@@ -243,6 +248,24 @@ Seconds between two full rebuilds of the queue tree from the tracker (shipped 18
 `daemon.epic_refresh`: the old key is refused with a message naming the new one. The snapshot of an epic (members, their
 states, dependency order) is derived from the tree, so this is the only timed read of an epic; a member the engine closes
 shows at once.
+
+## `sources.<service>.show`, `show_login`, `settle`: where a service that does not answer is shown
+
+The tasks that wait for one account of a service (the code host with its git remote, the tracker) share one problem, kept in
+`<state>/problems.json`. It closes by itself when no task waits for the service any more.
+
+| Key | Shipped | Meaning |
+|---|---|---|
+| `show` | `{ queue = 0, inbox = 600, telegram = 3600 }` | seconds from the start of the problem until it is shown in each place; a place left out is not used, `{}`: nowhere |
+| `show_login` | `{ queue = 0, inbox = 0, telegram = 0 }` | the same while the reason is a refused login |
+| `settle` | `600` | seconds a service has to answer before its next failure is a new problem |
+
+`sources.default` holds the shipped values, `sources.<adapter>` replaces a table whole; the keys are the machine's.
+`providers.<p>` takes the same three keys, with `sources.default` as their shipped values. A hold of a provider is a problem of
+this kind: its tasks are those whose role has no open model, and it closes when the hold ends or a run of the provider succeeds. `release` on its row (also
+`vataga engine answer <question> release`) lets go every hold of its account. `GET /api/problems`
+answers the problems `show.queue` shows now. In the inbox `seen` puts a row away until it is a new problem. `telegram.quiet_hours` holds
+for the message; `telegram.notify` does not filter it.
 
 ## `daemon.idle_notice`
 
@@ -545,13 +568,71 @@ a run that still goes on and the owner's Stop come first.
 
 A task that comes to wait writes one journal entry `repair` with its step, cause and key. For a step that raised, the key is the type
 of the error and the function of the engine that met it (frames of the adapters passed over); for any other failure it is the step and
-the cause. A try that fails again writes no new entry. The inbox holds one notice for each key (token `repair:<key>`, in journal 0 of
-one of the repositories) that names the waiting tasks. A task that joins the cause replaces it, so a notice the owner has seen comes
-back only for a task it did not name. It closes when the step of each task has a result, or its round ended.
+the cause. A try that fails again writes no new entry. The tasks that wait for one key are one problem of `<state>/problems.json`
+(kind `engine`, key `repair:<key>`) that names them. `repairs.show` says where it is shown and after how long, in seconds from the
+first task that waits: shipped `{ queue = 0, inbox = 600, telegram = 3600 }`; a place left out is not used, `{}`: nowhere. A task
+that joins the cause changes the row and sends no new message, and `seen` puts the row of the inbox away until it is a new problem.
+It closes when the step of each task has a result, or its round ended.
+
+For a step that raised, the engine also enters one finding for the cause (`engine finding add`'s workflow) in the repository
+`repairs.repository` names (shipped: the engine's own; `""`: none). Its location is the innermost line of the engine outside the
+files `repairs.helpers` lists (globs; shipped: the git and code host helpers), and its record holds `repair`, the key. A task that
+joins the cause, and a repair that does not cure it, file nothing more; a failure that comes back after every task stopped waiting
+is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
+one that is served and enables no such workflow is named in the daemon's log when it is loaded.
+
+The open tasks of such a finding join the order the queue is read in where that repository takes by order (`queue.take =
+"order"`), as `repairs.queue` says: `first`, `last` (shipped) or `none`, only where `queue.order` names them. A task the order
+names keeps its place there. The parts of a split task of a repair stand where it stood. `queue.order` itself is not rewritten for them.
 
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.
+
+### A repository that wants to be asked
+
+The shipped workflows ask nobody. A repository points the interrupt at an ask of its own, for each workflow it wants this in:
+
+```toml
+[workflows.task.interrupts."step fails"]
+to = "step failed"
+
+[workflows.task.nodes."wait for repair"]      # nothing leads to it now, and a node nothing reaches stops the load
+disabled = true
+
+[workflows.task.nodes."step failed"]
+kind = "ask"
+options = ["retry", "stop"]
+recommended = "retry"
+
+[workflows.task.edges."step failed: stop"]    # the default edge of the ask; `retry` follows no edge
+from = "step failed"
+to = "stop"
+```
+
+The question holds the task until it is answered, also after the hour and after the engine runs another commit. `retry` puts the
+task back where it was, so the failed step is tried at once. After the owner's `retry` the failures are counted anew, and three
+more ask again. The answering role's `retry` does not end the count, so one more failure asks again. The ask must offer `retry`
+for a role to be able to answer it.
+
+To give the question to the answering role first, the repository names that role (`questions.answered_by`) and adds the route:
+
+```toml
+[repositories.<r>.questions]
+answered_by = "orchestrator"
+
+[workflows.task.edges."step failed: orchestrator"]
+from = "step failed"
+to = "orchestrator"
+when = "role_answers('step failed') && visits('step failed') < 2"
+```
+
+The question is written before the role is started, and the owner may answer it first. When the role cannot be started the owner
+has it; when the role raises, is refused, is lost, returns `failed` or escalates, or the facts of the task cannot be read, it is the
+owner's and the role is not started again for it. A `retry` of the role counts as a visit of the ask, the owner's does not.
+
+Failed reads of the facts lead to the same question. Once a read after it fails too, nothing more is read until the question is
+answered.
 
 ## `agents.<a>.program` and the adapter run settings
 
@@ -689,7 +770,7 @@ A `push` and a `post review` wait only in a workflow that has their ask. `merge_
 ### The role `splitter`
 
 No shipped workflow cuts a task: a task is cut by whoever files it, and the worker's verdicts are `done` and `ask_owner`. A worker that
-answers `split` anyway gives a result no edge routes; it is no question, so it goes on by the implicit `else` edge to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
+answers `split` anyway gives a result that is none of the role's verdicts; it is no question, so it goes on by the written edge of the worker to the owner, and no task is filed. The role `splitter` (shipped `roles.splitter`: instruction `roles/splitter.md`, verdicts `remainder`, `refuse` and the
 check's `invalid result`, `rounds = 3`, `inputs = ["open_cards"]`, `check = "cards"`) only turns a remainder into cards, in the workflow `remainder`
 (enabled by default): see below. The action `split task` stays in the engine for a repository's own workflow, which must then add `split` to the
 role's `verdicts`.
@@ -906,7 +987,8 @@ delivery workflow (`task`, `task local`, `pr comments`, `remainder`, `epic`, `ep
 The routes are edges that read the settings through the facts `role_answers(node)` and `came_from(node, previous)`; the node
 `orchestrator` is a role node. In a workflow that has such an edge, every decision ask needs one of its own
 (`from = "<ask>"`, `to = "orchestrator"`, `when = "role_answers('<ask>') && visits('<ask>') < 2"`), and an ask of your own added to a shipped workflow
-needs it too; without it the load stops.
+needs it too; without it the load stops. The exception is an ask a failing step leads to (see "A repository that wants to be asked"):
+it needs no route.
 
 Every route reads `visits`, which bounds how often the role is asked; past the bound the owner is asked. The load stops on a route
 that reads none. The shipped routes of an ask hold while `visits('<ask>') < 2`, those of a role's question while
@@ -1201,6 +1283,20 @@ check|ensure|unload <provider>`.
 
 All are the machine's own keys, so a runner's machine file may set them.
 
+## `providers.<p>.deny_terms`
+
+Bool, shipped `true` (`provider_defaults.deny_terms`, which is the machine's own). A role run for a repository with
+`public = true` by this provider is given the words of the deny list with its task, the reviewer too; `false` leaves them out.
+The check of every outside write stays either way. A session is resumed only on a provider that is told the same. While the
+list cannot be read, a role that is to be told does not start: the task waits and names the reason.
+
+The answer of a role of a `public` repository, and the messages of its commits, are checked when its run ends, before anything is
+recorded, whatever this setting says. A run that holds a word ends as `forbidden word`: the journal names the places, never the
+word, and the role is run again and told them (and the words, when its provider is told). Twice it spends no round; then the shipped
+workflows ask `<node>: forbidden word` (`retry`, `stop`), of the answering role first where there is one. The answering role's own
+question is then the owner's. A workflow with no edge on `result == 'forbidden word'` records the answer as it is, and the check of
+the writes is what remains.
+
 ## `provider_groups` and `model_rules`: edit a role's models by a condition
 
 Shipped: no groups, no rules, so every choice is as without them. Both are refused at load, naming the path and the key.
@@ -1313,8 +1409,8 @@ does; the kinds are `limit`, `unavailable`, `auth`, `"too large"`, `"no result"`
 the load. `closes` (`provider`, `model` or `nothing`) is what the run holds when its adapter named no scope; `lasts` is `time`
 (until the reset time the client gave, else `pause` seconds, `backoff` times longer for each further hold of one key in a row,
 at most `pause_max`), `released` (until `vataga engine providers release <provider>[:<model>]`) or `step`. `again`, `resume`
-and `notice` say whether the step runs again, resumes the session, and when the owner is told; `notice` is read only for a
-kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`), else it must be absent. `continue_prompt` is the prompt
+say whether the step runs again and resumes the session. `notice` is not read any more (a held provider is a problem, above);
+it is still accepted only for a kind whose hold is kept (`closes` not `nothing`, `lasts` not `step`). `continue_prompt` is the prompt
 of a resumed run (`{kind}`, `{detail}`).
 
 A hold is kept in `<state>/holds.json`. `providers.status` closes a held model as `held: <kind>: <reason>` until it

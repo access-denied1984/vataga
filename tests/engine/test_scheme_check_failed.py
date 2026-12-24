@@ -67,7 +67,7 @@ def run(t, live):
 
 
 def errors(problems):
-    return [p for p in problems if p.level == "error"]
+    return [p for p in problems if p.level == "error" and p.key != "interrupts"]      # no failure interrupt: test_scheme_check.py
 
 
 def test_an_edge_reading_failed_of_a_role_node_is_accepted():

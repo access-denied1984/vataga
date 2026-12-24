@@ -4,7 +4,7 @@ import importlib
 from dataclasses import dataclass
 
 from ..questions import application as questions
-from . import answer_check, cel
+from . import answer_check, cel, question_check
 from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
 from .agent import FAILED
@@ -17,6 +17,10 @@ RUNS = ("role", "action", "command")      # the node kinds that run a step
 VIRTUAL = ("xor", "wait", "fork", "join")      # the node kinds the token passes or holds at without a step
 ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
 APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
+# the facts that say how often a step failed: an interrupt that reads one says what a failure does
+FAILURE_COUNTS = frozenset({"failures_in_row", "aborts_in_row"})
+# what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
+JOURNAL_ALONE = FAILURE_COUNTS | {"failure_cause", "failure_age", "failed_on", "words_in_row", "engine_commit"}
 
 
 @dataclass(frozen=True)
@@ -156,7 +160,8 @@ def check_graph(scheme, live):
         mine = [e for e in scheme.edges if e.from_ == id]
         if any(e.when for e in mine):
             defaults = [e for e in mine if not e.when]
-            if len(defaults) != 1:
+            # a node with results needs a default only for a result no guard takes (`_untaken`, which knows the results)
+            if len(defaults) > 1 or not defaults and node.kind not in (*RUNS, "ask"):
                 err(path, "edges", f"{id} has {len(defaults)} edges without when, it needs exactly one (the default)")
         if node.on_limit:
             target = nodes.get(node.on_limit)
@@ -164,6 +169,10 @@ def check_graph(scheme, live):
                 err(path, "on_limit", f"names no node: {node.on_limit}")
             elif target.kind != "ask":
                 err(path, "on_limit", f"on_limit {node.on_limit} is a {target.kind} node, it must be an ask")
+        elif not answers_questions(node):      # past the limit of an answering node the owner gets the asker's question
+            rounds = node.kind == "role" and not _unresolved(node, live) and live.rounds(role_of(node, live)) is not None
+            if node.max_visits is not None or rounds:
+                err(path, "on_limit", f"{id} has a limit and no on_limit: nothing says who is asked past it")
 
     out = _successors(scheme)
     roots = [scheme.start] + [i.to for i in scheme.interrupts] + [i.after_abort for i in scheme.interrupts]
@@ -218,6 +227,7 @@ def check_graph(scheme, live):
 COMMAND_RESULTS = ("ok", "failed", "timeout")
 ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
 NO_PROGRESS = questions.NO_PROGRESS     # the engine's result for a run of a role of `questions.no_progress_roles` that asked with no work and no decision
+FORBIDDEN_WORD = "forbidden word"
 NOT_COMMITTED = "not committed"      # the engine's result for a `done` of a role that writes code that left files in no commit
 CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
@@ -261,8 +271,10 @@ def engine_results(live, role):
 
 
 def _step_results(scheme, node):
-    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan."""
-    return (STEP,) if STEP in _named_results(scheme, node) else ()
+    """The engine's results a role node has only when an edge of it names them: `step`, of a run that was given one step of a plan, and
+    `forbidden word`, of a run whose answer is given back. A scheme with no edge for the latter records the answer."""
+    named = _named_results(scheme, node)
+    return tuple(result for result in (STEP, FORBIDDEN_WORD) if result in named)
 
 
 def _check_words(live, role):
@@ -405,28 +417,19 @@ def needs_host(scheme):
     return tuple(sorted({m for _, _, m in _host_methods(scheme)}))
 
 
-def _covers(expr, option):
-    """Whether a guard names `result == '<option>'` (or `result in [..., '<option>', ...]`)."""
-    for e in _walk(expr):
-        if isinstance(e, cel.Cmp) and isinstance(e.left, cel.Name) and e.left.parts == ("result",):
-            if e.op == "==" and isinstance(e.right, cel.Lit) and e.right.value == option:
-                return True
-            if e.op == "in" and isinstance(e.right, cel.ListLit) and any(isinstance(i, cel.Lit) and i.value == option for i in e.right.items):
-                return True
-    return False
-
-
-def _possible(expr, result):
-    """Possible truth values with result fixed to `result`; other inputs are unknown."""
+def _possible(expr, result, passes=None):
+    """Possible truth values with result fixed to `result`; other inputs are unknown. With `passes`, the results that pass the node, `passed()` is known too."""
     if isinstance(expr, cel.Not):
-        return {not value for value in _possible(expr.expr, result)}
+        return {not value for value in _possible(expr.expr, result, passes)}
     if isinstance(expr, (cel.And, cel.Or)):
-        left, right = _possible(expr.left, result), _possible(expr.right, result)
+        left, right = _possible(expr.left, result, passes), _possible(expr.right, result, passes)
         if isinstance(expr, cel.And):
             return {a and b for a in left for b in right}
         return {a or b for a in left for b in right}
     if isinstance(expr, cel.Lit) and isinstance(expr.value, bool):
         return {expr.value}
+    if passes is not None and isinstance(expr, cel.Call) and expr.name == "passed" and not expr.args:
+        return {result in passes}
     if isinstance(expr, cel.Cmp):
         def value(part):
             if isinstance(part, cel.Name) and part.parts == ("result",):
@@ -444,6 +447,36 @@ def _possible(expr, result):
         except ValueError:
             pass
     return {True, False}
+
+
+def _never_given(scheme, node, result):
+    """Whether no code gives `node` the result: a question check never returns its word, and a `setup` that an interrupt enters is run again by it
+    before any edge is read, so its `failed` is followed nowhere."""
+    if node.kind == "role" and result == question_check.NONE:
+        return True
+    return node.kind == "action" and _do(node) == "setup" and result == FAILED and any(i.to == node.id for i in scheme.interrupts)
+
+
+def _untaken(scheme, live, node, path, err):
+    """Every result of a step or an ask has an edge that takes it whatever else holds: its default edge, or a guard that is true for that result."""
+    if node.kind not in (*RUNS, "ask") or node.kind == "role" and _unresolved(node, live):      # checked for each repository
+        return
+    if answers_questions(node) and role_of(node, live) == NO_ROLE:
+        return      # the owner answers: no role runs this node
+    # the edge of an ask to the answering role says who is asked, not where an answer leads
+    mine = [e for e in scheme.edges if e.from_ == node.id and not (node.kind == "ask" and is_route(scheme, e))]
+    if any(not e.when for e in mine):
+        return
+    key = "options" if node.kind == "ask" else "edges"
+    domain = _domain(scheme, live, node)
+    if not domain:
+        err(path, key, f"{node.id} has no edge without when, and its results are not known")
+        return
+    passes = node.passes if node.passes is not None else live.passes(role_of(node, live))
+    guards = [g for g in (_parsed(e.when) for e in mine) if g is not None]
+    for result in domain:
+        if not _never_given(scheme, node, result) and not any(_possible(g, result, passes) == {True} for g in guards):
+            err(path, key, f"no edge takes the result {result!r} of {node.id}")
 
 
 def _stands_for(edge, ask):
@@ -502,6 +535,13 @@ def answers_questions(node):
     return node.kind == "role" and node.role == ANSWERING
 
 
+def failure_asks(scheme):
+    """The ask nodes a `first` interrupt that reads how often a step failed leads to. Their question holds the task until it is answered,
+    `retry` of one puts the task back where it was, and it needs no edge to the answering role."""
+    return frozenset(one.to for one in scheme.interrupts if one.phase == "first" and one.to in scheme.nodes
+                     and scheme.nodes[one.to].kind == "ask" and set().union(*_names(one.when)) & FAILURE_COUNTS)
+
+
 def is_route(scheme, edge):
     """Whether `edge` sends a question to the answering role: it leads to an answering node and its condition asks `role_answers`."""
     expr = _parsed(edge.when) if edge.when and edge.to in scheme.nodes and answers_questions(scheme.nodes[edge.to]) else None
@@ -526,14 +566,14 @@ def _authorities(scheme, live, err):
     top = f"workflows.{scheme.name}"
     declared = getattr(live, "authorities", dict)()
     routes = [e for e in scheme.edges if is_route(scheme, e)]
-    approvals = _approvals(scheme)
+    approvals, unrouted = _approvals(scheme), failure_asks(scheme)
     for id in sorted(id for id, node in scheme.nodes.items() if node.kind == "ask"):
         if id in approvals and declared.get(id) == DECISION:
             err(f"{top}.nodes.{id}", "kind", f"questions.authorities says {id!r} is a decision, but it is an approval: a gated action names it")
         mine = [e for e in routes if e.from_ == id]
         for e in mine if id in approvals else ():
             err(f"{top}.edges.{e.id}", "to", f"{id} is an approval: no role answers it")
-        if authority(scheme, id, declared) == DECISION and routes and not mine:
+        if authority(scheme, id, declared) == DECISION and routes and not mine and id not in unrouted:
             err(f"{top}.nodes.{id}", "kind", f"the decision ask {id} has no role_answers edge to the answering role")
 
 
@@ -687,6 +727,21 @@ def _check_role(scheme, live, node, path, err):
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 
 
+def _failures(scheme, err):
+    """A scheme that runs steps says what a failing one leads to: an interrupt reads `failures_in_row`. Such an interrupt of the phase `first`
+    is decided from the journal alone, so it reads no other fact of the task."""
+    top = f"workflows.{scheme.name}"
+    reading = [(i, set().union(*_named(expr))) for i in scheme.interrupts if (expr := _parsed(i.when)) is not None]
+    reading = [(i, read) for i, read in reading if "failures_in_row" in read]
+    if not reading and any(node.kind in RUNS for node in scheme.nodes.values()):
+        err(top, "interrupts", f"{scheme.name} runs steps and no interrupt reads failures_in_row: nothing says what a failing step leads to")
+    for i, read in reading:
+        other = sorted(read - JOURNAL_ALONE)
+        if i.phase == "first" and other:
+            err(f"{top}.interrupts.{i.id}", "when",
+                f"{i.id} is decided from the journal alone and reads beside failures_in_row what the journal does not tell: {', '.join(other)}")
+
+
 def check_semantic(scheme, live, host_supports=None):
     top = f"workflows.{scheme.name}"
     nodes, problems = scheme.nodes, []
@@ -715,13 +770,7 @@ def check_semantic(scheme, live, host_supports=None):
             err(path, "repeat", f"the command {id} needs repeat = \"safe\" or a done_when")
         if node.kind == "command":
             _command_words(node, path, err)
-        if node.kind == "ask":
-            mine = [e for e in scheme.edges if e.from_ == id]
-            if not any(not e.when for e in mine):
-                guards = [_parsed(e.when) for e in mine]
-                for option in node.options:
-                    if not any(g is not None and _covers(g, option) for g in guards):
-                        err(path, "options", f"the option {option!r} of {id} has no edge on result == {option!r} and there is no default")
+        _untaken(scheme, live, node, path, err)
         if node.on_limit in nodes and nodes[node.on_limit].kind == "ask":
             ask = nodes[node.on_limit]
             ends = any(e.from_ == ask.id and nodes.get(e.to) is not None and nodes[e.to].kind == "end" for e in scheme.edges)
@@ -763,6 +812,7 @@ def check_semantic(scheme, live, host_supports=None):
     _authorities(scheme, live, err)
     _routes(scheme, live, err)
     _published_unreviewed(scheme, live, err)
+    _failures(scheme, err)
 
     if host_supports is not None:
         for path, key, method in _host_methods(scheme):

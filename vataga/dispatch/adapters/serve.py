@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from vataga import shipped
@@ -28,9 +28,10 @@ from vataga.dispatch.adapters.door import Door
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import inherit_leases, renew_leases, return_expired, take_ready
+from vataga.dispatch.application import problems as problem_cases
 from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import after, order
-from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.engine import bridge, chat, daemon, findings, inbox, migrations, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
 from vataga.engine.adapters import github
@@ -91,10 +92,11 @@ def read_queue(engine, now):
         return found
 
     if take.mode(loaded, repository) == take.ORDER:
-        named, unresolved = take.named(loaded, repository, tracker)
+        repairs = findings.repair_tasks(engine)
+        named, unresolved = take.named(loaded, repository, tracker, repairs)
         entries = entries_of(named)
-        unnamed = take.not_named(loaded, repository, rows, members)
-        unresolved += take.without_tasks(loaded, repository, entries, members)
+        unnamed = take.not_named(loaded, repository, rows, members, repairs)
+        unresolved += take.without_tasks(loaded, repository, entries, members, repairs)
     else:
         entries, unnamed, unresolved = entries_of(rows), [], []
     tree = queue_tree.build(entries, members, None, now)
@@ -136,6 +138,7 @@ class Core:
                                                thread_name_prefix="core")
         self.workers = self.loaded.value("queue.parallel") + self.loaded.value("core.spare_threads")
         self.store, self.executor = None, None
+        self.repair_order = {}      # repository -> the tasks of a repair its last pass joined to the order the queue is read in
         self.intake = None          # the cache of what the sources showed (`vataga.intake`): a step reads it, a pass fills it
         self.reading = {}           # the read of what a step waits for, by repository, in flight
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
@@ -156,7 +159,7 @@ class Core:
         self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
         self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
-        self.repairs, self.stepped = daemon.RepairNotices(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
+        self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
 
@@ -245,10 +248,11 @@ class Core:
                     loaded = self.load(repository, self.machine_file)
                 except settings.SettingsError as error:
                     said, self.unloaded[repository] = self.unloaded.get(repository), str(error)
-                    daemon.tell_unloaded(repository, self.state, error, "core")
+                    daemon.tell_unloaded(repository, self.state, error, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                     raise
                 self.unloaded.pop(repository, None)
-                daemon.close_unloaded(repository, self.state, "core")
+                daemon.report_unrepairable(loaded, repository, self.log)
+                daemon.close_unloaded(repository, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
                 if hasattr(found, "intake"):        # a step reads the cache, a pass fills it
                     found.intake = self.intake
@@ -441,10 +445,12 @@ class Core:
                 items, titles, readied = future.result()
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
+                self.waits_for_sources(repository, now, error)
                 self.failed_pass.add(repository)
                 continue
             if self.intake is not None and (until := self.intake.retry_at.pop(repository, None)) is not None:
                 self.next_pass[repository] = self.busy_until[repository] = until       # a busy source: the pass comes again then
+            self.waits_for_sources(repository, now)
             if items is None:
                 self.ready_after_read(repository, readied, now)
                 continue
@@ -478,6 +484,7 @@ class Core:
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
         lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once."""
         def find(through):
+            self.repair_order[through.repository] = findings.repair_tasks(through)
             found = daemon.find(through, create=True, queue=read_queue(through, self.clock()))
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
@@ -502,16 +509,53 @@ class Core:
             del self.reading[repository]
             try:
                 self.ready_after_read(repository, future.result(), now)
+                self.waits_for_sources(repository, now)
             except Exception as error:
                 self.log(f"core: {repository}: the read failed: {error}")
+                self.waits_for_sources(repository, now, error)
         if self.intake is None:
             return
+        self.give_unread(now)
         for repository in sorted(self.pulled):
             engine = self.engine(repository)
             if engine is None or repository in self.reading or repository in self.passing or getattr(engine, "intake", None) is None:
                 continue
             if any(reference.partition("#")[0] == repository for key, reference in self.intake.store.wanted()):
                 self.reading[repository] = self.pool.submit(self.intake.read_waited, engine)
+
+    def waits_for_sources(self, repository, now, error=None):
+        """A pass or a read that met a service that does not answer (`error`, or an account its source refused) opens the problem for
+        the tasks that wait for its keys."""
+        engine = self.engine(repository)
+        if engine is None or self.intake is None:
+            return
+        failed, moment = run.service_error(error), datetime.fromtimestamp(now, timezone.utc)
+        for key, reference in self.intake.store.wanted():
+            if reference.partition("#")[0] != repository or key.port not in ("tracker", "host"):
+                continue
+            source = trackers.source_name(engine.loaded, repository, key.port)
+            if failed is None:
+                problems.busy_source(engine, self.intake, source, reference, moment)
+            elif getattr(failed, "source", "github") == source:
+                problems.failed_call(engine, failed, reference, moment)
+
+    def give_unread(self, now):
+        """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
+        while self.intake.unread:
+            reference, key, error = self.intake.unread.pop(0)
+            repository = reference.rpartition("#")[0]
+            engine = self.engine(repository) if repository in self.pulled else None
+            lease = self.store.lease(reference)
+            if engine is None or lease is not None and lease.executor.machine != self.machine:      # its holder has its journal
+                continue
+            try:
+                ref = refs.parse(engine.loaded, reference)
+            except ValueError as invalid:       # a workflow gone from the settings
+                self.log(f"core: {reference}: the failed read is given to no task: {invalid}")
+                continue
+            self.intake.store.drop_wanted(key, reference)      # the task asks again if its step still wants it
+            run.record_unread(engine, ref, Journal(repository, ref.name(), self.state), error)
+            events.record_event(self.store, "read", repository, reference, {}, now)
 
     # ---- the slots
 
@@ -566,7 +610,8 @@ class Core:
             return 3
 
     def sort_key(self, reference):
-        named = list(self.value("queue.order"))
+        named = events.with_repairs(list(self.value("queue.order")), [ref for found in list(self.repair_order.values()) for ref in found],
+                                    self.value("repairs.queue"))
         workflow_order = self.value("queue.workflow_order")
         try:
             workflow = refs.parse(self.loaded_of(reference.rpartition("#")[0]), reference).workflow
@@ -590,12 +635,17 @@ class Core:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None and self.may_start(repository)}
+        found = problems.open_problems(self.state)
         if self.remote:
-            self.dispatch_leased(free, now)
+            self.dispatch_leased(free, found, now)
             return
         on_hub = hub.is_hub(self.loaded)
         state = self.state if self.state is not None else state_root()
-        may = (lambda reference: hub.may_take(state, self.loaded, self.store, self.machine, reference)) if on_hub else None
+
+        def may(reference, taken):
+            return (problem_cases.may_ask(found, reference, {*self.flights, *taken})
+                    and (not on_hub or hub.may_take(state, self.loaded, self.store, self.machine, reference)))
+
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
         if on_hub:
             hub.raise_fences(self.state, self.loaded, taken, self.log)
@@ -603,13 +653,14 @@ class Core:
         for lease in taken:
             self.start_step(lease, now)
 
-    def dispatch_leased(self, free, now):
+    def dispatch_leased(self, free, found, now):
         """A runner steps the ready tasks whose lease it holds and that did not expire, then takes new ones from its hub into the slots left."""
         total = self.value("queue.parallel") - self.held_slots()
         for item in self.unheld_rank(self.store.ready(now)):
             lease = self.store.lease(item.reference)
             if (lease is None or lease.executor != self.executor or lease.until <= now or item.reference in self.flights
-                    or item.reference in self.unreported or total <= 0 or free.get(item.repository, 0) <= 0):
+                    or item.reference in self.unreported or total <= 0 or free.get(item.repository, 0) <= 0
+                    or not problem_cases.may_ask(found, item.reference, self.flights)):
                 continue
             with self.store.transaction() as tx:
                 tx.drop_ready(item.reference)
@@ -652,7 +703,7 @@ class Core:
             return
         self.unreported[lease.reference] = {"reference": lease.reference, "generation": list(lease.generation), "outcome": {
             "decision": decision, "result": outcome.result, "more": outcome.more, "retry_at": outcome.retry_at, "retry": outcome.retry,
-            "note": outcome.note, "running": running}}
+            "note": outcome.note, "running": running, "own_failure": outcome.own_failure}}
         self.send_reports()
 
     def send_reports(self):
@@ -745,6 +796,7 @@ class Core:
                 outcome = self.failed(flight, error, now)
             else:
                 outcome = self.count_refusal(flight, outcome)
+                problems.stepped(flight.engine, self.intake, reference, outcome, datetime.fromtimestamp(now, timezone.utc))
             self.stepped.append(flight.ref)
             self.log(f"core: {reference}: {run.render(outcome)}")
             entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
@@ -761,15 +813,19 @@ class Core:
             self.applied(flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
 
     def watch_repairs(self):
-        """The notices of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""
+        """The problems of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""
         engines = {repository: engine for repository in self.pulled if (engine := self.engine(repository)) is not None}
         if not (self.stepped or self.repairs.due(engines)):
             return
         stepped, self.stepped = self.stepped, []
         try:
-            self.repairs.sync(engines, stepped, self.state, "core")
-        except Exception as error:      # a notice that cannot be written must not stop the core
-            self.log(f"core: the notices of the waits for repair were not kept: {error}")
+            name = self.loaded.value("repairs.repository")
+            target = self.engine(name) if name in self.loaded.names("repositories") and settings.handed_over(self.loaded, name) else None
+            served = [repository for repository in self.loaded.names("repositories") if settings.handed_over(self.loaded, repository)]
+            self.repairs.sync(engines, served, stepped, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc), target,
+                              lambda text: self.log(text))
+        except Exception as error:      # a problem that cannot be written must not stop the core
+            self.log(f"core: the problems of the waits for repair were not kept: {error}")
 
     def failed(self, flight, error, now):
         """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a failure of a service is waited out
@@ -786,13 +842,15 @@ class Core:
         if found:
             entry, retry_at = found
             journal.append({**entry, "source": "core"})
+            problems.failed_call(flight.engine, run.service_error(error), flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
             return run.Outcome(Wait(entry["reason"]), None, repr(error), retry_at=retry_at)
+        problems.leave(self.state, flight.lease.reference, datetime.fromtimestamp(now, timezone.utc))
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
                         **({"engine": self.started_at} if self.started_at else {}),
-                        **({"place": place} if (place := daemon.error_place(error)) else {})})
+                        **run.place_fields(flight.engine, error)})
         if self.give_up(flight, journal, name, repr(error)):
-            return run.Outcome(Ask(name, {}), None, "gave up")
-        return run.Outcome(Step(name), None, repr(error))
+            return run.Outcome(Ask(name, {}), None, "gave up", own_failure=True)
+        return run.Outcome(Step(name), None, repr(error), own_failure=True)
 
     def count_refusal(self, flight, outcome):
         """A step that was refused or lost, or a `failed` result of a node tagged `retries`, is counted as `Daemon.settle` counts it."""
@@ -911,7 +969,7 @@ class Core:
             found = [str(reference) for reference in params.get("refs") or () if str(reference).rpartition("#")[0] == repository]
             scopes = [f"issue:{reference.rpartition('#')[2]}" for reference in found] + (["repo"] if params.get("repository") == repository else [])
             sources = [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")]
-            readers = record_hook(self.intake.store, sources, scopes)
+            readers = record_hook(self.intake.store, sources, scopes, repository=repository)
             known = {reference for reference, *_ in self.store.refs(repository)}
             woken = [reference for reference in dict.fromkeys([*found, *readers]) if reference in known]
             for reference in woken:
@@ -1098,7 +1156,7 @@ class Core:
     def notice_writes(self, engine):
         """One inbox notice in journal 0 per write open longer than `writes.notice_after`; that of a settled one is closed (`writes/held.py`)."""
         try:
-            held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock())
+            held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock(), problems.writes_count_from(engine))
         except (ledger.LedgerError, OSError) as error:
             self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
 

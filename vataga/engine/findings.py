@@ -23,8 +23,9 @@ from pathlib import Path
 from dataclasses import asdict, dataclass
 
 from ..findings import application as intake
+from ..findings.application import repair as repairs
 from ..ports.tracker import TrackerError
-from . import checks, refs, rounds, targets
+from . import checks, refs, rounds, take, targets
 from .journal import NOTICES, Journal
 
 UNVERIFIED = "unverified"
@@ -305,14 +306,15 @@ def reentered(engine, ref, journal, finding, source, issue, task, kept):
     return True
 
 
-def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False, by_owner=False, again=False):
+def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, place=None, workflow=None, engine_test=False, by_owner=False, again=False, repair=None):
     """`(Ref, entered)`: the finding's journal, made now (`entered`) or there already. The record is written once, under the journal's lock;
     `issue` is the number of the tracker issue it came from, `task` the task whose role's result held it (no part of the marker: the same finding
     seen from two tasks is one, and keeps the first). The record's entry keeps the finding's place (`place` when given, else the place of the location
     in the file at `seen_at`, else on the target of `workflow`, the task's when none) and the digest of the place on the target; `engine_test` marks the
     finding the engine enters for a test. A finding at the place of an open finding or of one with an open task is not entered, unless
     `by_owner`: the owner adds it himself. With `again` a journal whose last round ended, and was not stopped by the owner, gets a `restart` and the
-    record once more (`entered`): the finding is looked into again, whatever covers its place."""
+    record once more (`entered`): the finding is looked into again, whatever covers its place. `repair` is the key of the cause of a finding the
+    engine enters for its own failure, kept in the record's entry."""
     loaded, repository = engine.loaded, engine.repository
     name = workflow_of(loaded, repository, source)
     prefix = loaded.workflow_value(repository, name, "prefix") or ""
@@ -323,7 +325,8 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
     def kept():
         found, target = reading(engine, finding, seen_at, place, workflow)
         digest = intake.digest_of(found.file, target, found, patterns_for(engine, found.file))
-        return found, target, {"place": found.key(), "digest": digest, **({"engine_test": True} if engine_test else {})}
+        return found, target, {"place": found.key(), "digest": digest, **({"engine_test": True} if engine_test else {}),
+                               **({"repair": repair} if repair else {})}
 
     fresh = Journal(repository, ref.name(), engine.state).listed() == []
     keep = {}
@@ -336,6 +339,83 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
         return ref, reentered(engine, ref, journal, finding, source, issue, task, kept)
     entered = journal.append(record_entry(finding, source, issue, task, keep), only_new=True)
     return ref, entered is not None
+
+
+def looks_into_findings(engine, workflow):
+    """Whether `workflow` is one that works on findings."""
+    return engine.loaded.workflow_value(engine.repository, workflow, "works_on") == WORKS_ON
+
+
+def enter_repair(engine, key, location, commit, waits, looked, served):
+    """Enter the finding of the cause `key` in the repository of `engine` (`repairs.repository`), at `location`, the line of the engine that
+    raised, as `commit` of its code has it. `waits` names the waits for the cause a reader found in the repositories `looked`, of those
+    `served`: journal 0 keeps, for each repository, the waits a finding was entered for, so that one cause is entered once, whoever looks and
+    however often. With no wait, only those that ended are taken off (`location` is not read). ValueError when the repository runs no workflow
+    for findings."""
+    journal = Journal(engine.repository, NOTICES, engine.state)
+    new, changed = repairs.settle(recorded_waits(journal).get(key, {}), waits, looked, served)
+    if new:
+        enter(engine, make(location, *repairs.finding_of(key)), seen_at=commit, again=True, repair=key)
+    for repository, kept in changed.items():
+        journal.append({"repair_cause": key, "repository": repository, "waits": kept, "source": "engine"})
+
+
+def recorded_waits(journal):
+    """`{key: {repository: waits}}` as `journal` (journal 0) last recorded them."""
+    found = {}
+    for entry in journal.listed():
+        if "repair_cause" in entry:
+            found.setdefault(entry["repair_cause"], {})[entry["repository"]] = entry["waits"]
+    return found
+
+
+def waited_causes(engine):
+    """The keys of the causes journal 0 of `engine`'s repository still records a wait for."""
+    return [key for key, kept in recorded_waits(Journal(engine.repository, NOTICES, engine.state)).items() if any(kept.values())]
+
+
+def split_repair(engine, source, parts, loaded):
+    """Task `source` is being split into `parts`: each finding of a repair that holds it records them, so they stand where it stood.
+    Returns `repair_tasks` with them."""
+    if engine.repository == loaded.value("repairs.repository"):
+        for journal, entries in repair_journals(engine):
+            split = {"of": source, "parts": list(parts)}
+            if source in repair_numbers(entries) and not any(entry.get("repair_split") == split for entry in entries):
+                journal.append({"repair_split": split, "source": "engine"})
+    return repair_tasks(engine, loaded)
+
+
+def repair_journals(engine):
+    """`(journal, entries)` of each finding of a repair of `engine`'s repository, by the name of the journal."""
+    for name_of, name in sorted(Journal.all(engine.state)):
+        if name_of != engine.repository:
+            continue
+        journal = Journal(name_of, name, engine.state)
+        entries = journal.listed()
+        if any("finding" in entry and "repair" in entry for entry in entries):
+            yield journal, entries
+
+
+def repair_numbers(entries):
+    """The numbers of the tasks of a finding of a repair, the parts of each split one after it."""
+    numbers = list(tasks_of(entries))
+    for entry in entries:
+        split = entry.get("repair_split")
+        if split and split["of"] in numbers:
+            at = numbers.index(split["of"]) + 1
+            numbers[at:at] = [part for part in split["parts"] if part not in numbers]
+    return numbers
+
+
+def repair_tasks(engine, loaded=None):
+    """The tasks of the findings of a repair that join the order the queue of `engine`'s repository is read in: none unless it is
+    `repairs.repository`, takes by order and `repairs.queue` places them. Which of them are open the read of the queue says."""
+    loaded, repository = loaded or engine.loaded, engine.repository
+    if (repository != loaded.value("repairs.repository") or loaded.value("repairs.queue") == "none"
+            or take.mode(loaded, repository) != take.ORDER):
+        return []
+    numbers = dict.fromkeys(number for _, entries in repair_journals(engine) for number in repair_numbers(entries))
+    return [take.text_of(loaded, repository, number) for number in numbers]
 
 
 def of_command(engine, workflow, since):

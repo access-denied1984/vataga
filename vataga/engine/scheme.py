@@ -301,8 +301,6 @@ def parse(name, table):
             edges[f"{id}: next"] = Edge(f"{id}: next", id, target)
         elif node.passes is not None or node.role:
             edges[f"{id}: next"] = Edge(f"{id}: next", id, target, "passed()", 1000)
-            if not any(e.from_ == id and not e.when for e in edges.values()):
-                edges[f"{id}: else"] = Edge(f"{id}: else", id, "@owner", "", 1001)
         else:
             raise SchemeError("next needs passes, a role or a wait or xor node", path, "next")
     for id in nodes:

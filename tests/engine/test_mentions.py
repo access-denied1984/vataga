@@ -96,15 +96,15 @@ def test_a_deleted_mention_ends_its_entry(tmp_path):
     assert run.step(engine, ref).decision == End("task closed")
 
 
-def test_a_failed_read_changes_nothing(tmp_path):
+def test_a_failed_read_waits_and_is_recorded(tmp_path):
     world, agent, engine, ref = world_of(tmp_path)
     engine.tracker.found[ID] = mention()
     run.step(engine, ref)
     before = journal_of(engine, ref).read()
     engine.tracker.failing = True
-    with pytest.raises(Exception, match="read failed"):
-        run.step(engine, ref)
-    assert journal_of(engine, ref).read() == before
+    assert run.step(engine, ref).decision == Wait("facts cannot be read")
+    entries = journal_of(engine, ref).read()
+    assert entries[:-1] == before and entries[-1]["error"] == "facts"
 
 
 def test_seen_ends_the_reference(tmp_path):
@@ -138,7 +138,10 @@ def test_the_fingerprint_follows_the_edit_and_the_deletion(tmp_path):
 
 
 def test_a_role_added_before_inbox_entry_runs_by_settings_only(tmp_path):
-    world, agent, engine, ref = world_of(tmp_path, '[workflows.mention]\nstart = "worker"\n[workflows.mention.nodes.worker]\nkind = "role"\nrole = "worker"\nnext = "inbox entry"\n')
+    world, agent, engine, ref = world_of(tmp_path, '[workflows.mention]\nstart = "worker"\n[workflows.mention.nodes.worker]\nkind = "role"\nrole = "worker"\nnext = "inbox entry"\non_limit = "worker: round limit"\n'
+                                     '[workflows.mention.edges."worker: owner"]\nfrom = "worker"\nto = "@owner"\n'
+                                     '[workflows.mention.nodes."worker: round limit"]\nkind = "ask"\noptions = ["stop"]\n'
+                                     '[workflows.mention.edges."worker: round limit: stop"]\nfrom = "worker: round limit"\nto = "done"\nwhen = "result == \'stop\'"\n')
     engine.tracker.found[ID] = mention()
     assert label(run.step(engine, ref))[0] == "worker"
     prompt = agent.started[0]["prompt"]

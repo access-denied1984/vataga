@@ -25,13 +25,25 @@ kind = "role"
 role = "worker"
 passes = ["done"]
 next = "owner yes on merge"
+on_limit = "worker: round limit"
 
 [workflows.x.nodes."owner yes on merge"]
 kind = "ask"
 options = ["yes"]
 passes = ["yes"]
 next = "done"
-"""
+
+[workflows.x.nodes."worker: round limit"]
+kind = "ask"
+options = ["stop"]
+[workflows.x.edges."worker: round limit: stop"]
+from = "worker: round limit"
+to = "done"
+when = "result == 'stop'"
+[workflows.x.edges."worker: owner"]
+from = "worker"
+to = "@owner"
+""" + schemes.fails("x")
 
 
 class SharedGit(base.Git):

@@ -4,7 +4,7 @@ Feature: A forbidden word
 
   Rule: A role is told the words before it writes
 
-    @target @task-1431
+    @task-1431
     Scenario Outline: The roles of a public repository are told the words
       Given a public repository and a list with the word "acme"
       When the <role> of task 1 is started
@@ -15,7 +15,7 @@ Feature: A forbidden word
         | worker   |
         | reviewer |
 
-    @target @task-1431
+    @task-1431
     Scenario: A provider can be left out
       Given a public repository and a list with the word "acme"
       And the settings keep the words from the provider of the worker
@@ -24,7 +24,7 @@ Feature: A forbidden word
 
   Rule: What holds a forbidden word goes back to its role
 
-    @target @task-1431
+    @task-1431
     Scenario: The comment of a finding is written again
       Given a public repository and a list with the word "acme"
       And the role writes a comment that holds "acme" and then one that does not
@@ -33,14 +33,14 @@ Feature: A forbidden word
       And the inbox holds no question of the finding
       And the journal of the finding does not hold "acme"
 
-    @target @task-1431
+    @task-1431
     Scenario: No task is filed when a later one of the same answer holds the word
       Given a public repository and a list with the word "acme"
       And the role proposes 2 tasks, the second holds "acme", and then 2 that do not
       When the engine steps the finding until it ends
       Then 2 tasks were filed
 
-    @target @task-1431
+    @task-1431
     Scenario: A role that writes the word again and again is no endless loop
       Given a public repository and a list with the word "acme"
       And the role writes "acme" into every comment

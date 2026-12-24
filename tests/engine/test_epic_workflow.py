@@ -300,9 +300,10 @@ def test_a_tracker_read_failing_leaves_the_epic_with_no_decision(remote):
     remote.e()
     before = remote.entries()
     remote.w.fail_reads = True
-    with pytest.raises(Down):
-        remote.estep()
-    assert remote.entries() == before
+    _, outcome = remote.estep()
+    assert outcome.decision == Wait("facts cannot be read")
+    entries = remote.entries()
+    assert entries[:-1] == before and entries[-1]["error"] == "facts"
 
 
 def test_a_conflict_merging_the_target_into_the_epic_branch_is_a_question_retry_or_stop(remote):
@@ -583,7 +584,7 @@ def test_an_epic_closed_after_a_merge_nobody_vouched_for_still_asks(remote, monk
     remote.w.states[10] = "closed"
     for _ in range(2):
         decision = remote.estep()[1].decision
-        assert isinstance(decision, Ask) and decision.step == "merge"
+        assert isinstance(decision, Ask) and decision.step == f"merge: {result}"
     assert not [e for e in remote.entries() if "ended" in e]
 
 

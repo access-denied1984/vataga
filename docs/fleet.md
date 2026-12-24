@@ -41,6 +41,7 @@ run are not covered.
   or a text, runs the read for that operation and adds the result to the notice; the text is the evidence (the id of the
   review, comment, PR or issue the write made). Only a read that proves the outcome settles it, and the notice closes then.
   `seen` closes the notice alone: the operation stays open, and no second notice comes.
+  While the service of the write is down, the operation gets no notice, and its time counts from the service's answer.
 - To answer: the inbox (`POST /api/answer {qid, option?, text?}`), the bot (tap a button, or reply to the message with the
   text), or `vataga engine answer <repository>#0 recheck [text]`. With several notices open, the notice's id takes the place
   of `<repository>#0` (`vataga engine inbox` prints it).

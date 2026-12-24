@@ -368,7 +368,8 @@ def engine_toml(plan):
     if plan.own_workflow:
         from tests.engine import schemes
         lines.append(schemes.minimal(plan.own_workflow, start="merge")
-                     + f'[workflows."{plan.own_workflow}".nodes.merge]\nkind = "action"\ndo = "merge"\npasses = ["ok"]\nnext = "done"\n')
+                     + f'[workflows."{plan.own_workflow}".nodes.merge]\nkind = "action"\ndo = "merge"\npasses = ["ok"]\nnext = "done"\n'
+                     + f'[workflows."{plan.own_workflow}".edges."merge: owner"]\nfrom = "merge"\nto = "@owner"\n' + schemes.fails(plan.own_workflow))
     return "\n".join(lines) + "\n"
 
 

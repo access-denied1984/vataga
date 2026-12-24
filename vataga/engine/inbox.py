@@ -17,11 +17,11 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..questions import application as questions
 from ..questions.application import Option, Question
-from . import agents, api_json, epics, findings, pin, refs, run, settings
+from . import agents, api_json, epics, findings, holds, pin, providers, refs, run, settings
 from . import entries as entries_module
 from .per import PER
 from .rounds import begun, last_ended, stopped_round
@@ -30,11 +30,44 @@ from .journal import NOTICES, Journal, ReadOnly, state_root
 from .store import NOT_READ
 from .fleet import replica, roots
 from .writes import held as held_writes, ledger
+from . import problems as problem_store
 from .agent import FAILED
 from .scheme_flow import SchemeFlow
 
 
 SEEN = "seen"           # the answer to a notice that lists no options of its own
+PROBLEM = "problem"         # the qid of a problem: `problem:<key>@<since>`
+RELEASE = "release"         # of the problem of a held provider: its holds are let go
+
+
+def answer_problem(daemon, qid, option, text=None):
+    """`ANSWERERS["problem"]`: `seen` puts the row of the problem in the inbox away until it is a new problem; `release`, of a held
+    provider, lets go every hold of its account (`daemon.loaded`)."""
+    key, _, since = qid.partition(":")[2].rpartition("@")
+    since = datetime.fromisoformat(since)
+    if option == SEEN:
+        problem_store.seen(daemon.state, key, since, datetime.now(timezone.utc))
+    else:
+        _release(daemon, key, since, option)
+    daemon.inbox_changed = True
+
+
+def _release(daemon, key, since, option):
+    problem = next((one for one in problem_store.open_problems(daemon.state) if (one.key, one.since) == (key, since)), None)
+    if problem is None:
+        raise AnswerError("already answered")
+    loaded = daemon.loaded if option == RELEASE else None
+    if loaded is None or problem.kind == problem_store.SETTINGS or problem.name not in loaded.provider_names():
+        offered = _problem_item(daemon.state, problem).options
+        raise BadOption(f"{option!r} is not an option of the question (options: {', '.join(offered)})", offered)
+    account = providers.account_of(loaded, problem.name)
+    released = [holds.release(daemon.state, held) for held, provider in holds.providers_held(daemon.state).items()
+                if providers.account_of(loaded, provider) == account]
+    if not any(released):
+        raise AnswerError("already answered")
+
+
+ANSWERERS = {PROBLEM: answer_problem}      # qid prefix before ":" -> `(daemon, qid, option, text)`: a question no journal holds
 
 
 class AnswerError(Exception):
@@ -163,7 +196,7 @@ def open_ask(entries):
 
 def open_ask_of(entries, token="", kind=None):
     """The open ask of one token in a journal of notices (journal 0), else None: what `open_ask` is for the daemon's own notice, with the
-    notices of other tokens (a hold's, `hold:<key>`) beside it, neither hiding nor closing the other. A held write's and a stand's notice
+    notices of other tokens (a wait for the tracker's, `rules-wait:...`) beside it, neither hiding nor closing the other. A held write's and a stand's notice
     stand on their own, as for `open_ask`. The journals of references keep `open_ask`.
     With `kind`, when `token` has none: the open ask without a token whose `asked` starts with `kind` (an earlier release asked it)."""
     own = [entry for entry in entries if "write" not in entry and "stand" not in entry]
@@ -500,6 +533,35 @@ def _replica_items(state, engine_of, read, loaded=None):
     return items
 
 
+def answerer_of(qid):
+    """The function that answers `qid` when it is a question no journal holds (`ANSWERERS`), else None."""
+    prefix, colon, _ = qid.partition(":")
+    return ANSWERERS.get(prefix) if colon else None
+
+
+def problem_qid(problem):
+    return f"{PROBLEM}:{problem.key}@{problem.since.isoformat()}"
+
+
+def problem_items(state, place):
+    """The problems shown in `place`, each one row for all the repositories and tasks that wait for it."""
+    return [_problem_item(state, problem) for problem in problem_store.visible(state, place)]
+
+
+def _problem_item(state, problem):
+    since = f"since {problem.since.astimezone():%H:%M}"
+    if problem.kind == problem_store.SETTINGS:      # of one repository, which its row names; no task waits
+        repository, step, output = problem.name, "settings do not load", f"{problem.reason} ({since})"
+    else:
+        repository = problem.waiting[0].rpartition("#")[0] if problem.waiting else ""
+        waits = "1 task waits" if len(problem.waiting) == 1 else f"{len(problem.waiting)} tasks wait"
+        step = f"{problem.name}: {waits}"
+        output = "\n".join([f"{problem.reason} ({since})", *problem.waiting])
+    held = problem.kind != problem_store.SETTINGS and problem.name in holds.providers_held(state).values()
+    options = [RELEASE, SEEN] if held else [SEEN]
+    return Item(f"{repository}#{NOTICES}", NOTICES, problem.name, step, options, None, output, None, kind="notice", qid=problem_qid(problem))
+
+
 def listing(state, engine_of, read=None, loaded=None):
     """Every entry of the journals under `state`, then those of the replicas (`_replica_items`); `engine_of(repository)` is the repository's
     engine (None: skip it). `read(reference)` is the stored `Entry` of a reference: the facts and the PR are taken from it and the host is
@@ -540,7 +602,7 @@ def listing(state, engine_of, read=None, loaded=None):
             continue
         if run.runs_something(engine, ref):
             items += items_of(engine, ref, entries, read)
-    return items + _replica_items(state, engine_of, read, loaded)
+    return items + problem_items(state, "inbox") + _replica_items(state, engine_of, read, loaded)
 
 
 def _option_lines(item):
@@ -554,7 +616,7 @@ def render(items):
     asked = Counter(item.reference for item in items if item.qid and not item.machine)
     for item in items:
         # journal 0 has no page of its own: with several notices the command takes the id
-        target = item.qid if item.id == NOTICES and asked[item.reference] > 1 else item.reference
+        target = item.qid if answerer_of(item.qid) is answer_problem or item.id == NOTICES and asked[item.reference] > 1 else item.reference
         lines += [f"{item.reference}  {item.title}", *([f"  branch: {item.branch}"] if item.branch else []), f"  asked: {item.step}", *(_option_lines(item) if item.question else [f"  options: {', '.join(item.options) or 'none'}"]),
                   *([f"  not a question: {item.reason}"] if item.reason else []),
                   f"  pr: {item.pr or 'none'}", f"  last output: {item.output or 'none'}",
@@ -618,6 +680,8 @@ def refuse_remote(qid):
 
 def is_open(state, qid):
     """Whether `qid` is an open question in the journal that holds it: this machine's, or the replica of its machine."""
+    if answerer_of(qid):
+        return qid in {problem_qid(problem) for problem in problem_store.visible(state, "inbox") + problem_store.visible(state, "telegram")}
     try:
         machine, local = split_machine(qid)
     except ValueError:
@@ -824,6 +888,21 @@ def restart_task(engine, ref, keep_branch=False):
         if not restartable(engine, ref, entries):
             raise AnswerError("the task is not stopped: only a round that ended by the owner's stop can be started again")
         journal.append({"restart": True, "source": "owner", **({"keep_branch": True} if keep_branch else {})})
+    daemon.wake(engine.state, ref.text(), engine.loaded)
+
+
+def answer_task(engine, ref, option, text=None):
+    """The owner's answer to a task nothing is asked of, under its step lock: `retry` for one that waits for repair. The entry
+    `{retry: <step>}` is no result: it ends the count of failures and leaves the path of the round as it was, so the step is tried
+    at the next decision. `AnswerError` for anything else."""
+    from . import daemon        # the daemon imports this module
+    journal = journal_of(engine, ref)
+    with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+        entries = journal.read()
+        step = None if option != RETRY or open_asks(entries) else run.step_waited_for(engine, ref, entries)
+        if step is None:
+            raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
+        journal.append({RETRY: step, "source": "owner", **({"data": {"text": text}} if text else {})})
     daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
