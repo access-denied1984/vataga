@@ -140,6 +140,11 @@ def listed_rows(server):
     return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled, facts)
 
 
+def queue_trees(daemon_):
+    """The queue trees of `daemon_` (a fake one in a test may have none)."""
+    return daemon_.queue_trees() if hasattr(daemon_, "queue_trees") else getattr(daemon_, "trees", {})
+
+
 def read_rows(server):
     """`(pulled, facts, rows)`: the daemon's `task_rows`, with the tasks of the repositories the core pulls from the core's store, which the daemon
     has read nothing of. `pulled` is `{reference: dispatch.application.rows.Row}` of those (empty for a daemon that has none), `facts` the daemon's."""
@@ -267,7 +272,7 @@ def get_queue(server, query, headers, body):
     pulled, facts, tasks = read_rows(server)
     rows = with_holds(server.daemon, tasks, pulled, facts)
     engines = server.daemon.engines()
-    found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
+    found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, queue_trees(server.daemon)),
                            getattr(server.daemon, "repository_rows", list)())
     if query.get("view") == "page":
         del found["tasks"]
@@ -672,7 +677,7 @@ def put_queue(server, query, headers, body):
         return 400, {"error": "expected {order?: [ref] or rows?: [ref], mode?: str, parallel?: int} with at least one key"}
     if "rows" in given:
         server.daemon.reload()      # the names are rewritten from the order as the file has it now
-        given["order"] = take.moved(server.loaded, server.daemon.engines(), getattr(server.daemon, "trees", {}), given.pop("rows"))
+        given["order"] = take.moved(server.loaded, server.daemon.engines(), queue_trees(server.daemon), given.pop("rows"))
     try:
         machine_file.set_values(settings.engine_file(server.daemon.machine_file), given, server.loaded.value("api.edit_retries"))
     except machine_file.Busy:

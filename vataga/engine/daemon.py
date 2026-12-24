@@ -1237,6 +1237,11 @@ class Daemon:
         pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}      # the core reads those and keeps them
         return {**found, **{reference: entry for reference, entry in core_facts.load(self.state).items() if reference.rpartition("#")[0] in pulled}}
 
+    def queue_trees(self):
+        """`{repository: store.QueueTree}`: this daemon's trees, and those the core keeps of the repositories it reads."""
+        pulled = {name for name in self.served() if settings.pulled(self.loaded, name)}
+        return {**self.trees, **{repository: tree for repository, tree in core_facts.queues(self.state).items() if repository in pulled}}
+
     def epics_stored(self):
         """`{reference of an epic: store.EpicEntry}`: the snapshots of the epics, derived from the queue trees; an epic the tree does not hold
         (yet) keeps the entry the file had. Nothing is read."""
@@ -3082,7 +3087,7 @@ def task_rows(loaded, engines, state, facts, titles=None):
     every machine holds (`fleet.roots.selected`). The machine of the row is the one that holds the lease of the task
     (`dispatch.adapters.hub.holders`, one snapshot), else the one of that journal; "" for this machine."""
     found, epics = {}, {}
-    stored = store.load(state)
+    stored = core_facts.stored(state)
     from ..dispatch.adapters import hub as leasing       # which reads the engine
     leases = leasing.holders(state, loaded)
     journals = {}       # reference -> its journals, one per machine that holds one

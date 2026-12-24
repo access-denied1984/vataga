@@ -24,7 +24,26 @@ def load(state) -> dict:
 
 
 def save(state, references: dict) -> None:
-    store.save(state, store.Stored(references), path=path_of(state))
+    kept = store.load(state, path=path_of(state))
+    store.save(state, replace(kept, references=references), path=path_of(state))
+
+
+def stored(state) -> store.Stored:
+    """What a command with no process to ask lists from: the daemon's file, with the core's facts and queues over it."""
+    kept, core = store.load(state), store.load(state, path=path_of(state))
+    return replace(kept, references={**kept.references, **core.references}, queues={**kept.queues, **core.queues})
+
+
+def queues(state) -> dict:
+    """`{repository: store.QueueTree}`: the queues as the passes of the core last read them."""
+    return store.load(state, path=path_of(state)).queues
+
+
+def record_queue(state, repository: str, tree) -> None:
+    """Keep the queue a pass read: the API shows from it what is not in the order and what the order's names resolve to."""
+    with WRITING:
+        kept = store.load(state, path=path_of(state))
+        store.save(state, replace(kept, queues={**kept.queues, repository: tree}), path=path_of(state))
 
 
 def entry_of(engine, ref, found, now: float, before=None) -> store.Entry:

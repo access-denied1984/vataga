@@ -541,7 +541,10 @@ class Core:
         lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once."""
         def find(through):
             self.repair_order[through.repository] = findings.repair_tasks(through)
-            found = daemon.find(through, create=True, queue=read_queue(through, self.clock()))
+            queue = read_queue(through, self.clock())
+            if queue is not None:
+                self.keep_queue(through.repository, queue)
+            found = daemon.find(through, create=True, queue=queue)
             self.record_facts(through, {ref.text() for ref, _ in found})
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
@@ -551,6 +554,9 @@ class Core:
             return None, None, readied
         items, titles = found
         return items, titles, [*readied, *self.intake.git_pass(engine)]
+
+    def keep_queue(self, repository, queue):
+        facts.record_queue(self.state, repository, queue.tree)
 
     def record_facts(self, engine, listed):
         """The facts of the tasks the core knows that the pass did not list (closed, or taken from the queue), for the task list: no step reads

@@ -38,6 +38,7 @@ DUTIES = {
     "watch_rules_waits": (serve.Core, "watch_rules_waits"),
     "show_problems": (serve.Core, "show_problems"),
     "poll: save_facts": (facts, "record"),
+    "poll: read_queue": (facts, "record_queue"),
 }
 
 
@@ -64,8 +65,9 @@ def test_every_duty_of_the_loop_that_stays_is_done_by_the_core(tmp_path, monkeyp
         assert callable(real), duty
     core.start()
     core.work()
-    assert set(DUTIES) - done == {"poll: save_facts"}, "every duty but the one a finished pass does"
+    assert set(DUTIES) - done == {"poll: save_facts", "poll: read_queue"}, "every duty but those a finished pass does"
     core.record_facts(SimpleNamespace(repository="a"), set())
+    core.keep_queue("a", SimpleNamespace(tree=None))
     assert set(DUTIES) == done
 
 

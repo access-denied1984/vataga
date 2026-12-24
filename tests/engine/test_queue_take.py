@@ -1,5 +1,6 @@
 """`queue.take`: which cards make the queue: every card in the queue status, or only those `queue.order` names."""
 from vataga import shipped
+from vataga.dispatch.adapters import facts as core_facts
 import importlib.util
 import json
 import sys
@@ -120,7 +121,7 @@ def test_order_mode_unnamed_ready_card_not_started_and_listed(machine):
     machine.set(queue_toml("order", ["demo#1"]))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     tick(machine, found)
     assert machine.calls == [1]
@@ -203,13 +204,13 @@ def test_api_queue_shows_unresolved_names(machine):
     machine.tracker.add(4)
     machine.tracker.add(40, state="closed")
     machine.tracker.members[4] = [40]
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert queue_of(found)["unresolved"] == [{"ref": "demo#2", "reason": "closed"}, {"ref": "demo#3", "reason": "unknown"},
                                               {"ref": "demo#4", "reason": "no open task"}, {"ref": "nowhere#5", "reason": "unknown"}]
     lines = daemon.render_queue(found.loaded, [], queue_of(found))
     assert any("demo#3" in line and "unknown" in line for line in lines)
-    kept = store.load(machine.state).queues["demo"]     # a CLI without a daemon shows the same
+    kept = core_facts.stored(machine.state).queues["demo"]     # a CLI without a daemon shows the same
     assert ("demo#2", "closed") in kept.unresolved
 
 
