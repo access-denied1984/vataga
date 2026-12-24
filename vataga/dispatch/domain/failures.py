@@ -11,6 +11,7 @@ SERVICE_KINDS = ("limit", "unavailable", "auth")      # a run its provider refus
 RUN_CAUSES = (LOST, "too large", "no result", "client")      # a run that ended outside the model, the service's refusals aside
 FAILED_CAUSES = (ERROR, REFUSED)      # what `daemon.failures` bounds
 ALL_BUT_LOST = (ERROR, REFUSED, *(cause for cause in RUN_CAUSES if cause != LOST))      # `failures_in_row`
+FACTS = "facts"      # the step an `error` entry names when the facts of a task cannot be read; `{"read": FACTS}` ends its count
 NOT_A_RESULT = ("started", "asked", "ended", "aborted")
 CONFLICT_REGISTRY = 5      # the pin registry from which a conflict is no failure
 
@@ -59,6 +60,17 @@ def in_row(entries, step, causes, retries=lambda step: True):
         elif entry.get("read") == step or (_result(entry) and entry["step"] == step):
             break
     return found
+
+
+def unread(entries):
+    """Whether the last reads of the facts failed: no read has worked since, and the owner has not answered."""
+    return in_row(entries, FACTS, (ERROR,)) > 0
+
+
+def counts_unread(service, limited_until, refused_token):
+    """Whether a failed read of the facts is a failure of the task. A failure of a service is none: `service` is the reason an adapter gives
+    for one, `limited_until` says until when a source takes no requests, `refused_token` why a token was refused; each is None when not so."""
+    return service is None and limited_until is None and refused_token is None
 
 
 def last(entries, retries):
