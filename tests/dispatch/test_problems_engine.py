@@ -50,3 +50,9 @@ def test_a_task_of_a_repository_no_longer_served_is_dropped():
 
 def test_it_holds_back_no_call_of_a_task_that_waits_for_it():
     assert rules.may_ask([held()], "a#1", {"b#2"})
+
+
+def test_a_repeated_wait_keeps_its_start_and_task():
+    first = held(tasks=("a#1",))
+    again = held(first, tasks=("a#1",), looked=("a",), now=LATER)
+    assert (again.since, again.waiting) == (NOW, ("a#1",))

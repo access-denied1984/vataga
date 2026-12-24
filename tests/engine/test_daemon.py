@@ -3729,17 +3729,6 @@ def test_tasks_that_wait_for_repair_for_one_cause_are_one_problem(machine):
     assert list(repair_problems(machine)) == ["repair:stands down:refused"]
 
 
-def test_a_new_daemon_keeps_the_problem_of_a_task_that_already_waits(machine):
-    machine.tracker.add(1)
-    repairing(machine, {1: "push:refused"})
-    machine.journal(1).append({"repair": "push", "cause": "refused", "key": "push:refused", "source": "engine"})
-    machine.daemon().tick()
-    [first] = problems.open_problems(machine.state)
-    machine.time += 61
-    machine.daemon().tick()
-    assert problems.open_problems(machine.state)[0].since == first.since and repair_problems(machine) == {"repair:push:refused": (f"{REPOSITORY}#1",)}
-
-
 def test_the_notice_of_a_cause_an_earlier_engine_left_is_closed(machine):
     machine.journal(0).append({"asked": "waits for repair: k: x#1", "token": "repair:k", "tasks": ["x#1"], "options": {}, "head": None,
                                "reason": "r", "source": "daemon"})
