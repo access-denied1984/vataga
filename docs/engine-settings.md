@@ -123,7 +123,8 @@ daemon that finds another commit at its start (first install, a manual checkout,
 nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
 
 A chat turn in flight is a run like any other and is not waited for: the next daemon reads its reply, and the send gate covers
-only the start of the send (recording the turn's handle and starting its agent), not the turn itself. A step in flight is waited
+only the start of the send (recording the turn's handle, starting a managed provider's model, which may take up to its
+`start_timeout`, and starting its agent), not the turn itself. A step in flight is waited
 for at most `daemon.update_wait` seconds (shipped `120`, from the moment the code moved), then the daemon exits 75 with it cut
 off; a message that comes during the update stays queued for the next daemon, and when the update fails and there is no restart
 the running daemon sends it then. An agent or a command that outlives its step is not waited for either; the next daemon finds

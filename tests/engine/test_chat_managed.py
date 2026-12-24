@@ -24,7 +24,7 @@ def load(name, file):
 
 
 chats = load("engine_test_chat_fakes", "test_chat.py")
-hermes, TASK = chats.hermes, chats.TASK
+hermes = chats.hermes
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 URL = "http://127.0.0.1:9"
 DEAD = 2 ** 22 + 12345          # above the largest pid Linux gives
@@ -93,7 +93,7 @@ def configure(engine, **values):
 
 @pytest.fixture
 def managed(tmp_path, hermes, fake, monkeypatch):
-    """A task whose worker's session is recorded, on a provider that is managed from now on: `(engine, agent)`."""
+    """A chat with a claude session, on a provider that is managed from now on: `(engine, agent)`."""
     world, agent, engine = chats.start(tmp_path)
     agent = engine.agent = Led(world, {}, 0, agent.root, agent.log)
     engine.now = lambda: NOW
@@ -140,11 +140,12 @@ def test_chat_holds_starting_then_using(tmp_path, managed, fake):
     fake.during = lambda state, provider: seen.update(ensure=held(tmp_path))
     agent.at_start = lambda handle: seen.update(start=held(tmp_path))
     agent.during = lambda handle: seen.update(running=held(tmp_path), handle=handle)
+    agent.leader = os.getppid()             # alive, and not the pid of the process that waits for the turn
     send_turn(engine)
     handle = seen["handle"]
     assert seen["ensure"] == ([handle], {}) and seen["start"] == ([handle], {})
     starting, using = seen["running"]
-    assert starting == [] and list(using) == [handle] and using[handle]["pid"] == os.getpid() and using[handle]["since"]
+    assert starting == [] and list(using) == [handle] and using[handle]["pid"] == agent.leader and using[handle]["since"]
     assert held(tmp_path) == ([], {})
 
 
