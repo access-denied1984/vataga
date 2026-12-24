@@ -145,4 +145,4 @@ def test_a_rate_limit_graphql_answers_inside_a_200_carries_the_time(headers, err
 def test_a_graphql_error_that_is_no_rate_limit_carries_no_time():
     with pytest.raises(GitHubError) as raised:
         transport(Server((200, {"x-ratelimit-remaining": "9"}, {"errors": [{"type": "NOT_FOUND"}]}))).graphql("query", {})
-    assert raised.value.reason == "transient" and raised.value.rate_limited_until is None
+    assert raised.value.reason == "unknown" and raised.value.rate_limited_until is None

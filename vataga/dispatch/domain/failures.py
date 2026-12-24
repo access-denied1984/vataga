@@ -67,10 +67,10 @@ def unread(entries):
     return in_row(entries, FACTS, (ERROR,)) > 0
 
 
-def counts_unread(transient, limited_until, refused_token):
-    """Whether a failed read of the facts is a failure of the task. A failure of a service is none: `transient` names a failure that waiting
-    cures, `limited_until` says until when a source takes no requests, `refused_token` why a token was refused; each is None when not so."""
-    return transient is None and limited_until is None and refused_token is None
+def counts_unread(service, limited_until, refused_token):
+    """Whether a failed read of the facts is a failure of the task. A failure of a service is none: `service` is the reason an adapter gives
+    for one, `limited_until` says until when a source takes no requests, `refused_token` why a token was refused; each is None when not so."""
+    return service is None and limited_until is None and refused_token is None
 
 
 def last(entries, retries):

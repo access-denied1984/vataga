@@ -23,6 +23,11 @@ class Refused(Exception):
     rate_limited_until = 100.0
 
 
+class LoggedOut(Exception):
+    """A refused login of the code host."""
+    reason, write = "login", False
+
+
 def world_of(tmp_path, monkeypatch, error):
     """An engine whose tracker raises `error` for the task while `broken` is not empty."""
     _world, engine = build(tmp_path)
@@ -56,7 +61,7 @@ def test_the_third_failed_read_holds_the_task_and_a_good_read_after_an_hour_ends
     assert any(entry.get("step") == "take task" for entry in entries), entries
 
 
-@pytest.mark.parametrize("error", [Unanswered("502"), Refused("slow down")])
+@pytest.mark.parametrize("error", [Unanswered("502"), Refused("slow down"), LoggedOut("401")])
 def test_a_failure_of_a_service_is_not_counted(tmp_path, monkeypatch, error):
     engine, ref, _broken = world_of(tmp_path, monkeypatch, error)
     with pytest.raises(type(error)):
@@ -79,17 +84,31 @@ def test_a_replica_journal_is_not_written_and_the_error_of_the_read_is_kept(tmp_
     assert replica.read() == []
 
 
+def giving(engine, ref, monkeypatch, holder=None, dropped=None):
+    """A core of stubbed collaborators whose pass could not read what the task of `ref` waits for; `holder`: the machine with its lease."""
+    monkeypatch.setattr(serve.events, "record_event", lambda *args: None)
+    lease = SimpleNamespace(executor=SimpleNamespace(machine=holder)) if holder else None
+    intake = SimpleNamespace(unread=[(ref.text(), object(), LookupError("404"))],
+                             store=SimpleNamespace(drop_wanted=([] if dropped is None else dropped).append))
+    return SimpleNamespace(intake=intake, pulled={ref.repository}, engine=lambda repository: engine, state=engine.state,
+                           store=SimpleNamespace(lease=lambda reference: lease), machine="alpha")
+
+
 def test_the_failed_read_the_core_gives_to_a_task_not_begun_leaves_the_workflow_first(tmp_path, monkeypatch):
     engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
-    monkeypatch.setattr(serve.events, "record_event", lambda *args: None)
-    dropped, key = [], object()
-    core = SimpleNamespace(intake=SimpleNamespace(unread=[(ref.text(), key, LookupError("404"))], store=SimpleNamespace(drop_wanted=dropped.append)),
-                           pulled={ref.repository},
-                           engine=lambda repository: engine, state=engine.state, store=None)
+    dropped = []
+    core = giving(engine, ref, monkeypatch, dropped=dropped)
     serve.Core.give_unread(core, 0.0)
     entries = entries_of(engine)
     assert refs.recorded(entries) == ref.workflow and failures.unread(entries), entries
-    assert dropped == [key]
+    assert len(dropped) == 1
+
+
+def test_a_hub_writes_no_failed_read_of_a_task_another_machine_holds(tmp_path, monkeypatch):
+    engine, ref, _broken = world_of(tmp_path, monkeypatch, LookupError("404"))
+    core = giving(engine, ref, monkeypatch, holder="beta")
+    serve.Core.give_unread(core, 0.0)
+    assert entries_of(engine) == []
 
 
 def polling(error, woken=None):

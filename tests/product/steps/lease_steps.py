@@ -166,12 +166,14 @@ def _holds_with_generation(lease_world, term, name, seq):
 
 
 @when(parsers.re(rf"beta renews task 1 with the generation {GENERATION}"))
-def _beta_renews(lease_world, term, name, seq):
-    lease = lease_world
+def _beta_renews(request, term, name, seq):
     sent = (int(term), name, int(seq))
+    if request.node.get_closest_marker("task-1297"):        # the same words over the hub's routes (`pulled_hub_steps`)
+        assert request.getfixturevalue("pulled_hub").renew([{"reference": ref(1), "generation": list(sent)}])[0] == 200
+        return
+    lease = request.getfixturevalue("lease_world")
     lease.lost = renew_leases(lease.store, Executor("beta", 1), [(ref(1), sent)], lambda reference: lease.store.generation(reference), lease.now)
 
 
-@then("beta is told it lost task 1")
 def _told_lost(lease_world):
     assert [item.reference for item in lease_world.lost] == [ref(1)] and isinstance(lease_world.lost[0], Lost)

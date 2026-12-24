@@ -53,6 +53,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures
 from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
@@ -324,13 +325,25 @@ def epic_members(ctx):
     return epics.members_in(ctx.engine, ctx.branch, entry["head"], ctx.local()) if entry and entry.get("head") else ()
 
 
+def service_error(error):
+    """The error of `error` (itself, or what it was raised from) that says a service failed, else None. An action raises such a failure and
+    never makes a result of it: the step waits, and its next try goes on after what was written."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "reason", None) in SERVICE_REASONS and hasattr(error, "write"):
+            return error
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def run_members(ctx, node):
     return write_members(ctx, ctx.args["what"])
 
 
 def write_members(ctx, what):
-    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that failed make the result `partial` (written again at the
-    next step: a task already as wanted is skipped)."""
+    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that were refused make the result `partial` (written again at
+    the next step: a task already as wanted is skipped), a failure of the service is raised (`service_error`)."""
     failed = []
     for number in epic_members(ctx):
         try:
@@ -351,6 +364,8 @@ def write_members(ctx, what):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": number, "reason": str(error)})
     return Done("partial", {"failed": failed}, note=f"{len(failed)} of the epic's tasks were not written") if failed else Done("ok")
 
@@ -375,8 +390,9 @@ def split_with_sizes(ctx, tasks):
 
 
 def run_split(ctx, node):
-    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
-    again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
+    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that were refused make the result `partial` (written
+    again at the next step: what is already as wanted is skipped), a failure of the service is raised (`service_error`), and the split task stays open
+    until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
         return Aborted("the split lists no tasks: data.tasks of the role's verdict is empty")
@@ -395,6 +411,8 @@ def run_split(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
 
     for number, blocker in edges:
@@ -492,8 +510,8 @@ def run_add_tasks(ctx, node):
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
     `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
-    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what failed
-    makes the result `partial`. A retry sets no status on a task that is closed, taken or done."""
+    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
+    makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
     role, event = ctx.args.get("from"), ctx.args.get("status", PART_QUEUED)
     if not role:
         return Aborted("add tasks: the node's args name no role in `from`")
@@ -540,7 +558,9 @@ def run_add_tasks(ctx, node):
             closed = ctx.tracker.task(origin).state == "closed"
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
-        except Exception:      # unread: write the blocker and read it back below
+        except Exception as error:      # unread: write the blocker and read it back below
+            if service_error(error):
+                raise
             closed = False
         blocker, blocker_written = origin, closed
     attached = None if parent is None else str(parent)
@@ -579,6 +599,8 @@ def run_add_tasks(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
     if failed:
         return Done("partial", {"tasks": tasks, "failed": failed}, note=f"{len(failed)} of the findings' tasks were not written")
@@ -1373,13 +1395,16 @@ def lost_run(ctx, step, handle, why, stop):
 
 def host_failures(ctx, head):
     """The `data` of checks the code host calls failed: what failed there, which the worker's history tells it. A host that has no
-    `failed_checks` (not a method of the port: only GitHub's has it) or cannot be read now still gives a reason: the result stands."""
+    `failed_checks` (not a method of the port: only GitHub's has it) or refuses the read still gives a reason: the result stands. A failure of
+    the service is raised (`service_error`)."""
     read = getattr(ctx.host, "failed_checks", None)
     if read is None:
         return {"reason": f"the checks of {head} failed on the code host"}
     try:
         return {"failed": read(head)}
     except Exception as error:
+        if service_error(error):
+            raise
         return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
 
 
@@ -3639,17 +3664,6 @@ def read(engine, ref, entries=None):
     return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
 
 
-def transient_reason(error):
-    """`rate_limited` or `transient` when `error` (or what it was raised from) is a GitHub failure that waiting cures, else None."""
-    seen = set()
-    while error is not None and id(error) not in seen:
-        seen.add(id(error))
-        if getattr(error, "reason", None) in ("rate_limited", "transient") and hasattr(error, "write"):
-            return error.reason
-        error = error.__cause__ or error.__context__
-    return None
-
-
 def error_place(error):
     """`<type>:<module>.<function>` of where the engine met `error`: its innermost frame outside the adapters (else every failed git command
     would be one place), else its innermost one; "" when no frame is the engine's."""
@@ -3663,7 +3677,8 @@ def error_place(error):
 def counts_unread(error):
     """Whether a read of the facts that raised `error` is a failure of the task (`failures.counts_unread`)."""
     from . import machine_check      # it imports modules that import this one
-    return failures.counts_unread(transient_reason(error), getattr(error, "rate_limited_until", None), machine_check.token_cause(error))
+    found = service_error(error)
+    return failures.counts_unread(found and found.reason, getattr(error, "rate_limited_until", None), machine_check.token_cause(error))
 
 
 def first_entry(ref):

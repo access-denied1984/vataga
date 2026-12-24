@@ -24,7 +24,7 @@ def clock_of(moment: float) -> str:
 
 def rows(store, repository: str, now: float, machine: str = "") -> list[Row]:
     """A row for each task of `repository` the store holds whose round has not ended, or that is ready or leased. The hold of a task: its hung step,
-    else the lease another machine than `machine` holds, else its readiness when no executor has taken it yet (a task due later has none)."""
+    else the lease another machine than `machine` holds, else its readiness when no executor has taken it yet (a task due later has none): why no machine could run it, else no free slot."""
     prefix = f"{repository}#"
     ready = {item.reference: item for item in store.ready() if item.reference.startswith(prefix)}
     leases = {lease.reference: lease for lease in store.leases() if lease.reference.startswith(prefix)}
@@ -34,17 +34,18 @@ def rows(store, repository: str, now: float, machine: str = "") -> list[Row]:
         if found == repository and body.get("title"):
             titles[reference] = body["title"]
     live = {reference for reference, _repository, _workflow, ended in store.refs(repository) if not ended}
-    return [row_of(reference, ready.get(reference), leases.get(reference), hung.get(reference), titles.get(reference, ""), now, machine)
+    return [row_of(reference, ready.get(reference), leases.get(reference), hung.get(reference), titles.get(reference, ""), now, machine,
+                   store.meta(f"wait:{reference}") or "")
             for reference in sorted(live | ready.keys() | leases.keys())]
 
 
-def row_of(reference: str, ready, lease, hung, title: str, now: float, machine: str) -> Row:
+def row_of(reference: str, ready, lease, hung, title: str, now: float, machine: str, waits: str = "") -> Row:
     if hung is not None:
         hold = f"step {hung[0]} hung since {clock_of(hung[1])}"
     elif lease is not None and lease.executor.machine != machine:
         hold = f"leased to {lease.executor.machine} until {clock_of(lease.until)}"
     elif ready is not None and lease is None and ready.due <= now:
-        hold = f"ready since {clock_of(ready.since)}: no free slot"
+        hold = waits or f"ready since {clock_of(ready.since)}: no free slot"
     else:
         hold = ""
     return Row(reference, hold, ready.since if ready is not None else None, lease, title)

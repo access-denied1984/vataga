@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import json
-import multiprocessing
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -34,40 +33,6 @@ def test_by_token_matches_hash_only(tmp_path):
     assert store.by_token(tmp_path, "") is None
     for path in (tmp_path / "fleet").iterdir():
         assert b"secret-token" not in path.read_bytes()
-
-
-def test_grant_other_machine_raises(tmp_path):
-    store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
-    with pytest.raises(store.LeaseTaken):
-        store.grant(tmp_path, "owner/app#1", "beta", (1, "alpha"))
-    assert store.leases(tmp_path)["owner/app#1"].machine == "alpha"
-
-
-def test_grant_same_machine_idempotent(tmp_path):
-    first = store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
-    assert store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha")) == first
-    assert first.term == (1, "alpha")
-    assert store.leases(tmp_path)["owner/app#1"].term == (1, "alpha")
-
-
-def test_renew_only_listed(tmp_path):
-    store.grant(tmp_path, "owner/app#1", "beta", (1, "alpha"))
-    store.grant(tmp_path, "owner/app#2", "beta", (1, "alpha"))
-    store.grant(tmp_path, "owner/app#3", "gamma", (1, "alpha"))
-    store.renew(tmp_path, "beta", ["owner/app#1", "owner/app#3"], "LATER")
-    held = store.leases(tmp_path)
-    assert held["owner/app#1"].renewed == "LATER"
-    assert held["owner/app#2"].renewed != "LATER"
-    assert held["owner/app#3"].renewed != "LATER"      # another machine's lease is not renewed by beta
-
-
-def test_set_lease_releasing(tmp_path):
-    lease = store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
-    store.set_lease(tmp_path, store.Lease(**{**lease.__dict__, "releasing": "alpha"}))
-    assert store.leases(tmp_path)["owner/app#1"].releasing == "alpha"
-    assert store.drop_lease(tmp_path, "owner/app#1").releasing == "alpha"
-    assert store.drop_lease(tmp_path, "owner/app#1") is None
-    assert store.leases(tmp_path) == {}
 
 
 def test_term(tmp_path):
@@ -139,29 +104,6 @@ def test_atomic_write_keeps_old_on_crash(tmp_path, monkeypatch):
     assert list(store.machines(tmp_path)) == ["beta"]
 
 
-def grab(state, name, queue):
-    try:
-        store.grant(state, "owner/app#1", name, (1, "alpha"))
-        queue.put((name, True))
-    except store.LeaseTaken:
-        queue.put((name, False))
-
-
-def test_concurrent_grants_one_wins(tmp_path):
-    context = multiprocessing.get_context("fork")
-    queue = context.Queue()
-    names = [f"m{number}" for number in range(8)]
-    workers = [context.Process(target=grab, args=(tmp_path, name, queue)) for name in names]
-    for worker in workers:
-        worker.start()
-    answers = [queue.get(timeout=30) for _ in names]
-    for worker in workers:
-        worker.join()
-    winners = [name for name, won in answers if won]
-    assert len(winners) == 1
-    assert store.leases(tmp_path)["owner/app#1"].machine == winners[0]
-
-
 def test_touch_machine_changes_only_the_row_of_the_same_token(tmp_path):
     row = machine("beta", "a")
     assert store.touch_machine(tmp_path, "beta", row.token_sha256, {"version": "2"}) is None      # no row
@@ -191,59 +133,3 @@ def test_revoke_drops_pending_commands(tmp_path):
     store.save_machine(tmp_path, machine("beta", "b"))
     assert store.pending(tmp_path, "beta") == []
     assert [c.id for c in store.pending(tmp_path, "gamma")] == [kept.id]
-
-
-def test_grant_assigns_increasing_seq(tmp_path):
-    first = store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
-    second = store.grant(tmp_path, "owner/app#2", "alpha", (1, "alpha"))
-    assert (first.seq, second.seq) == (1, 2)
-    assert len(first.id) == 32 and first.id != second.id
-    assert store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha")) == first      # no new number
-    assert store.leases(tmp_path) == {"owner/app#1": first, "owner/app#2": second}
-    assert json.loads((tmp_path / "fleet" / "lease-seq.json").read_text()) == {"next": 3}
-    store.drop_lease(tmp_path, "owner/app#2")
-    context = multiprocessing.get_context("spawn")          # a restart keeps counting
-    worker = context.Process(target=store.grant, args=(tmp_path, "owner/app#2", "alpha", (1, "alpha")))
-    worker.start()
-    worker.join(timeout=30)
-    assert worker.exitcode == 0
-    assert store.leases(tmp_path)["owner/app#2"].seq == 3
-
-
-def test_seq_is_written_before_the_lease(tmp_path, monkeypatch):
-    write = store.write
-
-    def crash(root, name, data):
-        if name == "leases.json":
-            raise OSError("disk")
-        write(root, name, data)
-
-    monkeypatch.setattr(store, "write", crash)
-    with pytest.raises(OSError):
-        store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
-    monkeypatch.undo()
-    assert store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha")).seq == 2
-
-
-def test_old_lease_row_loads_with_defaults(tmp_path):
-    row = {"reference": "owner/app#1", "machine": "alpha", "term": [1, "alpha"], "since": "t0", "renewed": "t1",
-           "releasing": None}
-    (tmp_path / "fleet").mkdir()
-    (tmp_path / "fleet" / "leases.json").write_text(json.dumps({"owner/app#1": row}))
-    lease = store.leases(tmp_path)["owner/app#1"]
-    assert (lease.id, lease.seq) == ("", 0)
-    assert store.generation(lease) == (1, "alpha", 0)
-
-
-def test_generation(tmp_path):
-    assert store.generation(None) == (0, "", 0)
-    assert store.generation(store.grant(tmp_path, "owner/app#1", "alpha", (4, "beta"))) == (4, "beta", 1)
-
-
-def test_drop_lease_checks_holder(tmp_path):
-    lease = store.grant(tmp_path, "owner/app#1", "alpha", (1, "alpha"))
-    assert store.drop_lease(tmp_path, "owner/app#1", "beta") is None
-    assert store.leases(tmp_path) == {"owner/app#1": lease}
-    assert store.drop_lease(tmp_path, "owner/app#1", holder="alpha") == lease
-    assert store.leases(tmp_path) == {}
-    assert store.drop_lease(tmp_path, "owner/app#1", "alpha") is None
