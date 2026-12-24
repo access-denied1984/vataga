@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.dispatch.application import problems as cases
-from vataga.engine import problems
+from vataga.dispatch.domain import problems as rules
+from vataga import cli, shipped
+from vataga.engine import holds, inbox, problems, settings
+from vataga.engine.journal import state_root
 from vataga.engine.decisions import Wait
 from vataga.engine.run import Outcome
 
@@ -694,3 +697,203 @@ def test_a_runner_steps_one_of_its_held_tasks_that_wait_for_a_service(tmp_path):
 
     assert sorted(started) == ["demo#1", "demo#3"]
     store.close()
+
+
+# ---- held providers
+
+def hold_of(kind="limit", seconds=0, streak=1, reason="HTTP 429"):
+    return SimpleNamespace(kind=kind, reason=reason, at=at(seconds), streak=streak)
+
+
+def of_holds(waits, **holds):
+    return rules.held_providers(waits, {model.replace("_", ":"): hold for model, hold in holds.items()}.get, lambda provider: provider)
+
+
+def test_the_tasks_whose_closed_models_are_all_held_wait_for_each_of_their_providers():
+    found = of_holds([("sp-1", ["nous:solar", "laptop:qwen"]), ("sp-2", ["nous:solar"])], nous_solar=hold_of(), laptop_qwen=hold_of())
+
+    assert {provider: refs for provider, (_, _, refs) in found.items()} == {"nous": ("sp-1", "sp-2"), "laptop": ("sp-1",)}
+
+
+def test_a_task_with_one_model_no_longer_held_waits_for_no_provider():
+    assert of_holds([("sp-1", ["nous:solar", "laptop:qwen"])], nous_solar=hold_of()) == {}
+
+
+def test_a_task_with_no_held_model_waits_for_no_provider():
+    assert of_holds([("sp-1", [])]) == {}
+
+
+def test_a_provider_whose_run_succeeded_since_the_hold_has_no_problem():
+    found = of_holds([("sp-1", ["nous:solar", "laptop:qwen"])], nous_solar=hold_of(streak=0), laptop_qwen=hold_of())
+
+    assert list(found) == ["laptop"]
+
+
+def test_a_refused_login_is_the_reason_before_an_earlier_limit():
+    found = of_holds([("sp-1", ["nous:solar", "nous:hermes"])], nous_solar=hold_of(), nous_hermes=hold_of("auth", 5, reason="401"))
+
+    assert found["nous"][1] == "the login is refused: 401"
+
+
+@pytest.mark.parametrize("kind, reason", [("limit", "rate limited: HTTP 429"), ("unavailable", "does not answer: HTTP 429")])
+def test_the_reason_says_what_the_hold_is_for(kind, reason):
+    assert of_holds([("sp-1", ["nous:solar"])], nous_solar=hold_of(kind))["nous"][1] == reason
+
+
+def test_two_providers_of_one_account_are_one_problem():
+    holds = {"nous:solar": hold_of(), "backup:qwen": hold_of("unavailable", 5)}
+
+    found = rules.held_providers([("sp-1", ["nous:solar", "backup:qwen"])], holds.get, lambda provider: "me")
+
+    assert found == {"me": ("nous", "rate limited: HTTP 429", ("sp-1",))}
+
+
+def held(state, found, seconds=0, ours=("service:nous",)):
+    return cases.held(problems.File(state), found, set(ours), at(seconds))
+
+
+def test_a_held_provider_is_one_problem_with_the_tasks_that_wait_now(tmp_path):
+    assert held(tmp_path, {"service:nous": ("nous", "rate limited", ("a#1", "b#2"), 600)})
+    assert held(tmp_path, {"service:nous": ("nous", "rate limited", ("b#2",), 600)}, 5)
+
+    [found] = problems.open_problems(tmp_path)
+
+    assert (found.kind, found.name, found.waiting, found.since) == ("service", "nous", ("b#2",), NOON)
+
+
+def test_the_problem_of_a_provider_nobody_waits_for_is_answered_and_no_other(tmp_path):
+    held(tmp_path, {"service:nous": ("nous", "rate limited", ("a#1",), 600)})
+    wait(tmp_path, "a#1")
+
+    assert held(tmp_path, {}, 10)
+    assert not held(tmp_path, {}, 20)
+
+    assert [found.key for found in problems.open_problems(tmp_path)] == [GITHUB]
+
+
+def test_a_step_that_gets_through_does_not_answer_a_kept_problem(tmp_path):
+    wait(tmp_path, "sp-1", key="service:nous")
+    wait(tmp_path, "sp-1")
+
+    problems.passed(tmp_path, "sp-1", at(10), keep={"service:nous"})
+
+    assert [found.key for found in problems.open_problems(tmp_path)] == ["service:nous"]
+
+
+def loaded_with(tmp_path, text=""):
+    (tmp_path / "engine.toml").write_text(text)
+    return settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
+NOUS = '[providers.nous]\nkind = "api_key"\nbudget = 10\nspent = 0\n'
+
+
+def test_a_provider_is_shown_and_settles_as_the_default_source_unless_it_says_otherwise(tmp_path):
+    assert loaded_with(tmp_path, NOUS).provider_problem_value("nous", "settle") == 600
+    own = loaded_with(tmp_path, NOUS + "show = { queue = 0 }\nsettle = 5\n")
+    assert (own.provider_problem_value("nous", "show"), own.provider_problem_value("nous", "settle")) == ({"queue": 0}, 5)
+
+
+@pytest.mark.parametrize("line", ["show = { mail = 0 }", "show_login = { inbox = -1 }"])
+def test_a_place_or_a_time_of_a_provider_that_is_none_stops_the_load(tmp_path, line):
+    with pytest.raises(settings.SettingsError, match=r"providers\.nous\.show"):
+        loaded_with(tmp_path, NOUS + line + "\n")
+
+
+@pytest.mark.parametrize("reason, shown", [("rate limited: 429", []), ("the login is refused: 401", ["nous"])])
+def test_the_problem_of_a_provider_is_shown_by_its_own_table(tmp_path, reason, shown):
+    wait(tmp_path, "sp-1", key="service:nous", reason=reason)
+    problems.answered(tmp_path, "service:nous", at(1))
+    problems.wait(tmp_path, "service:nous", "service", "nous", reason, "sp-1", at(2), 600)
+
+    problems.show_by(tmp_path, loaded_with(tmp_path, NOUS), at(3))
+
+    assert [found.name for found in problems.visible(tmp_path, "inbox")] == shown
+
+
+# ---- the release of a hold from the row of its problem
+
+SHARED = NOUS + 'account = "me"\n[providers.backup]\nkind = "api_key"\nbudget = 10\nspent = 0\naccount = "me"\n' \
+    + '[providers.laptop]\nkind = "api_key"\nbudget = 10\nspent = 0\n'
+
+
+def hold_models(state, loaded, *models):
+    for model in models:
+        holds.hold(state, loaded, model, {"kind": "auth", "scope": "model" if ":" in model else "provider", "detail": "401"}, "h", NOON)
+
+
+def wait_for_nous(state, key):
+    problems.wait(state, key, "service", "nous", "the login is refused", "sp-1", NOON, 600)
+
+
+def refused_login(tmp_path):
+    """The problem of the account `me`, its two providers held, and a hold of another account beside it; the daemon to answer through."""
+    loaded = loaded_with(tmp_path, SHARED)
+    hold_models(tmp_path, loaded, "nous:solar", "backup", "laptop")
+    wait_for_nous(tmp_path, "service:me")
+    daemon = SimpleNamespace(state=tmp_path, loaded=loaded, inbox_changed=False)
+    [found] = problems.open_problems(tmp_path)
+    return daemon, inbox.problem_qid(found)
+
+
+def held_keys(state):
+    return [one.key for one in holds.all_holds(state, NOON)]
+
+
+def test_the_row_of_a_held_provider_offers_release_and_of_another_service_only_seen(tmp_path):
+    loaded = loaded_with(tmp_path, NOUS)
+    hold_models(tmp_path, loaded, "nous:solar")
+    for key, name in (("service:nous", "nous"), (GITHUB, "github")):
+        problems.wait(tmp_path, key, "service", name, "the login is refused", "demo#1", NOON, 600)
+    problems.show(tmp_path, lambda problem: {"inbox": 0}, NOON)
+
+    rows = {row.title: row.options for row in inbox.problem_items(tmp_path, "inbox")}
+
+    assert rows == {"nous": ["release", "seen"], "github": ["seen"]}
+
+
+def test_release_lets_go_the_holds_of_every_provider_of_the_account(tmp_path):
+    daemon, qid = refused_login(tmp_path)
+
+    inbox.answerer_of(qid)(daemon, qid, "release", None)
+
+    assert held_keys(tmp_path) == ["laptop"] and daemon.inbox_changed
+    problems.held_providers(tmp_path, daemon.loaded, [("sp-1", ["nous:solar"])], lambda model: holds.held(tmp_path, model, NOON), at(5))
+    assert problems.open_problems(tmp_path) == []
+
+
+def test_release_of_an_earlier_problem_keeps_the_holds(tmp_path):
+    daemon, qid = refused_login(tmp_path)
+    problems.answered(tmp_path, "service:me", at(1))
+    problems.wait(tmp_path, "service:me", "service", "nous", "rate limited", "sp-1", at(1000), 600)
+
+    with pytest.raises(inbox.AnswerError, match="already answered"):
+        inbox.answer_problem(daemon, qid, "release")
+
+    assert held_keys(tmp_path) == ["backup", "laptop", "nous:solar"]
+
+
+def test_release_is_no_option_of_a_problem_with_no_hold(tmp_path):
+    wait(tmp_path, "sp-1")
+    [found] = problems.open_problems(tmp_path)
+    daemon = SimpleNamespace(state=tmp_path, loaded=loaded_with(tmp_path, NOUS), inbox_changed=False)
+
+    with pytest.raises(inbox.BadOption) as refused:
+        inbox.answer_problem(daemon, inbox.problem_qid(found), "release")
+
+    assert refused.value.options == ["seen"]
+
+
+def test_the_command_releases_the_holds_of_a_problem(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    state = state_root()
+    loaded = loaded_with(tmp_path, NOUS)
+    hold_models(state, loaded, "nous:solar")
+    wait_for_nous(state, "service:nous")
+    [found] = problems.open_problems(state)
+
+    code = cli.run_engine_answer(SimpleNamespace(reference=inbox.problem_qid(found), config=tmp_path / "machine.toml",
+                                                 option="release", text=None, words=None))
+
+    assert code == 0, capsys.readouterr().err
+    assert held_keys(state) == []

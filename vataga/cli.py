@@ -278,7 +278,8 @@ def run_engine_answer(args):
         if inbox.answerer_of(args.reference) is inbox.answer_problem:      # its id names no repository
             if args.option is None:
                 raise inbox.AnswerError(f"say which option answers {args.reference}")
-            inbox.answer_problem(SimpleNamespace(state=None, inbox_changed=False), args.reference, args.option)
+            loaded = settings.load(None, args.config, shipped=shipped.DIR, others_stop=True) if args.option == inbox.RELEASE else None
+            inbox.answer_problem(SimpleNamespace(state=None, loaded=loaded, inbox_changed=False), args.reference, args.option)
             print(f"answered {args.reference}")
             return 0
         repository, _, name = args.reference.rpartition("#")

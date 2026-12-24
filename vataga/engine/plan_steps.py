@@ -7,6 +7,7 @@ from ..plan.domain import plan_of, progress, size_of
 from .outcomes import pairs
 
 ROLE, STEP, NOT_COMMITTED, PASSED = "worker", "step", "not committed", "passed"
+GIVEN_BACK = (NOT_COMMITTED, "forbidden word")      # results whose next run finishes the same work: it is no new try
 
 
 def passed_of(entries, key):
@@ -35,7 +36,7 @@ def _worker_result(entry):
 
 def tries(entries, key, number):
     """The runs given the step `number` of the plan `key` in these entries of a round that ended with a result, since its last passed step tests.
-    A lost run has no result; the run after a `not committed` is no try."""
+    A lost run has no result; the run after a `not committed` or a `forbidden word` is no try."""
     since = max((i for i, e in enumerate(entries) if e.get("result") == PASSED and isinstance(e.get("data"), dict)
                  and (e["data"].get("plan"), e["data"].get("plan_step")) == (key, number)), default=-1)
     found = 0
@@ -44,17 +45,17 @@ def tries(entries, key, number):
         if first <= since or kind != "result" or (start.get("role"), start.get("plan"), start.get("plan_step")) != (ROLE, key, number):
             continue
         before = next((e["result"] for e in reversed(entries[:first]) if _worker_result(e)), None)
-        found += before != NOT_COMMITTED
+        found += before not in GIVEN_BACK
     return found
 
 
 def uncounted_visits(entries):
-    """The uncounted visits of the worker in these entries of a round, the runs after a `not committed` aside."""
+    """The uncounted visits of the worker in these entries of a round, the runs after a `not committed` or a `forbidden word` aside."""
     found, before = 0, None
     for entry in entries:
         if not _worker_result(entry):
             continue
-        found += bool(entry.get("uncounted")) and before != NOT_COMMITTED
+        found += bool(entry.get("uncounted")) and before not in GIVEN_BACK
         before = entry["result"]
     return found
 

@@ -59,7 +59,7 @@ def test_a_repository_that_left_the_reader_is_read_again_before_its_waits_are_ju
     read = []
     monkeypatch.setattr(daemon.run, "journals_of", lambda engine: read.append(engine.repository) or [])
     monkeypatch.setattr(daemon, "retire_repair_notices", lambda *given: False)
-    monkeypatch.setattr(daemon.problems, "held", lambda *given: False)
+    monkeypatch.setattr(daemon.problems, "repairs_held", lambda *given: False)
     repairs, engine = daemon.RepairProblems(), SimpleNamespace(repository=A, state=tmp_path)
 
     for engines in ({A: engine}, {}, {A: engine}):

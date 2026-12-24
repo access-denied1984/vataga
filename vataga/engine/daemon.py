@@ -112,7 +112,6 @@ GAVE_UP = "gave up"
 RATE_LIMITED = "GitHub rate limit"
 IDLE = "the queue stands still"
 RULES_WAIT = "rules-wait:"            # the notice of a long wait for the tracker: token `rules-wait:<journal>:<index of the wait>`
-HELD = "held"                       # the notice of a hold: `held: <key>: <kind> until <time>`, token `hold:<key>`
 RESTART_CODE = 75           # the daemon's exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"
 NOT_UPDATED_TOKEN = "update"
@@ -235,12 +234,6 @@ def failures(entries, step, retries=lambda step: True):
     of the step or an entry of the owner starts the count again; a run that ended for a cause outside the model is not counted
     (`failures.in_row`)."""
     return failed_steps.in_row(entries, step, failed_steps.FAILED_CAUSES, retries)
-
-
-def hold_closes(loaded, key):
-    """How many models of the roles the hold on `key` (a provider or a model) closes."""
-    return sum(1 for role in loaded.names("roles") for model in loaded.value(f"roles.{role}.models") or ()
-               if model == key or model.partition(":")[0] == key)
 
 
 def transient_in_a_row(entries, step):
@@ -585,7 +578,7 @@ class RepairProblems:
                 waits.setdefault(f"{REPAIR}{key}", (key, []))[1].append(reference)
         if target is not None:
             self.enter(target, set(engines), set(served), log)
-        return problems.held(state, waits, set(engines), now) or retired
+        return problems.repairs_held(state, waits, set(engines), now) or retired
 
 
 def report_unrepairable(loaded, repository, log):
@@ -687,7 +680,7 @@ class Daemon:
         self.chatting = {}              # reference -> the future of a chat flush in the pool: it holds a slot until it ends
         self.chat_waiting = {}          # reference -> Ref of a chat outbox with a message that waits for a free slot
         self.epics = {}                 # reference of an epic -> the references of its tasks, in dependency order
-        self.hold_notices = None        # the repositories whose journal 0 may hold the notice of a hold: None until the first look
+        self.hold_notices_closed = set()    # the repositories whose old notices of holds were looked for
         self.paused_until, self.paused_in = None, None    # GitHub's reset time while the poll reads nothing, and the repository whose journal 0 shows the notice
         self.next_poll = 0.0
         self.looks = None               # reference -> the stamp of its journal, while `watch_agents` or `watch_rules_waits` runs
@@ -2010,7 +2003,8 @@ class Daemon:
             if engine is not None:
                 entries[reference] = self.journal(engine, known.ref).read()
         place = rank(self.owner_order(), sorted(self.known, key=self.sequence.get))
-        down = problems.open_problems(self.state)
+        providers = problems.provider_keys(self.loaded)      # a held provider is called by nobody: no step has to go alone
+        down = [problem for problem in problems.open_problems(self.state) if problem.key not in providers]
         started = 0
         for reference in sorted(entries, key=lambda r: self.sort_key(r, entries[r], place)):
             known = self.known[reference]
@@ -2112,21 +2106,41 @@ class Daemon:
             self.inbox_changed = True
 
     def watch_holds(self):
-        """Once per tick, per repository: the notices of the holds in journal 0. A hold of a kind with `notice = "held"`
-        has one while a begun step of the repository waits for a pool of its provider; one of `notice = "always"` while it closes a model some
-        role lists. A notice is opened once per hold (the `at` of the hold, kept as `since`): one the owner has seen is not opened again; it
-        closes by itself when no longer wanted. Each has the token `hold:<key>`, beside the daemon's other notices."""
-        first, self.hold_notices = self.hold_notices is None, self.hold_notices or set()
+        """Once per tick: one problem of the store for each provider whose hold tasks wait for, answered when none does (ADR 0024)."""
+        waits, held = [], {}
         for repository, engine in self.engines().items():
-            state = engine.state if engine.state is not None else self.state
             try:
-                found = holds_.all_holds(state, engine.now())
-                if found or first or repository in self.hold_notices:        # else its journal 0 has no notice of a hold to close
-                    self.hold_notices.discard(repository)
-                    if self.watch_holds_of(repository, engine, state, found):
-                        self.hold_notices.add(repository)
-            except Exception as error:      # a notice that cannot be written must not stop the queue
-                self.log(f"engine: {repository}: the notices of the holds were not kept: {error}")
+                state = engine.state if engine.state is not None else self.state
+                self.close_hold_notices(repository, state)
+                if not holds_.all_holds(state, engine.now()):
+                    continue        # nothing is held: no journal is read
+                for reference, known in list(self.known.items()):
+                    if known.repository != repository or known.ended or not self.fleet.here(reference):
+                        continue
+                    for _, wait in run.waits_in_force(self.journal(engine, known.ref).read(), "pool"):
+                        models = wait.get("held_models") or []
+                        waits.append((reference, models))
+                        for model in models:
+                            if found := holds_.held(state, model, engine.now()):
+                                held[model] = found
+            except Exception as error:      # one repository that cannot be read must not stop the problems of the others
+                self.log(f"engine: {repository}: the waits for held providers were not read: {error}")
+        try:
+            if problems.held_providers(self.state, self.loaded, waits, held.get, self.moment()):
+                self.inbox_changed = True
+        except Exception as error:      # a problem that cannot be kept must not stop the queue
+            self.log(f"engine: the problems of the held providers were not kept: {error}")
+
+    def close_hold_notices(self, repository, state):
+        """Once per start: the notices of holds an earlier engine left open in journal 0 are closed."""
+        if repository in self.hold_notices_closed:
+            return
+        notices = Journal(repository, 0, state)
+        for ask in inbox.open_asks(notices.read()):
+            if entries_module.token_of(ask).startswith("hold:"):
+                notices.append({"step": "daemon", "result": "released", "token": entries_module.token_of(ask), "source": "daemon"})
+                self.inbox_changed = True
+        self.hold_notices_closed.add(repository)
 
     def watch_rules_waits(self, now):
         """Once per tick, per repository: one notice in journal 0 for a wait for the tracker older than `rules.wait_notice_after` seconds. Its token names the wait by its index in the reference's journal, so a notice is opened once per wait, also
@@ -2186,55 +2200,6 @@ class Daemon:
         if (known is not None and known.ended) or not self.fleet.here(ref.text()):
             return False
         return any(found == int(index) for found, _ in self.tracker_waits_in(engine, ref.text(), ref))
-
-    def watch_holds_of(self, repository, engine, state, found):
-        """Open and close the notices of `found` (the holds in force) in journal 0; whether one stands afterwards."""
-        notices = Journal(repository, 0, state)
-        entries = notices.read()
-        wanted, loaded = {}, engine.loaded
-        waiting = None
-        for hold in found:
-            mode = loaded.value(f"run_failures.{hold.kind}.notice")
-            if mode == "always":
-                wanted_by = hold_closes(loaded, hold.key)
-            elif mode == "held":
-                if waiting is None:
-                    waiting = self.waiting_for_pools(repository, engine)
-                wanted_by = waiting.get(hold.key.partition(":")[0], 0)
-            else:
-                continue
-            if wanted_by:
-                wanted[f"hold:{hold.key}"] = (hold, wanted_by, mode)
-        for token, (hold, count, mode) in wanted.items():
-            if inbox.open_ask_of(entries, token) is not None or any(entry.get("token") == token and entry.get("since") == hold.at.isoformat() for entry in entries):
-                continue
-            until = f" until {hold.until.astimezone(timezone.utc):%H:%M}" if hold.until else ""
-            reason = hold.reason or hold.kind
-            if mode == "held":
-                reason += f"; {count} waiting for it"
-            notices.append({"asked": f"held: {hold.key}: {hold.kind}{until}", "options": {}, "head": None, "reason": reason, "token": token,
-                            "since": hold.at.isoformat(), "source": "daemon"})
-            self.log(f"engine: {repository}: held: {hold.key}: {hold.kind}{until}")
-            self.inbox_changed = True
-        for ask in inbox.open_asks(entries):
-            token = entries_module.token_of(ask)
-            if token.startswith("hold:") and token not in wanted:
-                notices.append({"step": "daemon", "result": "released", "token": token, "source": "daemon"})
-                self.inbox_changed = True
-        return bool(wanted)
-
-    def waiting_for_pools(self, repository, engine):
-        """`{provider: how many begun steps of the repository wait for it}`: those whose last entry is a wait for a pool that names it."""
-        found = {}
-        for reference, known in list(self.known.items()):
-            if known.repository != repository or known.ended or not self.fleet.here(reference):
-                continue
-            entries = [entry for entry in self.journal(engine, known.ref).read() if "notice" not in entry]
-            last = entries[-1] if entries else {}
-            if last.get("waiting") and last.get("waiting_for") == "pool":
-                for pool in last.get("pools") or ():
-                    found[pool] = found.get(pool, 0) + 1
-        return found
 
     def blocked(self, known):
         """Whether a task that has not begun is held back by its blockers (`facts.blocked`); logged as the wait it is."""

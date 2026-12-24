@@ -17,6 +17,8 @@ SEEN = "seen"       # in `shown`: the owner put its row in the inbox away
 LOGIN = "the login is refused"      # how the reason of a refused login begins: waiting does not cure it
 # what the error of a service says of itself (`reason`) -> how the problem's reason begins
 WHAT = {"login": LOGIN, "rate_limited": "rate limited", "transient": "does not answer"}
+# the failure kind of a hold of a provider -> the same `reason`; any other kind is `transient`
+HELD_FOR = {"auth": "login", "limit": "rate_limited"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,34 @@ def met(before: Problem | None, key, kind, name, reason, ref, now: datetime, set
         before = Problem(key, kind, name, reason, now)
     waiting = before.waiting if ref is None or ref in before.waiting else (*before.waiting, ref)
     return replace(before, kind=kind, name=name, reason=reason, answered_at=None, waiting=waiting)
+
+
+def held_providers(waits, hold_of, account_of) -> dict[str, tuple[str, str, tuple[str, ...]]]:
+    """`{account: (provider, reason, refs)}` of the holds tasks wait for. `waits`: `[(ref, models)]`, the models a hold had closed when
+    the task found none open; `hold_of(model)`: the hold in force on it (`kind`, `reason`, `at`, `streak`), else None. A task waits
+    while every one of its models is still held: with one let go its role may have an open model again. A hold with no `streak`
+    has been followed by a run that succeeded, and makes no problem."""
+    found: dict[str, tuple[list, dict]] = {}
+    for ref, models in waits:
+        holds = {model: hold_of(model) for model in models}
+        if not holds or any(hold is None for hold in holds.values()):
+            continue
+        for model, hold in holds.items():
+            if hold.streak:
+                provider = model.partition(":")[0]
+                behind, refs = found.setdefault(account_of(provider), ([], {}))
+                behind.append((provider, hold))
+                refs[ref] = None
+    result = {}
+    for account, (behind, refs) in found.items():
+        provider, hold = min(behind, key=lambda one: (one[1].kind != "auth", one[1].at))      # a refused login first: the owner mends it
+        result[account] = (provider, reason_of(HELD_FOR.get(hold.kind, "transient"), hold.reason), tuple(refs))
+    return result
+
+
+def holding(before: Problem | None, key, name, reason, refs, now: datetime, settle: int) -> Problem:
+    """The problem of a held provider that `refs`, and no other task, wait for now."""
+    return replace(met(before, key, "service", name, reason, None, now, settle), waiting=tuple(refs))
 
 
 def answered(problem: Problem, now: datetime) -> Problem:

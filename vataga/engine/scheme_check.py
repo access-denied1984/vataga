@@ -227,6 +227,7 @@ def check_graph(scheme, live):
 COMMAND_RESULTS = ("ok", "failed", "timeout")
 ENGINE_ROLE_RESULTS = (FAILED,)      # the results the engine gives a role run beside its verdicts
 NO_PROGRESS = questions.NO_PROGRESS     # the engine's result for a run of a role of `questions.no_progress_roles` that asked with no work and no decision
+FORBIDDEN_WORD = "forbidden word"
 NOT_COMMITTED = "not committed"      # the engine's result for a `done` of a role that writes code that left files in no commit
 CHANGED = "changed"                  # the engine's result for a run of a role that writes no code and left the worktree changed (a moved head, new paths)
 COMMAND_WORDS = ("folder", "branch", "head", "ref")      # the `{word}`s of a command's `run`, beside `{file:PATH}` and `{env:NAME}`
@@ -270,8 +271,10 @@ def engine_results(live, role):
 
 
 def _step_results(scheme, node):
-    """`step` for a role node that has an edge on it: the engine's result of a run that was given one step of a plan."""
-    return (STEP,) if STEP in _named_results(scheme, node) else ()
+    """The engine's results a role node has only when an edge of it names them: `step`, of a run that was given one step of a plan, and
+    `forbidden word`, of a run whose answer is given back. A scheme with no edge for the latter records the answer."""
+    named = _named_results(scheme, node)
+    return tuple(result for result in (STEP, FORBIDDEN_WORD) if result in named)
 
 
 def _check_words(live, role):
