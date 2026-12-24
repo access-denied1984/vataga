@@ -230,6 +230,18 @@ def test_the_shipped_places(tmp_path):
 
 # ---- what a task waits for
 
+@pytest.mark.parametrize("text", ["queue = -1", "phone = 0"])
+def test_the_show_table_of_a_cause_tasks_wait_for_names_places_and_seconds(tmp_path, text):
+    from vataga import shipped
+    from vataga.engine import settings
+
+    (tmp_path / "machine.toml").write_text("")
+    (tmp_path / "engine.toml").write_text(f"[repairs]\nshow = {{ {text} }}\n")
+
+    with pytest.raises(settings.SettingsError, match="repairs.show"):
+        settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
+
+
 def intake(busy_until):
     """An intake whose accounts are refused until `busy_until`, None: none is."""
     from types import SimpleNamespace

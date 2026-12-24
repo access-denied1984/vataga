@@ -28,7 +28,7 @@ from tests.engine.test_command_node import table
 from vataga import cli
 from vataga.accounts import endpoint
 from vataga.common import versions
-from vataga.engine import api, chat, daemon, inbox, isolation, pin, processes, providers, queue_tree, refs, run, settings, store, works_on
+from vataga.engine import api, chat, daemon, inbox, isolation, pin, problems, processes, providers, queue_tree, refs, run, settings, store, works_on
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
@@ -3700,8 +3700,8 @@ def repairing(machine, keys):
     machine.behaviour = behaviour
 
 
-def repair_notices(machine):
-    return {ask["token"]: ask["asked"] for ask in inbox.open_asks(machine.journal(0).read()) if ask.get("token", "").startswith("repair:")}
+def repair_problems(machine):
+    return {found.key: found.waiting for found in problems.open_problems(machine.state)}
 
 
 def look_again(machine, found, *numbers):
@@ -3711,7 +3711,7 @@ def look_again(machine, found, *numbers):
     found.tick()
 
 
-def test_tasks_that_wait_for_repair_for_one_cause_give_one_notice(machine):
+def test_tasks_that_wait_for_repair_for_one_cause_are_one_problem(machine):
     machine.set("[queue]\nparallel = 3\n")
     for number in (1, 2, 3):
         machine.tracker.add(number)
@@ -3719,45 +3719,32 @@ def test_tasks_that_wait_for_repair_for_one_cause_give_one_notice(machine):
     repairing(machine, keys)
     found = machine.daemon()
     found.tick()
-    assert repair_notices(machine) == {
-        "repair:OSError:run.push": f"waits for repair: OSError:run.push: {REPOSITORY}#1, {REPOSITORY}#2",
-        "repair:stands down:refused": f"waits for repair: stands down:refused: {REPOSITORY}#3"}
-    written = len(machine.journal(0).read())
-    look_again(machine, found, 1, 2, 3)
-    assert len(machine.journal(0).read()) == written                # nothing new: nothing is told again
+    assert repair_problems(machine) == {"repair:OSError:run.push": (f"{REPOSITORY}#1", f"{REPOSITORY}#2"),
+                                        "repair:stands down:refused": (f"{REPOSITORY}#3",)}
     keys[1] = None
     look_again(machine, found, 1)
-    assert "repair:OSError:run.push" in repair_notices(machine)     # task 2 waits on
-    assert len(machine.journal(0).read()) == written
+    assert repair_problems(machine)["repair:OSError:run.push"] == (f"{REPOSITORY}#2",)     # task 2 waits on
     keys[2] = None
     look_again(machine, found, 2)
-    assert list(repair_notices(machine)) == ["repair:stands down:refused"]
+    assert list(repair_problems(machine)) == ["repair:stands down:refused"]
 
 
-def test_a_task_that_joins_a_cause_is_named_in_its_one_notice_and_a_seen_notice_stays_seen(machine):
-    machine.set("[queue]\nparallel = 3\n")
-    machine.tracker.add(1)
-    keys = {1: "push:refused", 2: "push:refused"}
-    repairing(machine, keys)
-    found = machine.daemon()
-    found.tick()
-    [ask] = [a for a in inbox.open_asks(machine.journal(0).read()) if a.get("token") == "repair:push:refused"]
-    machine.journal(0).append(inbox.closing_step(ask, "owner", "seen"))
-    look_again(machine, found, 1)
-    assert repair_notices(machine) == {}
-    machine.tracker.add(2)
-    machine.time += 61
-    found.tick()
-    assert repair_notices(machine) == {"repair:push:refused": f"waits for repair: push:refused: {REPOSITORY}#1, {REPOSITORY}#2"}
-
-
-def test_a_new_daemon_tells_of_a_task_that_already_waits_and_not_twice(machine):
+def test_a_new_daemon_keeps_the_problem_of_a_task_that_already_waits(machine):
     machine.tracker.add(1)
     repairing(machine, {1: "push:refused"})
     machine.journal(1).append({"repair": "push", "cause": "refused", "key": "push:refused", "source": "engine"})
     machine.daemon().tick()
+    [first] = problems.open_problems(machine.state)
+    machine.time += 61
     machine.daemon().tick()
-    assert len([e for e in machine.journal(0).read() if e.get("token") == "repair:push:refused"]) == 1
+    assert problems.open_problems(machine.state)[0].since == first.since and repair_problems(machine) == {"repair:push:refused": (f"{REPOSITORY}#1",)}
+
+
+def test_the_notice_of_a_cause_an_earlier_engine_left_is_closed(machine):
+    machine.journal(0).append({"asked": "waits for repair: k: x#1", "token": "repair:k", "tasks": ["x#1"], "options": {}, "head": None,
+                               "reason": "r", "source": "daemon"})
+    machine.daemon().tick()
+    assert inbox.open_asks(machine.journal(0).read()) == []
 
 
 @pytest.mark.parametrize("text, named", [("", []), ("[daemon]\nfailures = 10\n", ["daemon.failures"]),

@@ -114,6 +114,9 @@ show = { queue = 0, inbox = 600, telegram = 3600 }          # seconds from the s
 show_login = { queue = 0, inbox = 0, telegram = 0 }         # the same while the reason is a refused login
 settle = 600                      # seconds a service has to answer before its next failure is a new problem
 
+[repairs]                         # the tasks that wait for repair for one cause are one problem
+show = { queue = 0, inbox = 600, telegram = 3600 }          # seconds from the first task that waits for a cause until the problem is shown in each place; a place left out is not used
+
 [sources.github.budget]           # per account (host and token): the requests of every repository one token serves share it; none set = no limit but the source's refusals
 requests = 4000                   # requests in one window
 window = 3600                     # seconds of the window

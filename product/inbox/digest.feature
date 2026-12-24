@@ -35,7 +35,7 @@ Feature: The digest
 
   Rule: One cause that stops tasks is one problem
 
-    @target @task-1427
+    @task-1427
     Scenario: Three tasks that wait for one cause are one row and one message
       Given 3 tasks wait for repair because the step "push" raised the same error
       When an hour passes
@@ -43,7 +43,7 @@ Feature: The digest
       And the inbox holds 1 notice of that error
       And the owner's phone got 1 message
 
-    @target @task-1427
+    @task-1427
     Scenario: A try that fails again tells nothing new
       Given 3 tasks wait for repair because the step "push" raised the same error
       And the owner was told of it

@@ -76,6 +76,11 @@ def leave(state, ref, now):
     cases.leave(File(state), ref, now)
 
 
+def held(state, waits, looked, now):
+    """`waits` (`{key: (cause, tasks)}`) is what the journals of the repositories `looked` say waits for repair; whether a problem changed."""
+    return cases.held(File(state), waits, looked, now)
+
+
 def answered(state, key, now):
     """What `key` names works again."""
     cases.answered(File(state), key, now)
@@ -99,10 +104,13 @@ def show(state, table_of, now):
 
 
 def show_by(state, loaded, now):
-    """`show` with the tables of the settings: `sources.<service>.show`, `show_login` while the login is refused."""
+    """`show` with the tables of the settings: `repairs.show` for a cause tasks wait for repair, else `sources.<service>.show`,
+    `show_login` while the login is refused."""
     def table_of(problem):
         if problem.kind == SETTINGS:
             return AT_ONCE
+        if problem.kind == cases.ENGINE:
+            return loaded.value("repairs.show", {})
         return loaded.source_value(problem.name, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
 
     return show(state, table_of, now)
@@ -136,7 +144,7 @@ def keep_served(state, served, now):
             answered(state, problem.key, now)
         for ref in problem.waiting:
             if ref.rpartition("#")[0] not in served:
-                leave(state, ref, now)
+                cases.drop(File(state), ref, now)
 
 
 # ---- the service of an engine a task waits for

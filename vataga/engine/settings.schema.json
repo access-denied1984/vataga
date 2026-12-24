@@ -1804,6 +1804,16 @@
         }
       }
     },
+    "repairs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "show": {
+          "type": "object",
+          "description": "`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."
+        }
+      }
+    },
     "provider_defaults": {
       "type": "object",
       "additionalProperties": false,

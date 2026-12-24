@@ -151,7 +151,7 @@ class Core:
         self.started_at, self.moved_to, self.moved_at, self.next_head, self.chat_gate = self.checkout.head(), None, None, 0.0, None   # the commit the code runs at
         self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
-        self.repairs, self.stepped = daemon.RepairNotices(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
+        self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
 
@@ -769,15 +769,15 @@ class Core:
             self.applied(flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
 
     def watch_repairs(self):
-        """The notices of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""
+        """The problems of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""
         engines = {repository: engine for repository in self.pulled if (engine := self.engine(repository)) is not None}
         if not (self.stepped or self.repairs.due(engines)):
             return
         stepped, self.stepped = self.stepped, []
         try:
-            self.repairs.sync(engines, stepped, self.state, "core")
-        except Exception as error:      # a notice that cannot be written must not stop the core
-            self.log(f"core: the notices of the waits for repair were not kept: {error}")
+            self.repairs.sync(engines, stepped, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
+        except Exception as error:      # a problem that cannot be written must not stop the core
+            self.log(f"core: the problems of the waits for repair were not kept: {error}")
 
     def failed(self, flight, error, now):
         """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a failure of a service is waited out

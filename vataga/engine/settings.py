@@ -586,6 +586,9 @@ SPEC = Table({
         "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login: waiting does not cure it."),
         "settle": Leaf("int", machine=True, minimum=0, description="Seconds a service has to answer before its next failure is a new problem."),
     })),
+    "repairs": Table({
+        "show": Leaf("table", machine=True, description="`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."),
+    }),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -1805,8 +1808,8 @@ class Settings:
                                 f"or no read of source {adapter} could be sent")
 
     def check_shown(self):
-        """`sources.<adapter>.show` and `show_login` name places of `PLACES`, each with whole seconds from 0."""
-        for path in [f"sources.{adapter}.{key}" for adapter in self.names("sources") for key in ("show", "show_login")]:
+        """`repairs.show`, `sources.<adapter>.show` and `show_login` name places of `PLACES`, each with whole seconds from 0."""
+        for path in ["repairs.show", *(f"sources.{adapter}.{key}" for adapter in self.names("sources") for key in ("show", "show_login"))]:
             for place, seconds in self.value(path, {}).items():
                 if place not in PLACES:
                     self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")
