@@ -1,6 +1,6 @@
 """Steps of the `@task-1121`, `@task-1122` and `@task-1127` scenarios of `product/queue/update.feature`.
 
-They run a real `Daemon` (in a thread) over the shared fake world and move the code ref, so the rules about what
+They run a real `Core` over the shared fake world and move the code ref, so the rules about what
 holds an update are exercised against the engine: a running agent, an in-flight step, the `daemon.update_wait`
 deadline and the new daemon taking over the chat run.
 """
@@ -30,10 +30,10 @@ def world_of(scene, repositories=("alpha",)):
 
 
 def drive(world, predicate, what, timeout=WAIT):
-    """Tick the daemon until the predicate holds (the daemon's own turns are the clock)."""
+    """Turn the world until the predicate holds (the core's own turns are the clock)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if world.running.exit_code is not None:
+        if world.exit_code is not None:
             raise AssertionError(f"the daemon exited while waiting for {what}")
         world.tick()
         if predicate():
@@ -82,7 +82,7 @@ def _task_1_worker_runs(scene):
     world = world_of(scene, ("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"),
           "task 1's worker to run with its step harvested")
-    assert world.running.exit_code is None
+    assert world.exit_code is None
 
 
 @when("the code of the daemon moves")
@@ -93,7 +93,7 @@ def _code_moves(scene):
     if world.busy():
         # a step is in flight: the daemon sees the move but holds the update; it does not exit yet
         world.tick()
-        assert world.running.exit_code is None, world.running.exit_code
+        assert world.exit_code is None, world.exit_code
 
 
 @when("the daemon takes a tick")
@@ -105,7 +105,7 @@ def _takes_a_tick(scene):
 @then("the daemon exits to start again on the new code")
 def _exited(scene):
     world = scene.update
-    assert world.running.exit_code == RESTART_CODE, world.running.exit_code
+    assert world.exit_code == RESTART_CODE, world.exit_code
     assert world.remote.head() == world.new_commit
 
 
@@ -151,7 +151,7 @@ def _chat_turn(scene):
     world.wait_until(chat_start_finished, what="the chat start gate to be released")
     # the task is idle (its reviewer is done); the only run in flight is the chat turn
     assert "alpha#1" not in world.busy()
-    assert world.running.exit_code is None
+    assert world.exit_code is None
 
 
 @when("the chat turn ends and a new daemon starts")
@@ -194,7 +194,7 @@ def _two_repositories_at_their_worker(scene):
     drive(world, lambda: ("alpha#1" in world.busy() and "beta#2" in world.busy()
                          and at_the_worker(world, "alpha", 1) and at_the_worker(world, "beta", 2)),
           "both worker steps to be in flight and both tasks at the step before their worker")
-    assert world.running.exit_code is None
+    assert world.exit_code is None
 
 
 @given("the worker of task 2 of beta has finished")
@@ -204,7 +204,7 @@ def _beta_worker_finished(scene):
     drive(world, lambda: worker_runs(world, "beta", 2) and "beta#2" not in world.busy(),
           "beta's worker to run with its step harvested")
     world.agent.finish(world.worker("beta", 2))  # finished; the daemon has not ticked to record it
-    assert world.running.exit_code is None
+    assert world.exit_code is None
 
 
 @given("a step of task 1 of alpha is in flight")
@@ -212,7 +212,7 @@ def _alpha_step_in_flight(scene):
     world = scene.update
     assert "alpha#1" in world.busy()
     assert world.worker("alpha", 1) is None
-    assert world.running.exit_code is None
+    assert world.exit_code is None
 
 
 @then("no worker is started in alpha or in beta")
@@ -250,7 +250,7 @@ def _step_in_flight_and_never_ends(scene):
     world = world_of(scene, ("alpha",))
     world.block("alpha", 1)
     drive(world, lambda: "alpha#1" in world.busy(), "task 1's step to be in flight")
-    assert world.running.exit_code is None
+    assert world.exit_code is None
 
 
 @when("daemon.update_wait seconds pass")
@@ -260,7 +260,7 @@ def _update_wait_passes(scene):
     # just before the deadline the step is still in flight: the update holds the repositories
     world.advance(wait - 1)
     world.tick()
-    assert world.running.exit_code is None, world.running.exit_code
+    assert world.exit_code is None, world.exit_code
     # past the deadline the update no longer waits for the step: it exits on the new code
     world.advance(2)
     world.tick()
@@ -279,17 +279,20 @@ def _task_two_blocked(scene):
 def _stop_daemon(scene, monkeypatch):
     import threading
     world = scene.update
-    world.running.stop()
     original_value = world.daemon.value
     monkeypatch.setattr(world.daemon, "value", lambda key: 1 if key == "daemon.stop_wait" else original_value(key))
     stop = threading.Event()
     stop.set()
+    scene.stop_error = scene.stop_exit = None
+    def leave(code):
+        scene.stop_exit = code
+    monkeypatch.setattr(world.daemon, "leave", leave)
     def serve():
         try:
             world.daemon.serve(stop)
             world.daemon.leave(world.daemon.exit_code or 0)
         except Exception as error:
-            world.running.error = error
+            scene.stop_error = error
     scene.stop_thread = threading.Thread(target=serve, daemon=True)
     scene.stop_thread.start()
     scene.stop_thread.join(timeout=0.2)
@@ -300,13 +303,13 @@ def _stop_daemon(scene, monkeypatch):
 def _stop_wait_passes(scene):
     scene.stop_thread.join(timeout=WAIT)
     assert not scene.stop_thread.is_alive()
-    if scene.update.running.error:
-        raise scene.update.running.error
+    if scene.stop_error:
+        raise scene.stop_error
 
 
 @then("the daemon has exited")
 def _daemon_exited(scene):
-    assert scene.update.running.exit_code == 0
+    assert scene.stop_exit == 0
 
 
 @given("daemon.stop_wait is 120")

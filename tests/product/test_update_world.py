@@ -11,7 +11,6 @@ def test_stop_releases_blocked_worker_steps():
     entered = Event()
     world.blocked = {}
     world.block_worker = {('alpha', '1'): event}
-    world.running = SimpleNamespace(stop=lambda: None)
     world.daemon = SimpleNamespace(pool=ThreadPoolExecutor(max_workers=1))
 
     def step():

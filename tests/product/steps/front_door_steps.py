@@ -41,7 +41,7 @@ def turn_until(world, predicate, what, timeout=10):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         world.advance(2)
-        (world.tick if world.running.exit_code is None else world.core.tick)()
+        (world.tick if world.exit_code is None else world.core.tick)()
         if predicate():
             return
         time.sleep(0.005)
@@ -180,7 +180,7 @@ def _step_in_flight(scene):
 def _daemon_updates(scene):
     world = scene.update
     world.move_code()
-    world.wait_until(lambda: world.running.exit_code is not None, what="the daemon to update the checkout")
+    world.wait_until(lambda: world.exit_code is not None, what="the daemon to update the checkout")
     scene.steps_before = len(world.core_steps("alpha"))
 
 

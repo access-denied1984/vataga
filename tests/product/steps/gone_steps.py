@@ -28,7 +28,7 @@ class Gone:
 
     def die(self):
         """The daemon is gone: nothing runs it and nobody holds the lock."""
-        self.world.running.stop()
+        self.world.kill_core()
         self.locks.close()
         self.locks = ExitStack()
 

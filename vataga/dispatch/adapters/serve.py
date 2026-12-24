@@ -313,6 +313,7 @@ class Core:
         self.expire(now)
         self.flush_chats(now)
         self.dispatch(now)
+        self.watch_idle_queues(now)      # after the dispatch: what starts in this turn has not stood still
         self.record_held()
 
     async def serve(self, stop):
@@ -1245,7 +1246,7 @@ class Core:
 
     def run_jobs(self, now):
         """The timed jobs, each on the pool: of each pulled repository, the open writes rechecked every
-        `writes.recheck_after` and noticed, the runs without isolation swept, the newer runs closed after each pass, and the idle queue watched;
+        `writes.recheck_after` and noticed, the runs without isolation swept, the newer runs closed after each pass;
         of the machine, while the core serves alone, what `jobs.tend_machine` starts."""
         for key, future in list(self.jobs.items()):
             if future.done():
@@ -1258,10 +1259,9 @@ class Core:
             self.start_job("sweep legacy", repository, now, daemon.LEGACY_EVERY, lambda engine: jobs.sweep_legacy(self, engine))
             self.start_job("recheck writes", repository, now, self.value("writes.recheck_after"), lambda engine, now=now: self.recheck_writes(engine, now))
             self.start_job("notice writes", repository, now, watch, lambda engine: self.notice_writes(engine))
-            if self.remote:     # its hub closes the newer runs and watches the queue
+            if self.remote:     # its hub closes the newer runs
                 continue
             self.start_job("close newer", repository, now, self.value("daemon.poll_interval"), lambda engine: daemon.close_newer(engine))
-            self.watch_idle(repository, now)
 
     def recheck_writes(self, engine, now):
         """The writes of the repository open longer than `writes.recheck_after`: those a read proves are settled (`writes/verify.py`)."""
@@ -1281,6 +1281,11 @@ class Core:
         except (ledger.LedgerError, OSError) as error:
             self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
 
+    def watch_idle_queues(self, now):
+        """The idle queue of each pulled repository; a runner's is its hub's to watch."""
+        for repository in [] if self.remote else sorted(self.pulled):
+            self.watch_idle(repository, now)
+
     def watch_idle(self, repository, now):
         """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the
         repository's journal 0, closed when a step of the repository starts (`moving`)."""
@@ -1296,7 +1301,9 @@ class Core:
         if inbox.open_ask_of(notices.read(), daemon.IDLE_TOKEN, daemon.IDLE):
             self.idle_open.add(repository)      # a notice of an earlier core is still open
             return
-        if not any(item.repository == repository and item.due <= now and not self.held_unmigrated(item.reference) for item in self.store.ready()):
+        found = problems.open_problems(self.state)      # a task held back by a problem of a service could not start
+        if not any(item.repository == repository and item.due <= now and not self.held_unmigrated(item.reference)
+                   and problem_cases.may_ask(found, item.reference, self.flights) for item in self.store.ready()):
             return
         seconds = int(now - self.started[repository])
         notices.append({"asked": f"{daemon.IDLE}: nothing has started for {seconds} seconds", "token": daemon.IDLE_TOKEN, "options": {}, "head": None,

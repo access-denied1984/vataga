@@ -79,7 +79,7 @@ def _to_be_updated(scene):
 @then("the engine goes on with the commit it runs")
 def _goes_on(scene):
     world = scene.update
-    assert world.running.exit_code is None and world.daemon.moved_to is None
+    assert world.exit_code is None and world.daemon.moved_to is None
     assert world.remote.head() == world.remote.first
 
 

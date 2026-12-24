@@ -45,7 +45,7 @@ def finish_workers(scene, numbers):
               f"the worker of task {number} to run with its step harvested")
     for number in numbers:
         world.agent.finish(world.worker(NAMES[number], number))
-    world.running.stop()
+    world.kill_core()
     scene.starts_before = len(world.agent.starts)
 
 

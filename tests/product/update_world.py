@@ -1,10 +1,10 @@
 """The threaded fake world of the update scenarios.
 
-A daemon loop runs in a thread over a fake world of repositories; `Daemon.leave` is replaced so it records its exit instead of
-killing the test process. The world holds the code checkout the daemon updates (a real bare remote and clone), the tasks and
+A core serves a fake world of repositories, a turn at a time; its steps run in a pool of threads. A `Daemon` that is never ticked is its
+front door. The world holds the code checkout the core updates (a real bare remote and clone), the tasks and
 their branches/PRs (the fakes of `tests/product/world.py`), and agents the test runs, finishes or vanishes on command.
 A step of one task can block until the test releases it, which is what "a step in flight" is. The clock is the test's: it
-advances the daemon's poll and update deadlines without waiting in real time.
+advances the core's poll and update deadlines without waiting in real time.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from vataga import shipped
 from vataga.agents import protocol
 from vataga.engine import providers, run, settings
 from vataga.engine import daemon as daemon_module
+from vataga.dispatch.adapters.door import Door
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Task
@@ -204,56 +205,19 @@ class ControlledAgent(Agent):
         self.state[handle] = UNKNOWN
 
 
-class Running:
-    """The daemon loop in a thread: it ticks when the test asks, records the exit `leave` is given, and never exits the process."""
+class QuietDoor(Door):
+    """The front door of the world's core: the world's daemon object, never ticked, turned as `Door.turn` turns it, the update of the code
+    included. No API server, event watcher or funnel is started."""
 
-    def __init__(self, world, daemon):
-        self.world, self.daemon = world, daemon
-        self.kick = threading.Event()
-        self.ticked = threading.Event()
-        self.halted = threading.Event()
-        self.exit_code = None
-        self.error = None
-        self.thread = threading.Thread(target=self._run, daemon=True)
+    def __init__(self, core, front):
+        self.core, self.front, self.next_look, self.server = core, front, 0.0, None
+        front.awaited, front.started_at, front.checkout = core.flights, core.started_at, core.checkout
 
-    def start(self):
-        self.thread.start()
+    def listen(self):
+        pass
 
-    def _run(self):
-        while not self.halted.is_set():
-            self.kick.wait()
-            self.kick.clear()
-            if self.halted.is_set():
-                break
-            try:
-                self.daemon.tick()
-            except Exception as error:      # the test must see it, not a silent thread
-                self.error = error
-                self.ticked.set()
-                return
-            if self.daemon.exit_code is not None:
-                self.leave(self.daemon.exit_code)
-                return
-            self.ticked.set()
-
-    def leave(self, code):
-        """The replacement of `Daemon.leave`: record the exit and stop the loop, in this process."""
-        self.exit_code = code
-        self.halted.set()
-        self.ticked.set()
-
-    def tick(self, timeout=WAIT):
-        self.ticked.clear()
-        self.kick.set()
-        if not self.ticked.wait(timeout):
-            raise AssertionError("the daemon did not tick")
-        if self.error is not None:
-            raise self.error
-
-    def stop(self):
-        self.halted.set()
-        self.kick.set()
-        self.thread.join(timeout=5)
+    def close(self):
+        self.front.drop_notifier()
 
 
 class Tapped:
@@ -274,10 +238,10 @@ class Tapped:
 
 
 class UpdateWorld:
-    """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs.
+    """The fake world of one scenario: a core over the fake repositories, a real code remote, and controllable runs.
 
     `pulled`: the repositories whose settings say `core = "pull"`, all of them unless said: a `Core` serves them (`start_core`), and `tick` turns
-    it after the daemon, which then steps nothing of theirs and stands for the core's front door.
+    it; the daemon object is never ticked and stands for the core's front door.
     `code`: False for a world with no code checkout (no remote, no clone, the restart off) where a scenario's rule does not touch the code.
     `numbers`: the number of each repository's one card (the default keeps alpha's 1 and beta's 2). `fake`: `fake(engine, ref)` stands for
     `run.step` where given. `tap`: the daemon and the core get each its own tapped ports, and `calls` notes what they ask of them.
@@ -316,12 +280,6 @@ class UpdateWorld:
                 choose=lambda role, loaded, now, **_: providers.Pick("claude:sonnet"))
             self.engines[name].command = command
         self.daemon = self._daemon()
-        self.running = Running(self, self.daemon)
-        self.daemon.leave = self.running.leave
-        # as `Daemon.serve` does before its loop: look at the code, flush the chats that are waiting, then tick
-        self.daemon.look_at_code()
-        self.daemon.record_first()
-        self.running.start()
         if self.pulled and core:
             self.start_core()
 
@@ -386,16 +344,16 @@ class UpdateWorld:
         from vataga.dispatch.adapters.serve import Core
         self.core = Core(self.tmp / "machine.toml", state=self.state, connect=self._connect("core"), step=self._step("core"), clock=self.clock,
                          log=lambda text: None, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine",
-                         **({"door": door} if door else {}))
+                         door=door or (lambda core: QuietDoor(core, self.daemon)))
         self.core.start()
         self.cores.append(self.core)
-        # the world's daemon stands for the core's front door where no door is made: its update of the code waits for the core's steps
-        self.daemon.awaited = self.core.flights
         return self.core
 
     def kill_core(self):
-        """The core is killed: its threads are left to end, nothing is released or settled."""
+        """The core is killed, if one runs: its threads are left to end, nothing is released or settled."""
         found, self.core = self.core, None
+        if found is None:
+            return
         found.pool.shutdown(wait=False)
         found.store.close()
 
@@ -413,11 +371,10 @@ class UpdateWorld:
         return reference in self.busy()
 
     def busy(self):
-        """`{reference: future}` of every step in flight, the daemon's and the core's."""
-        found = dict(self.daemon.busy)
-        if self.core is not None:
-            found.update({reference: flight.future for reference, flight in dict(self.core.flights).items()})
-        return found
+        """`{reference: future}` of every step in flight."""
+        if self.core is None:
+            return {}
+        return {reference: flight.future for reference, flight in dict(self.core.flights).items()}
 
     def settle(self):
         """Wait until what a turn handed to a pool is done: the steps (but one the test blocks), the passes, the reads and the jobs."""
@@ -456,10 +413,19 @@ class UpdateWorld:
         self.block_worker[(repository, str(number))] = event
         return event
 
+    @property
+    def exit_code(self):
+        """The exit the core asked for: the process has ended then, and no turn follows."""
+        return self.core.exit_code if self.core is not None else None
+
     def tick(self):
-        self.running.tick()
-        if self.core is not None:
-            self.core.tick()
+        """A turn of the core, then what its door does for the owner at each turn."""
+        if self.core is None or self.exit_code is not None:
+            return
+        self.core.tick()
+        self.daemon.connect_notifier()
+        self.daemon.inbox_changed = True
+        self.daemon.notify_owner()
 
     def advance(self, seconds):
         self.clock.advance(seconds)
@@ -476,11 +442,11 @@ class UpdateWorld:
         self.tick()
 
     def move_code(self, tick=True):
-        """Push a new commit to the code's ref; the daemon sees it at its next tick and, with nothing in flight, exits."""
+        """Push a new commit to the code's ref; the core sees it at its next turn and, with nothing in flight, exits."""
         self.new_commit = self.remote.push("release")
         self.advance(1000)              # past the poll interval: the next tick reads the ref
         if tick:
-            self.running.tick()
+            self.tick()
 
     def worker(self, repository, number):
         """The handle of the task's last worker, or None."""
@@ -526,19 +492,15 @@ class UpdateWorld:
         raise AssertionError(f"timed out waiting for {what}")
 
     def wait_exit(self, code=None, timeout=WAIT):
-        """Wait for the daemon's thread to record its exit, ticking as it goes (a released step may still be running)."""
+        """Wait for the core to ask for its exit, ticking as it goes (a released step may still be running)."""
         import time
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if self.running.exit_code is not None and (code is None or self.running.exit_code == code):
-                return self.running.exit_code
-            try:
-                self.tick()
-            except AssertionError:
-                time.sleep(0.01)
-                continue
+            if self.exit_code is not None and (code is None or self.exit_code == code):
+                return self.exit_code
+            self.tick()
             time.sleep(0.01)
-        raise AssertionError(f"timed out waiting for the exit {code}, got {self.running.exit_code}")
+        raise AssertionError(f"timed out waiting for the exit {code}, got {self.exit_code}")
 
     def wake(self, reference, why):
         """The task is ready again: an event of the core that serves it."""
@@ -556,25 +518,16 @@ class UpdateWorld:
         assert isinstance(future.exception(), RuntimeError)
 
     def restart(self):
-        """Start a new daemon over the same world, state and code checkout (the old one has exited)."""
-        self.running.stop()
+        """Start a new core over the same world, state and code checkout (the old one has exited)."""
+        for gate in (self.daemon.chat_gate, self.core.chat_gate if self.core else None):
+            if gate is not None:
+                gate.close()  # process exit releases the send gate
+        self.kill_core()
         self.daemon.pool.shutdown(wait=True)
-        if self.daemon.chat_gate is not None:
-            self.daemon.chat_gate.close()  # process exit releases the send gate
-        if self.core is not None and self.core.chat_gate is not None:
-            self.core.chat_gate.close()
         self.daemon = self._daemon()
-        self.running = Running(self, self.daemon)
-        self.daemon.leave = self.running.leave
-        self.daemon.look_at_code()
-        self.daemon.record_first()
-        self.running.start()
-        if self.core is not None:       # the core exits to start again on new code as the daemon does: a new one takes over
-            self.kill_core()
-            self.start_core()
+        self.start_core()
 
     def stop(self):
-        self.running.stop()
         for event in (*self.blocked.values(), *self.block_worker.values()):  # release every unfinished step
             event.set()
         for found in getattr(self, "cores", ()):

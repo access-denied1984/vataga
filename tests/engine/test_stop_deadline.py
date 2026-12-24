@@ -30,7 +30,7 @@ def test_unit_uses_loaded_stop_wait(tmp_path):
 @pytest.fixture
 def served(monkeypatch, tmp_path):
     """A daemon to `serve` in a thread; `served.run(stop_wait)` answers the thread, `served.left` the codes `leave` was given."""
-    world = UpdateWorld(tmp_path, repositories=("alpha",))
+    world = UpdateWorld(tmp_path, repositories=("alpha",), pulled=())     # the daemon serves: its stop unloads the models
     found = world.daemon
     release = threading.Event()
     left = []

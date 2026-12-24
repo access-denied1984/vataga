@@ -32,8 +32,8 @@ def two_repositories(scene, fake=idle, **kw):
 
 
 def quiet(world):
-    """Every thread of the daemon and of the core has ended its work: what a turn handed to a pool is done."""
-    futures = [*world.daemon.busy.values(), *world.daemon.chatting.values()]
+    """Every thread of the core has ended its work: what a turn handed to a pool is done."""
+    futures = []
     for core in world.cores:
         futures += [*core.passing.values(), *(flight.future for flight in core.flights.values() if not flight.hung)]
     wait(futures, timeout=10)
@@ -137,7 +137,7 @@ def _each_runs(scene):
     for _ in range(3):
         world.advance(world.poll_interval + 1)
         world.core.tick()
-        world.running.tick()
+        world.tick()
         quiet(world)
 
 

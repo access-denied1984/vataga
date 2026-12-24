@@ -317,7 +317,7 @@ def kill_command(world, step, handle):
 
 @given("the daemon is killed and the process of the check is gone")
 def _daemon_and_check_gone(scene):
-    scene.update.running.stop()
+    scene.update.kill_core()
     kill_command(scene.update, "checks", scene.handle)
 
 
@@ -369,7 +369,7 @@ def _command_runs(scene):
 
 @given("the daemon is killed and the process of the command is gone")
 def _daemon_and_command_gone(scene):
-    scene.update.running.stop()
+    scene.update.kill_core()
     kill_command(scene.update, NODE, scene.handle)
 
 
