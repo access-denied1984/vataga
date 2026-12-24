@@ -119,11 +119,6 @@ def _one_row(scene):
     assert [row["name"] for row in rows(scene)] == ["github"]
 
 
-@then("the queue shows no row for GitHub")
-def _no_row(scene):
-    assert rows(scene) == []
-
-
 @then("the inbox holds 1 notice of GitHub")
 def _one_notice(scene):
     assert len(notices(scene.update.state, "github")) == 1

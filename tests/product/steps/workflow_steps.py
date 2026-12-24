@@ -113,7 +113,7 @@ def _step_until_waits(scene):
     if scene.feature == "lost-run.feature":      # its runs go on until a step ends them
         from tests.product.steps.kept_lost_steps import until_the_owner_is_asked
         return until_the_owner_is_asked(scene)
-    if scene.feature == "service-down.feature":
+    if hasattr(scene, "refused_merges"):         # the code host does not allow the merge
         from tests.product.steps.problem_steps import merge_is_refused
         return merge_is_refused(scene)
     running(scene)
