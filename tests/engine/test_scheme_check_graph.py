@@ -101,11 +101,10 @@ def test_a_node_that_cannot_reach_an_end_is_named():
     assert at(run(t), "workflows.task.nodes.loop", "id")
 
 
-def test_the_default_edge_is_mandatory_for_a_guarded_node():
+def test_the_graph_check_leaves_the_default_of_a_node_with_results_to_the_check_of_results():
     t = table()
     del t["edges"]["review: rest"]
-    found = at(run(t), "workflows.task.nodes.review", "edges")
-    assert found and found[0].level == "error"
+    assert at(run(t), "workflows.task.nodes.review", "edges") == []
 
 
 def test_an_xor_needs_its_default_too():

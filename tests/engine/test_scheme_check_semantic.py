@@ -43,6 +43,7 @@ def table():
         "edges": {
             "review: go": {"from": "review", "to": "done", "when": "result == 'go'"},
             "review: rest": {"from": "review", "to": "@owner"},
+            "work: rest": {"from": "work", "to": "@owner"},
         },
     }
 

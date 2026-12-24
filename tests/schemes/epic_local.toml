@@ -271,3 +271,19 @@ phase = "after"
 when = "conflict && !(result('base conflict') == 'retry' && !passed('merge base'))"
 to = "base conflict"
 order = 2
+
+# A result no other edge takes is the owner's (#1424).
+[workflows."epic local".edges."checks: else"]
+from = "checks"
+to = "@owner"
+order = 1001
+
+[workflows."epic local".edges."epic branch: else"]
+from = "epic branch"
+to = "@owner"
+order = 1001
+
+[workflows."epic local".edges."merge locally: else"]
+from = "merge locally"
+to = "@owner"
+order = 1001

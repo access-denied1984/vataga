@@ -49,6 +49,7 @@ def part(ctx, role="reviewer", folder=None):
 # the reviewer gets the walk check instead of its question check, so its `invalid question` edge has no result to follow (it never fires)
 ROLE = '[roles.reviewer]\ncheck = "walk"\ntail_lines = 40\n' + "".join(
     f'[workflows."{flow}".edges."reviewer: invalid question"]\nwhen = "result == \'failed\' && result == \'changed\'"\n'
+    f'[workflows."{flow}".edges."reviewer: no scenario"]\nfrom = "reviewer"\nto = "@owner"\nwhen = "result in [\'no scenario\', \'invalid verdict\']"\n'      # the walk's own words
     for flow in ("task", "task local", "pr comments"))
 LISTED = ROLE + '[walk]\n'
 

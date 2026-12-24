@@ -70,6 +70,9 @@ when = "result == 'stop'"
 [workflows.own.edges."worker: round limit: owner"]
 from = "worker: round limit"
 to = "@owner"
+[workflows.own.edges."worker: owner"]
+from = "worker"
+to = "@owner"
 """)      # a scheme workflow of the owner's own: a role, its failure route, and the ask the round limit opens
 
 

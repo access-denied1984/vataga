@@ -267,3 +267,29 @@ phase = "after"
 when = "stale('fixer')"
 to = "fixer"
 order = 6
+
+# A result no other edge takes is the owner's (#1424).
+[workflows."pr comments".edges."checks: else"]
+from = "checks"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."fixer: else"]
+from = "fixer"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."pr branch: else"]
+from = "pr branch"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."push: else"]
+from = "push"
+to = "@owner"
+order = 1001
+
+[workflows."pr comments".edges."reviewer: else"]
+from = "reviewer"
+to = "@owner"
+order = 1001

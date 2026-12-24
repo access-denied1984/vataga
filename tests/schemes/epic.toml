@@ -316,3 +316,24 @@ phase = "after"
 when = "pr == null && passed('checks') && !passed('open PR') && !passed('close task')"
 to = "open PR gate"
 order = 1
+
+# A result no other edge takes is the owner's (#1424).
+[workflows.epic.edges."checks: else"]
+from = "checks"
+to = "@owner"
+order = 1001
+
+[workflows.epic.edges."epic branch: else"]
+from = "epic branch"
+to = "@owner"
+order = 1001
+
+[workflows.epic.edges."merge: else"]
+from = "merge"
+to = "@owner"
+order = 1001
+
+[workflows.epic.edges."push: else"]
+from = "push"
+to = "@owner"
+order = 1001

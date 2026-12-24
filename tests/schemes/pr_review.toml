@@ -100,3 +100,9 @@ to = "task closed"
 phase = "after"
 when = "conflict"
 to = "base conflict"
+
+# A result no other edge takes is the owner's (#1424).
+[workflows."pr review".edges."pr reviewer: else"]
+from = "pr reviewer"
+to = "@owner"
+order = 1001

@@ -173,7 +173,8 @@ def _target_moves(scene):
 def _no_edge(scene):
     ctx = ctx_of(scene)
     if any(edge.id == EDGE for edge in ctx.loaded.scheme(REPOSITORY, "task").edges):
-        settings_of(ctx, f'[workflows.task.edges."{EDGE}"]\ndisabled = true\n')
+        # the scheme still has to take the result (#1424): a default edge takes it, none names it
+        settings_of(ctx, f'[workflows.task.edges."{EDGE}"]\ndisabled = true\n[workflows.task.edges."worker: else"]\nfrom = "worker"\nto = "@owner"\n')
 
 
 # ---- a conflict in the worktree: made by git itself, once, by the first merge of the target

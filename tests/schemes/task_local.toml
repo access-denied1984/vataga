@@ -294,3 +294,29 @@ to = "worker"
 order = 3
 return = true
 via = "conflict"
+
+# A result no other edge takes is the owner's (#1424).
+[workflows."task local".edges."branch: else"]
+from = "branch"
+to = "@owner"
+order = 1001
+
+[workflows."task local".edges."checks: else"]
+from = "checks"
+to = "@owner"
+order = 1001
+
+[workflows."task local".edges."merge locally: else"]
+from = "merge locally"
+to = "@owner"
+order = 1001
+
+[workflows."task local".edges."reviewer: else"]
+from = "reviewer"
+to = "@owner"
+order = 1001
+
+[workflows."task local".edges."worker: else"]
+from = "worker"
+to = "@owner"
+order = 1001

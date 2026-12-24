@@ -17,10 +17,12 @@ start = "worker"
 [workflows.flowx.nodes.worker]
 kind = "role"
 role = "worker"
+on_limit = "round limit"
 next = "reviewer"
 [workflows.flowx.nodes.reviewer]
 kind = "role"
 role = "reviewer"
+on_limit = "round limit"
 passes = ["go"]
 [workflows.flowx.nodes.done]
 kind = "end"
@@ -34,6 +36,16 @@ to = "@owner"
 when = "result == 'no_go'"
 [workflows.flowx.edges."reviewer: rest"]
 from = "reviewer"
+to = "@owner"
+[workflows.flowx.nodes."round limit"]
+kind = "ask"
+options = ["stop"]
+[workflows.flowx.edges."round limit: stop"]
+from = "round limit"
+to = "done"
+when = "result == 'stop'"
+[workflows.flowx.edges."worker: rest"]
+from = "worker"
 to = "@owner"
 '''
 NO_GO = ("workflows", "flowx", "edges", "reviewer: no_go", "to")

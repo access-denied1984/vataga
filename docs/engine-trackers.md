@@ -218,6 +218,10 @@ to = "owner yes on push target"
 when = "result == 'changed'"
 order = 2
 
+[repositories."owner/name".workflows."task local".edges."push target: owner"]     # every other result is a question
+from = "push target"
+to = "@owner"
+
 [repositories."owner/name".workflows."task local".nodes."push target: round limit"]
 kind = "ask"
 options = ["one more round", "stop"]

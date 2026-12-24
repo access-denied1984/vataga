@@ -9,7 +9,9 @@ from tests.engine import test_live_check as live_check
 from tests.engine import test_qa_prompt as prompt
 from tests.engine import test_run as base
 
-ROLE = '[roles.reviewer]\ncheck = "even"\ntail_lines = 7\n'
+ROLE = '[roles.reviewer]\ncheck = "even"\ntail_lines = 7\n' + "".join(
+    f'[workflows."{flow}".edges."reviewer: nothing to do"]\nfrom = "reviewer"\nto = "@owner"\nwhen = "result == \'nothing to do\'"\n'      # the check's own word
+    for flow in ("task", "task local", "pr comments"))
 
 
 def even_check():

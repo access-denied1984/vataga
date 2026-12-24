@@ -46,7 +46,8 @@ def linear(name, steps, passes=None, on=None, per=None, again_when="", starts_wh
         nodes[before]["next"] = after
     nodes["done"] = {"kind": "end", "reason": "done"}
     nodes["stopped"] = {"kind": "end"}
-    edges = {}
+    # a result that neither passes nor has a route of `on` is the owner's: the check wants every result taken
+    edges = {f"{s}: else": {"from": s, "to": "@owner", "order": 1001} for s in steps}
     for n, (key, target) in enumerate(sorted(on.items()), 1):
         step, _, result = key.partition(": ")
         edges[key] = {"from": step, "to": target, "when": f"result == '{result}'", "order": n}
