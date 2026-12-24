@@ -827,6 +827,21 @@ def restart_task(engine, ref, keep_branch=False):
     daemon.wake(engine.state, ref.text(), engine.loaded)
 
 
+def answer_task(engine, ref, option, text=None):
+    """The owner's answer to a task nothing is asked of, under its step lock: `retry` for one that waits for repair. The entry
+    `{retry: <step>}` is no result: it ends the count of failures and leaves the path of the round as it was, so the step is tried
+    at the next decision. `AnswerError` for anything else."""
+    from . import daemon        # the daemon imports this module
+    journal = journal_of(engine, ref)
+    with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+        entries = journal.read()
+        step = None if option != RETRY or open_asks(entries) else run.step_waited_for(engine, ref, entries)
+        if step is None:
+            raise AnswerError(f"nothing is asked of the owner on {ref.text()}")
+        journal.append({RETRY: step, "source": "owner", **({"data": {"text": text}} if text else {})})
+    daemon.wake(engine.state, ref.text(), engine.loaded)
+
+
 def _of(asked):
     """What an owner's retry of a branch's question says: whose it answers (it has no token: it acts on the task)."""
     token = entries_module.token_of(asked)

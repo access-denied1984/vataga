@@ -121,3 +121,30 @@ def words_in_row(entries, node):
                 break
             found += 1
     return found
+
+
+def standing_question(entries, asks, answering):
+    """`(asked entry, left to the owner)` of the question of an ask a failure leads to (`asks`) while it stands, else None. It is held (`holds`)
+    until the ask has a result, or the owner stops the task, or the round ends. The answering role (its nodes, `answering`) is not started
+    again for it once it raised, was refused or was lost, returned `failed`, or the facts could not be read."""
+    found, left = None, False
+    for entry in entries:
+        if entry.get("holds") and entry.get("asked") in asks:
+            if found is None or found["asked"] != entry["asked"]:
+                found, left = entry, False
+        elif found:
+            if (_result(entry) and entry["step"] == found["asked"]) or entry.get("action") == "stop" or "ended" in entry:
+                found = None
+            else:
+                left = left or _gave_no_answer(entry, answering, found["asked"])
+    return (found, left) if found else None
+
+
+def _gave_no_answer(entry, answering, ask):
+    """Whether `entry` says the answering role will give no answer to `ask`."""
+    if entry.get("error") in (*answering, "facts"):
+        return not entry.get("transient")
+    aborted = entry.get("aborted")
+    if isinstance(aborted, str) and aborted in answering:
+        return entry.get("spends") is not False and not entry.get("stage")
+    return _result(entry) and entry["step"] in answering and entry["result"] == "failed" and entry.get("answers") == ask
