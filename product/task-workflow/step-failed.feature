@@ -164,7 +164,7 @@ Feature: A step that keeps failing
 
   Rule: Every result of a step has an edge
 
-    @target @task-1424
+    @task-1424
     Scenario: A result that no edge takes is refused when the settings load
       Given the settings hold a workflow whose step "merge" has no edge for the result "refused"
       When the settings are loaded

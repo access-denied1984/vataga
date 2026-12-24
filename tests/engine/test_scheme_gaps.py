@@ -1,35 +1,106 @@
-"""Every result of a step of a shipped workflow has a written edge: none is left to the hidden edge to the owner (#1424)."""
+"""Every result of a step of a shipped workflow has a written edge, and a scheme with a gap is refused (#1424)."""
 import pytest
 
 from vataga import shipped
 from vataga.engine import interpret, scheme_check, settings
 from vataga.engine.decisions import Ask, End, Step
+from vataga.engine.scheme import parse
 from tests.engine import schemes
 from tests.engine.cases import e, facts
 
 LOADED = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
 LIVE = settings.SettingsLive(LOADED, None)
-NEVER_GIVEN = {"no question asked"}      # no code gives it
+class Roles:
+    """The live settings of a small scheme: one role `worker` whose verdicts are `done` and `ask_owner`, of which `done` passes."""
+
+    def __init__(self, rounds=None):
+        self.bound = rounds
+
+    def passes(self, role):
+        return frozenset({"done"})
+
+    def rounds(self, role):
+        return self.bound
+
+    def verdicts(self, role):
+        return ("done", "ask_owner")
+
+    def writes_code(self, role):
+        return False
+
+    def setting(self, key):
+        return None
+
+    def setting_known(self, key):
+        return True
 
 
-def left_to_the_hidden_edge(scheme):
-    """`(node, result)` of every result a node with the hidden edge (`<node>: else`) has that neither passes it nor is named by a guard."""
-    found = []
-    for edge in scheme.edges:
-        if edge.id != f"{edge.from_}: else" or edge.to != scheme_check.OWNER:
-            continue
-        node = scheme.nodes[edge.from_]
-        guards = [scheme_check._parsed(e.when) for e in scheme.edges if e.from_ == node.id and e.when and e.when != "passed()"]
-        passes = set(node.passes or ()) or set(LIVE.passes(scheme_check.role_of(node, LIVE)))
-        skipped = passes | NEVER_GIVEN | ({"failed"} if node.id == "setup" else set())      # `setup: failed` outside its interrupt is never given
-        found += [(node.id, result) for result in scheme_check._domain(scheme, LIVE, node)
-                  if result not in skipped and not any(scheme_check._covers(guard, result) for guard in guards)]
-    return found
+def problems(edges, live=None, node=None, **top):
+    """The errors the check finds in a scheme of one role node `work` with `edges` as `(to, when)` after its `next`."""
+    nodes = {"work": {"kind": "role", "role": "worker", "next": "done", **(node or {})}, "done": {"kind": "end"}}
+    edges = {f"e{n}": {"from": "work", "to": to, **({"when": when} if when else {})} for n, (to, when) in enumerate(edges)}
+    scheme = parse("task", {"start": "work", "nodes": nodes, "edges": edges, **top})
+    return [p for p in scheme_check.check(scheme, live or Roles()) if p.level == "error"]
 
 
-@pytest.mark.parametrize("workflow", sorted(LOADED.names("workflows")))
-def test_every_result_of_a_shipped_workflow_has_a_written_edge(workflow):
-    assert left_to_the_hidden_edge(LOADED.scheme(None, workflow)) == []
+def untaken(found):
+    return sorted(p.message for p in found if p.message.startswith("no edge takes"))
+
+
+def gap(*results, node="work"):
+    return sorted(f"no edge takes the result '{result}' of {node}" for result in results)
+
+
+REST = "result in ['ask_owner', 'failed', 'changed']"
+
+
+def test_next_adds_no_edge_to_the_owner():
+    scheme = parse("task", {"start": "work", "nodes": {"work": {"kind": "role", "role": "worker", "next": "done"}, "done": {"kind": "end"}}})
+    assert [(e.to, e.when) for e in scheme.edges] == [("done", "passed()")]
+
+
+def test_each_result_no_edge_takes_is_named():
+    assert untaken(problems([])) == gap("ask_owner", "failed", "changed")
+
+
+@pytest.mark.parametrize("edges", [[("@owner", REST)], [("@owner", "")], [("@owner", "!passed()")]])
+def test_a_written_edge_or_a_default_takes_the_rest(edges):
+    assert problems(edges) == []
+
+
+def test_an_edge_that_holds_only_sometimes_leaves_its_result_untaken():
+    found = problems([("done", f"{REST} && visits('work') < 2")])
+    assert untaken(found) == gap("ask_owner", "failed", "changed")
+
+
+def test_guards_need_no_default_once_they_take_every_result():
+    assert problems([("done", "result == 'failed'"), ("@owner", "result != 'failed' && !passed()")]) == []
+
+
+def test_a_node_without_a_result_still_needs_a_default():
+    nodes = {"hold": {"kind": "xor"}, "done": {"kind": "end"}}
+    scheme = parse("task", {"start": "hold", "nodes": nodes, "edges": {"e": {"from": "hold", "to": "done", "when": "false"}}})
+    assert [p.key for p in scheme_check.check(scheme, Roles())] == ["edges"]
+
+
+def test_a_limit_without_on_limit_is_refused():
+    for found in (problems([("@owner", "")], node={"max_visits": 2}), problems([("@owner", "")], live=Roles(rounds=3))):
+        assert [(p.path, p.key) for p in found] == [("workflows.task.nodes.work", "on_limit")]
+
+
+def test_a_setup_that_only_an_interrupt_enters_needs_no_edge_for_failed():
+    nodes = {"setup": {"kind": "action", "do": "setup", "passes": ["ok"], "next": "done"}, "done": {"kind": "end"}}
+    interrupt = {"setup": {"phase": "first", "when": "false", "to": "setup"}}
+    scheme = parse("task", {"start": "done", "nodes": nodes, "interrupts": interrupt})
+    assert untaken(scheme_check.check(scheme, Roles())) == []
+    inline = parse("task", {"start": "setup", "nodes": nodes})
+    assert untaken(scheme_check.check(inline, Roles())) == gap("failed", node="setup")
+
+
+def test_an_ask_names_the_option_no_edge_takes():
+    nodes = {"q": {"kind": "ask", "options": ["retry", "stop"]}, "done": {"kind": "end"}}
+    scheme = parse("task", {"start": "q", "nodes": nodes, "edges": {"e": {"from": "q", "to": "done", "when": "result == 'stop'"}}})
+    assert untaken(scheme_check.check(scheme, Roles())) == gap("retry", node="q")
 
 
 def decide(scheme, journal, **known):

@@ -4,7 +4,7 @@ import importlib
 from dataclasses import dataclass
 
 from ..questions import application as questions
-from . import answer_check, cel
+from . import answer_check, cel, question_check
 from . import journal_facts  # noqa: F401  (registers the journal facts)
 from .fact_registry import FACTS
 from .agent import FAILED
@@ -156,7 +156,8 @@ def check_graph(scheme, live):
         mine = [e for e in scheme.edges if e.from_ == id]
         if any(e.when for e in mine):
             defaults = [e for e in mine if not e.when]
-            if len(defaults) != 1:
+            # a node with results needs a default only for a result no guard takes (`_untaken`, which knows the results)
+            if len(defaults) > 1 or not defaults and node.kind not in (*RUNS, "ask"):
                 err(path, "edges", f"{id} has {len(defaults)} edges without when, it needs exactly one (the default)")
         if node.on_limit:
             target = nodes.get(node.on_limit)
@@ -164,6 +165,10 @@ def check_graph(scheme, live):
                 err(path, "on_limit", f"names no node: {node.on_limit}")
             elif target.kind != "ask":
                 err(path, "on_limit", f"on_limit {node.on_limit} is a {target.kind} node, it must be an ask")
+        elif not answers_questions(node):      # past the limit of an answering node the owner gets the asker's question
+            rounds = node.kind == "role" and not _unresolved(node, live) and live.rounds(role_of(node, live)) is not None
+            if node.max_visits is not None or rounds:
+                err(path, "on_limit", f"{id} has a limit and no on_limit: nothing says who is asked past it")
 
     out = _successors(scheme)
     roots = [scheme.start] + [i.to for i in scheme.interrupts] + [i.after_abort for i in scheme.interrupts]
@@ -416,17 +421,19 @@ def _covers(expr, option):
     return False
 
 
-def _possible(expr, result):
-    """Possible truth values with result fixed to `result`; other inputs are unknown."""
+def _possible(expr, result, passes=None):
+    """Possible truth values with result fixed to `result`; other inputs are unknown. With `passes`, the results that pass the node, `passed()` is known too."""
     if isinstance(expr, cel.Not):
-        return {not value for value in _possible(expr.expr, result)}
+        return {not value for value in _possible(expr.expr, result, passes)}
     if isinstance(expr, (cel.And, cel.Or)):
-        left, right = _possible(expr.left, result), _possible(expr.right, result)
+        left, right = _possible(expr.left, result, passes), _possible(expr.right, result, passes)
         if isinstance(expr, cel.And):
             return {a and b for a in left for b in right}
         return {a or b for a in left for b in right}
     if isinstance(expr, cel.Lit) and isinstance(expr.value, bool):
         return {expr.value}
+    if passes is not None and isinstance(expr, cel.Call) and expr.name == "passed" and not expr.args:
+        return {result in passes}
     if isinstance(expr, cel.Cmp):
         def value(part):
             if isinstance(part, cel.Name) and part.parts == ("result",):
@@ -444,6 +451,36 @@ def _possible(expr, result):
         except ValueError:
             pass
     return {True, False}
+
+
+def _never_given(scheme, node, result):
+    """Whether no code gives `node` the result: a question check never returns its word, and a `setup` that an interrupt enters is run again by it
+    before any edge is read, so its `failed` is followed nowhere."""
+    if result == question_check.NONE:
+        return True
+    return node.kind == "action" and _do(node) == "setup" and result == FAILED and any(i.to == node.id for i in scheme.interrupts)
+
+
+def _untaken(scheme, live, node, path, err):
+    """Every result of a step or an ask has an edge that takes it whatever else holds: its default edge, or a guard that is true for that result."""
+    if node.kind not in (*RUNS, "ask") or node.kind == "role" and _unresolved(node, live):      # checked for each repository
+        return
+    if answers_questions(node) and role_of(node, live) == NO_ROLE:
+        return      # the owner answers: no role runs this node
+    # the edge of an ask to the answering role says who is asked, not where an answer leads
+    mine = [e for e in scheme.edges if e.from_ == node.id and not (node.kind == "ask" and is_route(scheme, e))]
+    if any(not e.when for e in mine):
+        return
+    key = "options" if node.kind == "ask" else "edges"
+    domain = _domain(scheme, live, node)
+    if not domain:
+        err(path, key, f"{node.id} has no edge without when, and its results are not known")
+        return
+    passes = node.passes if node.passes is not None else live.passes(role_of(node, live))
+    guards = [g for g in (_parsed(e.when) for e in mine) if g is not None]
+    for result in domain:
+        if not _never_given(scheme, node, result) and not any(_possible(g, result, passes) == {True} for g in guards):
+            err(path, key, f"no edge takes the result {result!r} of {node.id}")
 
 
 def _stands_for(edge, ask):
@@ -709,13 +746,7 @@ def check_semantic(scheme, live, host_supports=None):
             err(path, "repeat", f"the command {id} needs repeat = \"safe\" or a done_when")
         if node.kind == "command":
             _command_words(node, path, err)
-        if node.kind == "ask":
-            mine = [e for e in scheme.edges if e.from_ == id]
-            if not any(not e.when for e in mine):
-                guards = [_parsed(e.when) for e in mine]
-                for option in node.options:
-                    if not any(g is not None and _covers(g, option) for g in guards):
-                        err(path, "options", f"the option {option!r} of {id} has no edge on result == {option!r} and there is no default")
+        _untaken(scheme, live, node, path, err)
         if node.on_limit in nodes and nodes[node.on_limit].kind == "ask":
             ask = nodes[node.on_limit]
             ends = any(e.from_ == ask.id and nodes.get(e.to) is not None and nodes[e.to].kind == "end" for e in scheme.edges)
