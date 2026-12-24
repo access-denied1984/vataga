@@ -201,7 +201,7 @@ Feature: The core serves the repositories that are pulled
       Then the core updates the checkout after the step ends and exits to start again
       And it takes its leases back at once on the new code
 
-    @target @task-1298
+    @task-1298
     Scenario: The core tends the machine when it serves alone
       Given the core serves alone
       And a stand is up that no round holds

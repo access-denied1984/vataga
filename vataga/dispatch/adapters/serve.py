@@ -23,7 +23,7 @@ from pathlib import Path
 
 from vataga import shipped
 from vataga.dispatch.adapters.store import HELD_SLOTS, NO_GENERATION, Store
-from vataga.dispatch.adapters import front, hub, remote as hub_link, runs
+from vataga.dispatch.adapters import front, hub, jobs, remote as hub_link, runs
 from vataga.dispatch.adapters.door import Door
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
@@ -155,6 +155,7 @@ class Core:
         self.started_at, self.moved_to, self.moved_at, self.next_head, self.chat_gate = self.checkout.head(), None, None, 0.0, None   # the commit the code runs at
         self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
+        self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
         self.repairs, self.stepped = daemon.RepairNotices(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
@@ -223,6 +224,7 @@ class Core:
         if hub.is_hub(self.loaded) or self.remote:
             context.set_generation_source(None)
         self.close_door()
+        jobs.stop_models(self)
         self.pool.shutdown(wait=False)
         self.turns.shutdown(wait=False)
         if self.store is not None:
@@ -1054,16 +1056,27 @@ class Core:
         self.job_due[key] = now + every
         self.jobs[key] = self.pool.submit(work, engine)
 
+    def start_machine_job(self, kind, now, every, work):
+        """`work()` on the pool, a job of the whole machine: at most one of the kind at a time, again after `every` seconds."""
+        key = (kind, None)
+        if key in self.jobs or now < self.job_due.get(key, 0.0):
+            return
+        self.job_due[key] = now + every
+        self.jobs[key] = self.pool.submit(work)
+
     def run_jobs(self, now):
-        """The timed jobs of each pulled repository, each on the pool: the open writes rechecked every
-        `writes.recheck_after` and noticed, the newer runs closed after each pass, and the idle queue watched."""
+        """The timed jobs, each on the pool: of each pulled repository, the open writes rechecked every
+        `writes.recheck_after` and noticed, the runs without isolation swept, the newer runs closed after each pass, and the idle queue watched;
+        of the machine, while the core serves alone, what `jobs.tend_machine` starts."""
         for key, future in list(self.jobs.items()):
             if future.done():
                 del self.jobs[key]
                 if future.exception() is not None:
-                    self.log(f"core: {key[1]}: {key[0]} failed: {future.exception()!r}")
+                    self.log(f"core: {key[1] or 'the machine'}: {key[0]} failed: {future.exception()!r}")
         watch = self.value("core.watch_interval")
+        jobs.tend_machine(self, now)
         for repository in sorted(self.pulled):
+            self.start_job("sweep legacy", repository, now, daemon.LEGACY_EVERY, lambda engine: jobs.sweep_legacy(self, engine))
             self.start_job("recheck writes", repository, now, self.value("writes.recheck_after"), lambda engine, now=now: self.recheck_writes(engine, now))
             self.start_job("notice writes", repository, now, watch, lambda engine: self.notice_writes(engine))
             if self.remote:     # its hub closes the newer runs and watches the queue

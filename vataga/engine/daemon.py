@@ -1807,25 +1807,11 @@ class Daemon:
         return list(found.values())
 
     def reconcile_stands(self):
-        """Take down the stands no round needs any more (`stands.reconcile`); whoever waits for one that was freed is woken."""
-        if not (stands.folder(self.loaded) / stands.FILE).exists():
-            return
-
-        def journal_of(repository, reference):
-            journal = Journal(repository, reference.rpartition("#")[2], self.fleet.root_of(reference) or self.state)
-            return journal.read() if journal.path.exists() else None
-
-        def repository_of(repository):          # not `loaded_of`: it falls back to the settings without the repository layer
-            engine = self.engine(repository)
-            return None if engine is None else (engine.loaded, run.command_runner(engine))
+        """Take down the stands no round needs any more (`stands.tend`); whoever waits for one that was freed is woken."""
         try:
-            # every engine runs commands in the same folder; with none connected, the runner of the settings does
-            engine = next(iter(self.engines().values()), SimpleNamespace(command=None, loaded=self.loaded, repository=None))
-            for reference in stands.reconcile(self.loaded, journal_of, run.command_runner(engine), self.clock(), log=self.log,
-                                              repository_of=repository_of,
-                                              notices_of=lambda repository: Journal(repository, 0, self.state),
-                                              opened=lambda: setattr(self, "inbox_changed", True)):
-                wake(self.state, reference, self.loaded)
+            stands.tend(self.loaded, self.state, self.clock(), engine_of=self.engine, engines=self.engines, root_of=self.fleet.root_of,
+                        wake=lambda reference: wake(self.state, reference, self.loaded), log=self.log,
+                        opened=lambda: setattr(self, "inbox_changed", True))
         except Exception as error:      # a claims file that cannot be read must not stop the daemon
             self.log(f"engine: the stands were not reconciled: {error}")
 
@@ -2459,7 +2445,8 @@ class Daemon:
             self.inbox_changed = self.repairs_due = True
             for engine in self.looped_engines().values():
                 self.close_newer(engine)
-            self.tend_models(now)
+            if not self.yields:         # the machine's duties are the core's then (`dispatch/adapters/jobs.py`)
+                self.tend_models(now)
             if (took := self.clock() - now) > self.value("daemon.poll_interval"):
                 self.log(f"engine: the poll took {took:.0f}s (daemon.poll_interval is {self.value('daemon.poll_interval')}s); GitHub requests of the last hour: {self.stats.counts()}")
         elif asked:
@@ -2484,7 +2471,8 @@ class Daemon:
         if not self.yields:
             self.fleet.tick(self)
         self.watch_agents()
-        self.reconcile_stands()
+        if not self.yields:
+            self.reconcile_stands()
         for _ in range(STEPS_AT_MOST):
             self.harvest()
             self.flush_waiting_chats()          # before the dispatch: a slot is spent once, by whichever asks first
@@ -2511,24 +2499,11 @@ class Daemon:
 
     def tend_models(self, now):
         """Once per poll, each managed provider: its unit is recorded as this daemon's, an idle one is unloaded (`runtimes.tend`)."""
-        pid = os.getpid()
-        started = runtimes.system._started(pid)
-        for provider in self.loaded.names("providers"):
-            try:
-                if runtimes.managed(self.loaded, provider):
-                    runtimes.tend(self.loaded, self.state, provider, datetime.fromtimestamp(now, timezone.utc), pid, started,
-                                  lambda provider=provider: model_use.running(self.state, provider), self.log)
-            except OSError as error:
-                self.log(f"engine: {provider}: the model is not tended: {error}")
+        runtimes.tend_all(self.loaded, self.state, now, lambda provider: model_use.running(self.state, provider), self.log)
 
     def stop_models(self):
         """A clean stop: the units no run uses are unloaded."""
-        for provider in self.loaded.names("providers"):
-            try:
-                if runtimes.managed(self.loaded, provider):
-                    runtimes.stop_idle(self.loaded, self.state, provider, lambda provider=provider: model_use.running(self.state, provider), self.log)
-            except OSError as error:
-                self.log(f"engine: {provider}: the model is not unloaded: {error}")
+        runtimes.stop_idle_all(self.loaded, self.state, lambda provider: model_use.running(self.state, provider), self.log)
 
     def recheck_writes(self, now):
         """The writes open longer than `writes.recheck_after`: those a read proves are settled (`writes/verify.py`)."""
@@ -2741,7 +2716,8 @@ class Daemon:
         stopped.set()
 
         def close():                # a unit's unload, an API request or the watcher may block: never past the deadline
-            self.stop_models()
+            if not self.yields:
+                self.stop_models()
             if server is not None:
                 server.stop()
             if watcher.ident is not None:

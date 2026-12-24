@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
 from . import journal as journal_module, settings
@@ -240,6 +241,28 @@ def reconcile(loaded, journal_of: Callable[[str, str], list | None], runner, now
             log(f"stands: {claim.stand}#{claim.slot} of {claim.ref}: {error}")
     notices()           # a slot that just became `dirty`
     return list(dict.fromkeys(woken))
+
+
+def tend(loaded, state, now: float, *, engine_of, engines, root_of, wake, log, opened: Callable[[], None] = lambda: None) -> None:
+    """`reconcile` as the machine's engine runs it: each claim is read in its task's journal (under `root_of(reference)`, else `state`) and
+    taken down with the settings and the runner of `engine_of(repository)`; `engines()` are those connected. `wake(reference)` is called for
+    whoever waited for a slot that was freed."""
+    if not (folder(loaded) / FILE).exists():
+        return
+    from . import run      # it imports this module
+
+    def journal_of(repository, reference):
+        journal = journal_module.Journal(repository, reference.rpartition("#")[2], root_of(reference) or state)
+        return journal.read() if journal.path.exists() else None
+
+    def repository_of(repository):          # not the settings without the repository layer: they may not say the boundary
+        engine = engine_of(repository)
+        return None if engine is None else (engine.loaded, run.command_runner(engine))
+    # every engine runs commands in the same folder; with none connected, the runner of the settings does
+    engine = next(iter(engines().values()), SimpleNamespace(command=None, loaded=loaded, repository=None))
+    for reference in reconcile(loaded, journal_of, run.command_runner(engine), now, log=log, repository_of=repository_of,
+                               notices_of=lambda repository: journal_module.Journal(repository, 0, state), opened=opened):
+        wake(reference)
 
 
 def _reconcile(loaded, journal_of, runner, now, where, claim, log, repository_of) -> list[str]:

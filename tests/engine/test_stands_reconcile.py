@@ -435,11 +435,11 @@ def test_release_wakes_waiters(context, tmp_path):
 def test_tick_reconciles_after_the_agents_are_watched():
     order = []
     names = ("reload", "migrate", "connect_notifier", "read_wakes", "read_hooks", "try_again", "notice_writes", "watch_agents", "reconcile_stands", "harvest", "flush_waiting_chats",
-             "watch_repairs", "watch_idle", "watch_holds", "watch_rules_waits", "update_code", "notify_owner")
+             "watch_repairs", "watch_idle", "watch_holds", "watch_rules_waits", "keep_code_current", "notify_owner")
     found = SimpleNamespace(**{name: (lambda *args, name=name: order.append(name)) for name in names},
                             clock=lambda: 0.0, read_adapter_events=lambda: [], last_poll=None, next_poll=1.0, next_safety=1.0,
                             next_recheck=1.0, fleet=SimpleNamespace(tick=lambda d: None), dispatch=lambda: 0, state=None,
-                            chats_queued=False)
+                            chats_queued=False, yields=False)
     daemon.Daemon.tick(found)
     assert order.index("reconcile_stands") == order.index("watch_agents") + 1
 

@@ -12,7 +12,8 @@ import urllib.request
 from pytest_bdd import given, then, when
 
 from vataga.dispatch.adapters.door import Door
-from vataga.engine import api, daemon, inbox, notify
+from vataga.engine import api, daemon, inbox, notify, runtimes, stands
+from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.adapters import telegram_bot
 from tests.product.patience import WAIT
 from tests.product.steps.front_door_steps import QUESTION, turn_until as turns_until
@@ -68,6 +69,11 @@ class Telegram:
 
 @given('every repository of the machine says core = "pull"')
 def _every_repository_pulled(scene, monkeypatch):
+    pulled_machine(scene, monkeypatch)
+
+
+def pulled_machine(scene, monkeypatch, engine_extra=""):
+    """A machine whose one repository is pulled, no core started yet."""
     scene.tmp.mkdir(parents=True, exist_ok=True)
     token = scene.tmp / "bot.token"
     token.write_text("123:secret\n")
@@ -77,7 +83,7 @@ def _every_repository_pulled(scene, monkeypatch):
     settings = (f'[api]\nport = {port}\npublic_port = {public_port}\ntoken_file = "{scene.tmp / "api.token"}"\n'
                 f'[web]\napi_url = "https://vataga.example"\n'
                 f'[telegram]\nvia = "bot"\ntoken_file = "{token}"\nowners = [{OWNER}]\n')
-    scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",), engine_extra=settings, core=False)
+    scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",), engine_extra=settings + engine_extra, core=False)
     scene.telegram = telegram
     scene.update.agent.verdicts[("worker", 1)] = QUESTION
 
@@ -174,3 +180,53 @@ def _takes_its_leases_back(scene):
     new = world.start_core(door=Door)       # no turn and no time: the start itself takes the lease
     assert new.started_at == scene.moved_to
     assert new.store.lease("alpha#1").executor == new.executor != old.executor
+
+
+# Scenario: The core tends the machine when it serves alone
+
+LOCAL = ('[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "x.gguf"\nwindow = 5\n')
+
+
+@given("the core serves alone")
+def _the_core_serves_alone(scene, monkeypatch):
+    pulled_machine(scene, monkeypatch, LOCAL)
+    world = scene.update
+    scene.unloaded, scene.scrubbed = [], []
+
+    def unload(runtime, loaded, provider, state):
+        scene.unloaded.append(provider)
+        runtimes.update(state, provider, lambda found: {**found, "state": "stopped", "url": None, "unit": None, "engine": None})
+    monkeypatch.setattr(type(runtimes.RUNTIMES["system"]), "unload", unload)
+    # a model nobody has used for long, and a run's folder that a killed engine left unscrubbed
+    old = "2020-01-01T00:00:00+00:00"
+    runtimes.update(world.state, "box", lambda found: {**found, "state": "ready", "url": "http://127.0.0.1:9", "unit": "u",
+                                                       "ready_at": old, "last_use": old})
+    world.agent.pending_scrubs = lambda: ["left"]
+    world.agent.scrub = lambda handle, hidden: scene.scrubbed.append(handle) or True
+    world.engines["alpha"].command = CommandCheck(state=world.tmp / "checks")
+
+
+@given("a stand is up that no round holds")
+def _a_stand_nobody_holds(scene):
+    world = scene.update
+    scene.down = world.tmp / "down"
+    context = {"folder": str(world.tmp), "checkout": str(world.tmp), "down": f"touch {scene.down}", "head": None, "branch": None, "ref": "alpha#9"}
+    stands.take(world.tmp, {"app": 1}, ("alpha", "alpha#9", 1), {"app": context}, world.clock())
+
+
+@when("the core's timed jobs run")
+def _timed_jobs_run(scene):      # a second or so: the stand's `down` is a real process, which is the seam with the claims
+    world = scene.update
+    world.start_core(door=Door)
+    core_turns_until(world, lambda: not stands.read(world.tmp) and scene.unloaded and scene.scrubbed, "the machine to be tended", seconds=2)
+
+
+@then("the stand is taken down")
+def _stand_taken_down(scene):
+    assert scene.down.exists() and stands.read(scene.update.tmp) == []
+
+
+@then("the local models and the leftovers of runs are tended as the daemon did")
+def _models_and_leftovers(scene):
+    assert scene.unloaded == ["box"] and runtimes.read(scene.update.state, "box")["state"] == "stopped"
+    assert scene.scrubbed == ["left"]
