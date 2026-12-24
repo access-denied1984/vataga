@@ -28,7 +28,7 @@ from vataga.dispatch.application.leases import inherit_leases, renew_leases, ret
 from vataga.dispatch.application import problems as problem_cases
 from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import after, order
-from vataga.engine import bridge, chat, daemon, inbox, migrations, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.engine import bridge, chat, daemon, findings, inbox, migrations, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
 from vataga.engine.adapters import github
@@ -89,10 +89,11 @@ def read_queue(engine, now):
         return found
 
     if take.mode(loaded, repository) == take.ORDER:
-        named, unresolved = take.named(loaded, repository, tracker)
+        repairs = findings.repair_tasks(engine)
+        named, unresolved = take.named(loaded, repository, tracker, repairs)
         entries = entries_of(named)
-        unnamed = take.not_named(loaded, repository, rows, members)
-        unresolved += take.without_tasks(loaded, repository, entries, members)
+        unnamed = take.not_named(loaded, repository, rows, members, repairs)
+        unresolved += take.without_tasks(loaded, repository, entries, members, repairs)
     else:
         entries, unnamed, unresolved = entries_of(rows), [], []
     tree = queue_tree.build(entries, members, None, now)
@@ -132,6 +133,7 @@ class Core:
                                                thread_name_prefix="core")
         self.workers = self.loaded.value("queue.parallel") + self.loaded.value("core.spare_threads")
         self.store, self.executor = None, None
+        self.repair_order = {}      # repository -> the tasks of a repair its last pass joined to the order the queue is read in
         self.intake = None          # the cache of what the sources showed (`vataga.intake`): a step reads it, a pass fills it
         self.reading = {}           # the read of what a step waits for, by repository, in flight
         self.cache, self.flights, self.flying = {}, {}, {}      # engines by repository; steps in flight by reference; running agents of a held task
@@ -443,6 +445,7 @@ class Core:
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
         lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once."""
         def find(through):
+            self.repair_order[through.repository] = findings.repair_tasks(through)
             found = daemon.find(through, create=True, queue=read_queue(through, self.clock()))
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
@@ -568,7 +571,8 @@ class Core:
             return 3
 
     def sort_key(self, reference):
-        named = list(self.value("queue.order"))
+        named = events.with_repairs(list(self.value("queue.order")), [ref for found in list(self.repair_order.values()) for ref in found],
+                                    self.value("repairs.queue"))
         workflow_order = self.value("queue.workflow_order")
         try:
             workflow = refs.parse(self.loaded_of(reference.rpartition("#")[0]), reference).workflow

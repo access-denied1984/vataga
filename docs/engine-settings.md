@@ -578,6 +578,10 @@ joins the cause, and a repair that does not cure it, file nothing more; a failur
 is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
 one that is served and enables no such workflow is named in the daemon's log when it is loaded.
 
+The open tasks of such a finding join the order the queue is read in where that repository takes by order (`queue.take =
+"order"`), as `repairs.queue` says: `first`, `last` (shipped) or `none`, only where `queue.order` names them. A task the order
+names keeps its place there. The parts of a split task of a repair stand where it stood. `queue.order` itself is not rewritten for them.
+
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
 New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.

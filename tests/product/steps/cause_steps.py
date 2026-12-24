@@ -1,6 +1,7 @@
 """Steps of the `@task-1427` examples of `product/inbox/digest.feature`: the tasks that wait for repair for one cause are one problem.
 
 A real `Daemon` over the threaded fake world, one task in each of 3 repositories."""
+import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import findings, inbox
 from vataga.engine.journal import Journal
+from vataga.findings.application import repair
 from tests.product.steps import repair_steps
 from tests.product.steps.digest_steps import Phone
 from tests.product.steps.problem_steps import TELEGRAM, pass_time, rows, turns_until
@@ -188,3 +190,61 @@ def _none_anywhere(scene):
 def _no_new(scene, repository):
     assert findings_of(scene.update, repository) == {}
     assert set(findings_of(scene.update)) == scene.before
+
+
+# ---- the tasks of a repair join the queue
+
+OWNERS = ["beta#2", "alpha#1"]      # the owner's order, as he wrote it
+FILED = f"{ENGINE}#10"              # the task the finding of the failure files
+
+
+@given(parsers.parse('the queue takes tasks in the owner\'s order and repairs stand "{place}"'))
+def _ordered_queue(scene, place):
+    numbers = {"alpha": 1, "beta": 2, ENGINE: 9}
+    world = scene.update = UpdateWorld(
+        scene.tmp, repositories=tuple(numbers), numbers=numbers, code=False, start=datetime.now(timezone.utc),
+        queue={"take": '"order"', "order": json.dumps(OWNERS)},
+        engine_extra=WORKFLOWS + f'[repairs]\nrepository = "{ENGINE}"\nqueue = "{place}"\n')
+    for engine in world.engines.values():
+        engine.now = world.clock.now
+    turns_until(world, lambda: set(OWNERS) <= set(world.daemon.order()))
+
+
+@when("the finding of a failure of the engine files a task")
+def _files_a_task(scene):
+    world = scene.update
+    engine = world.engine(ENGINE)
+    ref, _ = findings.enter(engine, findings.make("vataga/engine/run.py:1", *repair.finding_of("push")), repair="push")
+    Journal(ENGINE, ref.name(), world.state).append({"step": "add tasks", "result": "ok", "data": {"tasks": [10]}, "source": "engine"})
+    reads = len(world.queue_reads)
+
+    def read_again():
+        world.advance(world.poll_interval + 1)
+        return len(world.queue_reads) >= reads + 2 * len(world.engines)
+    turns_until(world, read_again)
+
+
+def queued_tasks(world):
+    return [reference for reference in world.daemon.order() if reference in (*OWNERS, FILED)]
+
+
+@then("that task is the first of the queue")
+def _first(scene):
+    assert queued_tasks(scene.update) == [FILED, *OWNERS]
+
+
+@then("that task is the last of the queue")
+def _last(scene):
+    assert queued_tasks(scene.update) == [*OWNERS, FILED]
+
+
+@then("that task is not in the queue")
+def _not_queued(scene):
+    assert queued_tasks(scene.update) == OWNERS
+
+
+@then("the owner's order in the settings is as he wrote it")
+def _unwritten(scene):
+    world = scene.update
+    assert f"order = {json.dumps(OWNERS)}\n" in (world.tmp / "engine.toml").read_text()
+    assert list(world.daemon.value("queue.order")) == OWNERS

@@ -76,7 +76,7 @@ Feature: The digest
       And a finding waits for repair because its step raised in the engine's code
       Then "acme/engine" has no new finding
 
-    @target @task-1427
+    @task-1427
     Scenario Outline: The tasks of a repair join the queue where the settings say
       Given the queue takes tasks in the owner's order and repairs stand "<place>"
       When the finding of a failure of the engine files a task

@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass
 from ..findings import application as intake
 from ..findings.application import repair as repairs
 from ..ports.tracker import TrackerError
-from . import checks, refs, rounds, targets
+from . import checks, refs, rounds, take, targets
 from .journal import NOTICES, Journal
 
 UNVERIFIED = "unverified"
@@ -356,6 +356,50 @@ def enter_repair(engine, key, location, commit, waits):
         enter(engine, make(location, *repairs.finding_of(key)), seen_at=commit, again=True, repair=key)
     if set(waits) - set(filed):
         journal.append({"repair_cause": key, "waits": sorted(waits), "source": "engine"})
+
+
+def split_repair(engine, source, parts, loaded):
+    """Task `source` is being split into `parts`: each finding of a repair that holds it records them, so they stand where it stood.
+    Returns `repair_tasks` with them."""
+    if engine.repository == loaded.value("repairs.repository"):
+        for journal, entries in repair_journals(engine):
+            split = {"of": source, "parts": list(parts)}
+            if source in repair_numbers(entries) and not any(entry.get("repair_split") == split for entry in entries):
+                journal.append({"repair_split": split, "source": "engine"})
+    return repair_tasks(engine, loaded)
+
+
+def repair_journals(engine):
+    """`(journal, entries)` of each finding of a repair of `engine`'s repository, by the name of the journal."""
+    for name_of, name in sorted(Journal.all(engine.state)):
+        if name_of != engine.repository:
+            continue
+        journal = Journal(name_of, name, engine.state)
+        entries = journal.listed()
+        if any("finding" in entry and "repair" in entry for entry in entries):
+            yield journal, entries
+
+
+def repair_numbers(entries):
+    """The numbers of the tasks of a finding of a repair, the parts of each split one after it."""
+    numbers = list(tasks_of(entries))
+    for entry in entries:
+        split = entry.get("repair_split")
+        if split and split["of"] in numbers:
+            at = numbers.index(split["of"]) + 1
+            numbers[at:at] = [part for part in split["parts"] if part not in numbers]
+    return numbers
+
+
+def repair_tasks(engine, loaded=None):
+    """The tasks of the findings of a repair that join the order the queue of `engine`'s repository is read in: none unless it is
+    `repairs.repository`, takes by order and `repairs.queue` places them. Which of them are open the read of the queue says."""
+    loaded, repository = loaded or engine.loaded, engine.repository
+    if (repository != loaded.value("repairs.repository") or loaded.value("repairs.queue") == "none"
+            or take.mode(loaded, repository) != take.ORDER):
+        return []
+    numbers = dict.fromkeys(number for _, entries in repair_journals(engine) for number in repair_numbers(entries))
+    return [take.text_of(loaded, repository, number) for number in numbers]
 
 
 def of_command(engine, workflow, since):

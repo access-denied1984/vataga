@@ -375,6 +375,7 @@ SKILL_PLACES = Table({
 })
 
 TAKE = ("status", "order")        # `queue.take`
+REPAIRS_QUEUE = ("first", "last", "none")       # `repairs.queue`
 QUEUE_MODES = ("always", "schedule", "pause")     # `queue.mode`
 BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")      # the pages `web.budget_kb` names
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
@@ -589,6 +590,7 @@ SPEC = Table({
     "repairs": Table({
         "repository": Leaf("str", machine=True, empty=True, description='The repository a failure of the engine is entered in as a finding, one for each cause; `""`: none. One that is not served gets none.'),
         "helpers": Leaf("list", machine=True, empty=True, description="Globs of files passed over when the line of the engine that raised is looked for."),
+        "queue": Leaf("str", machine=True, enum=REPAIRS_QUEUE, description='Where the tasks of a repair stand when `queue.take = "order"`: `first` or `last` in the order the queue is read in (`queue.order` is not rewritten); `none`: only where the owner puts them.'),
         "show": Leaf("table", machine=True, description="`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."),
     }),
     "provider_defaults": Table(PROVIDER_DEFAULTS),

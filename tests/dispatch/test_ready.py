@@ -1,6 +1,7 @@
 """An event makes a task ready once, and a step's outcome decides what comes next."""
 import pytest
 
+from vataga.dispatch.application.ready import with_repairs
 from vataga.dispatch.adapters.store import Store
 from vataga.dispatch.application.leases import take_ready
 from vataga.dispatch.application.ready import found, hang, record_event, release, run_ended, settle
@@ -182,3 +183,17 @@ def test_the_end_of_a_run_lets_go_of_the_lease_and_readies_the_task(store):
     run_ended(store, "app#1", 20.0)
     assert store.lease("app#1") is None and [(row.reference, row.reason) for row in store.ready(20.0)] == [("app#1", "run ended")]
     assert [item.reference for item in take_ready(store, CORE, {"app": 1}, 20.0)] == ["app#1"]
+
+
+@pytest.mark.parametrize("place, found", [
+    ("first", ["r#7", "r#8", "r#1", "r#2"]),
+    ("last", ["r#1", "r#2", "r#7", "r#8"]),
+    ("none", ["r#1", "r#2"]),
+])
+def test_the_tasks_of_a_repair_join_the_owners_order_where_the_setting_says(place, found):
+    assert with_repairs(["r#1", "r#2"], ["r#7", "r#8"], place) == found
+
+
+@pytest.mark.parametrize("place", ["first", "last"])
+def test_a_task_the_owner_named_keeps_his_place(place):
+    assert with_repairs(["r#1", "r#7", "r#2"], ["r#7"], place) == ["r#1", "r#7", "r#2"]

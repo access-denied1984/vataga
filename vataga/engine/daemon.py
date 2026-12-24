@@ -85,6 +85,7 @@ from . import (api, api_json, branches, bridge, chat, events, findings, funnel, 
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
 from ..dispatch.application import failures as failed_steps
+from ..dispatch.application.ready import with_repairs
 from ..intake.domain.budget import busy_text
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
@@ -733,6 +734,7 @@ class Daemon:
         self.found = {}                 # repository -> the references its last find gave
         self.selected = {}              # repository -> `take.selection` its last find was made by
         self.by_order = set()           # the references last found because `queue.order` named them
+        self.repair_order = {}          # repository -> the tasks of a repair its last read of the queue joined to the order
         self.started = {}               # repository -> when a step of it last started (or when the daemon first saw it): the idle notice counts from there
         self.check_machine_with = machine_check or (lambda *args: machine_check_.causes(*args))     # `(loaded, repository, state, now)` -> the causes
         self.machine_causes = {}        # repository -> the `machine_check.Cause`s of its last check: it takes no task while there are any
@@ -949,8 +951,10 @@ class Daemon:
         return sorted(live, key=place.get)
 
     def owner_order(self):
-        """`queue.order` with each epic replaced by its tasks (`take.expanded`)."""
-        return take.expanded(self.value("queue.order"), self.epics,
+        """`queue.order`, joined by the tasks of a repair as the last read of the queue found them, with each epic replaced by its tasks
+        (`take.expanded`)."""
+        repairs = [reference for found in list(self.repair_order.values()) for reference in found]
+        return take.expanded(with_repairs(list(self.value("queue.order")), repairs, self.value("repairs.queue")), self.epics,
                              lambda repository: self.loaded_of(repository) if repository in self.served() else None)
 
     # the changes
@@ -1353,10 +1357,11 @@ class Daemon:
         try:
             rows = tracker.queue()
             if take.mode(loaded, repository) == take.ORDER:
-                named, unresolved = take.named(loaded, repository, tracker)
+                repairs = self.repair_order[repository] = findings.repair_tasks(engine)
+                named, unresolved = take.named(loaded, repository, tracker, repairs)
                 entries, members = self.queue_entries(engine, named, old)
-                unresolved += take.without_tasks(loaded, repository, entries, members)
-                unnamed = take.not_named(loaded, repository, rows, members)
+                unresolved += take.without_tasks(loaded, repository, entries, members, repairs)
+                unnamed = take.not_named(loaded, repository, rows, members, repairs)
             else:
                 entries, members = self.queue_entries(engine, rows, old)
         except Exception as error:      # a tracker may fail in any way: the tree stays
@@ -3011,7 +3016,7 @@ def task_rows(loaded, engines, state, facts, titles=None):
             if ref not in wanted and run.runs_something(engine, ref):
                 wanted.append(ref)
         by_order = take.mode(engine.loaded, repository) == take.ORDER
-        taken = take.taken_ids(engine.loaded, repository, stored.queues.get(repository)) if by_order else set()
+        taken = take.taken_ids(engine.loaded, repository, stored.queues.get(repository), findings.repair_tasks(engine)) if by_order else set()
         for ref in wanted:
             lease = leases.get(ref.text())
             source = fleet_roots.selected(state, ref.text(), journals.get(ref.text(), []), lease, local_name)
@@ -3040,7 +3045,8 @@ def task_rows(loaded, engines, state, facts, titles=None):
                 ref.text(), title, step, state_name, at_text(entries),
                 inbox.last_output(engine, entries), pr, ref.workflow, ref.id, api_json.number_of(loaded, ref),
                 "now" if entries else "queued", machine=lease or machine))
-    order = take.expanded(loaded.value("queue.order"), epics, lambda repository: engines[repository].loaded if repository in engines else None)
+    repairs = [reference for engine in engines.values() for reference in findings.repair_tasks(engine)]
+    order = take.expanded(take.order_of(loaded, repairs), epics, lambda repository: engines[repository].loaded if repository in engines else None)
     place = rank(order, list(found))
     return [found[r][1] for r in sorted(found, key=lambda r: (not found[r][0], place[r]))]
 
