@@ -840,13 +840,20 @@ def run_engine_core(args):
 
 
 def run_engine_install(args):
-    """`engine install`: write the user systemd unit `vataga-engine.service`; nothing is enabled or started."""
+    """`engine install`: write the user systemd units; nothing is enabled or started. When every repository is pulled only the core's is
+    written, and the daemon's is stopped, disabled and removed."""
     from .engine import daemon
     try:
         file = daemon.install(args.config, args.unit_dir)
     except daemon.CannotUpdate as error:
         print(f"engine: the runtime clone is not made: {error}", file=sys.stderr)
         return 1
+    except daemon.CannotRemoveUnit as error:
+        print(f"engine: the unit of the daemon is not removed: {error}", file=sys.stderr)
+        return 1
+    if file.name == daemon.CORE_UNIT:
+        print(f"wrote {file}\nstart it with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.CORE_UNIT}")
+        return 0
     print(f"wrote {file} and {file.with_name(daemon.CORE_UNIT)}\nstart them with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}"
           f"\nthe core (for repositories that say core = \"pull\"): systemctl --user enable --now {daemon.CORE_UNIT}")
     return 0
@@ -1160,7 +1167,7 @@ def run(argv=None):
     eng_endpoint = eng_actions.add_parser("endpoint", help="print where the local API is and the token file's path, as JSON (never the token)")
     eng_endpoint.add_argument("--json", action="store_true", help="accepted for symmetry: the output is always JSON")
     eng_actions.add_parser("open", help="open the page in the default browser, signed in to the local daemon")
-    eng_install = eng_actions.add_parser("install", help="write the user systemd units vataga-engine.service and vataga-core.service (nothing is started)")
+    eng_install = eng_actions.add_parser("install", help="write the user systemd units vataga-engine.service and vataga-core.service (nothing is started); when every repository is pulled, only the core's, and the daemon's is removed")
     eng_install.add_argument("--unit-dir", default=None, help="where to write it (default: ~/.config/systemd/user)")
     eng_isolation = eng_actions.add_parser("isolation", help="the boundary a role runs in (`isolation.*`)")
     eng_isolation.add_argument("isolation_action", choices=["probe"], help="probe: try it on this machine and print one JSON object")

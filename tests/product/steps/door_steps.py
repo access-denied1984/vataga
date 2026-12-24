@@ -95,7 +95,7 @@ def pulled_machine(scene, monkeypatch, engine_extra="", repositories=("alpha",))
 @when("the machine's engine is installed and started")
 def _installed_and_started(scene):
     world = scene.update
-    daemon.install(world.tmp / "machine.toml", world.tmp / "units")
+    daemon.install(world.tmp / "machine.toml", world.tmp / "units", state=world.state)
     world.start_core(door=Door)
     # the fake lists a start before it marks the run as running: wait for both, or `finish` is overwritten
     turn_until(world, lambda: worker_runs(world, "alpha", 1) and world.worker("alpha", 1) in world.agent.state, "the worker of task 1 to run")

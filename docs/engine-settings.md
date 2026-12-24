@@ -116,6 +116,10 @@ in that checkout (the ref's branch, or a detached tag), leaving whatever was che
 whose `PYTHONPATH` is the clone. An existing clone is left as it is. Changing `runtime_path` needs a new `engine install` and
 `systemctl --user daemon-reload`.
 
+When every handed-over repository is pulled, `vataga engine install` writes only `vataga-core.service`, and stops, disables and
+removes `vataga-engine.service` where it finds it; no run is stopped by it. A core that starts ends the orphan watcher an earlier
+release left (the holder of `daemon/watcher.lock`) before it does anything else.
+
 At each poll the daemon reads the ref's commit with `git ls-remote`. When it is not the commit the daemon started on, no new
 step starts; once the steps in flight have ended (at most `daemon.update_wait` seconds, shipped `120`, from the moment the code moved) the clone is brought to
 the ref (a branch is fast-forwarded, a tag checked out detached) and the daemon exits 75, which systemd starts again. A

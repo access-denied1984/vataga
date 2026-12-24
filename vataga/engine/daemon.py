@@ -2838,15 +2838,45 @@ def unit_dir():
     return (Path(base) if base else Path.home() / ".config") / "systemd" / "user"
 
 
-def install(machine_file, directory=None):
-    """Create the runtime clone (`daemon.runtime_path`) and write the unit file; nothing is enabled or started. Returns the file."""
+class CannotRemoveUnit(Exception):
+    """The unit of the daemon could not be stopped and disabled; its file is kept."""
+
+
+def systemctl(*args):
+    """`systemctl --user <args>`; CannotRemoveUnit when it fails."""
+    try:
+        done = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+    except OSError as error:
+        raise CannotRemoveUnit(f"systemctl: {error}") from None
+    if done.returncode != 0:
+        raise CannotRemoveUnit(f"systemctl --user {' '.join(args)} failed: {(done.stderr or done.stdout).strip()}")
+
+
+def remove_daemon_unit(file, state=None):
+    """Stop, disable and remove the daemon's unit `file`. No run is stopped: the unit kills only its main process (`KillMode=process`), and
+    the watcher is ended first."""
+    if not file.exists():
+        return
+    orphans.end_watcher(folder(state))
+    systemctl("disable", "--now", file.name)
+    file.unlink()
+    systemctl("daemon-reload")
+
+
+def install(machine_file, directory=None, state=None):
+    """Create the runtime clone (`daemon.runtime_path`) and write the units; nothing is enabled or started. When every repository is pulled
+    only the core's unit is written and the daemon's is taken away. Returns the unit to enable first."""
     file = Path(directory) / UNIT if directory else unit_dir() / UNIT
     file.parent.mkdir(parents=True, exist_ok=True)
     machine_file = Path(machine_file).expanduser().resolve()
     loaded = settings.load(None, machine_file, shipped=shipped.DIR, others_stop=True)
     clone_runtime(loaded)
+    core = file.with_name(CORE_UNIT)
+    core.write_text(core_unit_text(machine_file, loaded, clone=runtime_path(loaded)))
+    if front.alone(loaded):
+        remove_daemon_unit(file, state)
+        return core
     file.write_text(unit_text(machine_file, loaded, clone=runtime_path(loaded)))
-    file.with_name(CORE_UNIT).write_text(core_unit_text(machine_file, loaded, clone=runtime_path(loaded)))
     return file
 
 

@@ -24,7 +24,7 @@ Feature: The core serves the repositories
         | repositories.alpha.core        |
         | daemon.orphan_grace            |
 
-    @target @task-1298
+    @task-1298
     Scenario: A run goes on however long the core is gone
       Given task 1 is in work and its worker runs
       When the core is killed and none runs for 2 hours
@@ -33,7 +33,7 @@ Feature: The core serves the repositories
       Then the result of the worker of task 1 is recorded once
       And the journal of task 1 holds no stop
 
-    @target @task-1298
+    @task-1298
     Scenario: The watcher an earlier release left stops no run
       Given the watcher of an earlier release still runs
       And task 1 is in work and its worker runs
@@ -215,7 +215,7 @@ Feature: The core serves the repositories
       Then only the unit of the core is written
       And the command that ran the daemon's loop is gone
 
-    @target @task-1298
+    @task-1298
     Scenario: An install takes away the unit of the daemon
       Given the machine has the unit of the daemon of an earlier release, enabled and running
       When the machine's engine is installed and started

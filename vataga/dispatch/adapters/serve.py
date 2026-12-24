@@ -31,7 +31,7 @@ from vataga.dispatch.application.leases import inherit_leases, renew_leases, ret
 from vataga.dispatch.application import problems as problem_cases
 from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import after, order
-from vataga.engine import bridge, chat, daemon, findings, inbox, migrations, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
+from vataga.engine import bridge, chat, daemon, findings, inbox, migrations, orphans, processes, problems, queue_tree, refs, run, settings, stopping, take, trackers, webhooks, works_on
 from vataga.intake.application.hooks import record_hook
 from vataga.intake.start import open_intake
 from vataga.engine.adapters import github
@@ -169,8 +169,9 @@ class Core:
         return [name for name in loaded.names("repositories") if settings.handed_over(loaded, name) and settings.pulled(loaded, name)]
 
     def start(self):
-        """Take the epoch, open the store, make it again from the journals when it is gone, and take back the leases of the machine's earlier
+        """End the watcher an earlier release left (it would stop the runs, as no daemon holds its lock), take the epoch, open the store, make it again from the journals when it is gone, and take back the leases of the machine's earlier
         epochs at once (holding the lock proves no earlier core runs)."""
+        orphans.end_watcher(daemon.folder(self.state))
         base = folder(self.state)
         state = self.state if self.state is not None else state_root()
         self.store = Store(base / "core.db", ttl=self.loaded.value("lease.ttl"), keep=self.loaded.value("core.events_keep"),

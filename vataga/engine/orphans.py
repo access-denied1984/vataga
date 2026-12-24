@@ -9,12 +9,16 @@ one per machine (`watcher.lock`), and it never ends by itself. It looks at the d
   passed since then, it marks each run `stopped_by = watcher` in its state folder and stops it (SIGTERM, SIGKILL after
   `daemon.stop_grace`), and goes on watching: the next daemon that starts records those runs as lost, `daemon gone`.
 
+A core that starts, and an install that takes the daemon's unit away, end the watcher (`end_watcher`): without a daemon the lock is always free.
+
 The journal entries are the daemon's: the watcher only signals. It keeps the code of the release that started it, so it reads of a run
 only what every format has (`processes.launch_info`), never `read_launch`.
 """
 import fcntl
 import logging
 import os
+import select
+import signal
 import subprocess
 import sys
 import threading
@@ -69,6 +73,49 @@ def held(directory, name=LOCK):
             yield False
             return
         yield True
+
+
+def holders(path):
+    """The other processes of this user that have the file at `path` open."""
+    wanted, found = os.stat(path), []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            for descriptor in (entry / "fd").iterdir():
+                opened = os.stat(descriptor)
+                if (opened.st_dev, opened.st_ino) == (wanted.st_dev, wanted.st_ino):
+                    found.append(int(entry.name))
+                    break
+        except OSError:         # gone meanwhile, or another user's
+            continue
+    return found
+
+
+def end_watcher(directory, wait=5):
+    """End the watcher of the daemon's folder `directory`, the holder of `watcher.lock`: SIGTERM, SIGKILL after `wait` seconds. It returns
+    once the watcher is gone, so that it stops no run afterwards."""
+    path = Path(directory) / WATCHER
+    if not path.exists():
+        return
+    with held(directory, WATCHER) as free:
+        if free:
+            return
+    for pid in holders(path):
+        try:
+            descriptor = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        try:
+            for number in (signal.SIGTERM, signal.SIGKILL):
+                signal.pidfd_send_signal(descriptor, number)
+                if select.select([descriptor], [], [], wait)[0]:
+                    LOG.info("the watcher of an earlier release is ended (pid %s)", pid)
+                    break
+        except ProcessLookupError:
+            pass
+        finally:
+            os.close(descriptor)
 
 
 def candidates(roots):
