@@ -286,6 +286,7 @@ class Core:
         self.read_changes(now)
         self.harvest(now)
         self.watch_repairs()
+        self.show_problems(now)
         self.finish_rounds()
         self.look_at_code(now)
         self.watch_runs(now)
@@ -826,6 +827,19 @@ class Core:
                               lambda text: self.log(text))
         except Exception as error:      # a problem that cannot be written must not stop the core
             self.log(f"core: the problems of the waits for repair were not kept: {error}")
+
+    def show_problems(self, now):
+        """While the core serves alone, mark the places each open problem has reached (`problems.show_by`), which the queue, the inbox and
+        Telegram read, and let go of the repositories no longer served; else the daemon does."""
+        if not front.alone(self.loaded):
+            return
+        moment = datetime.fromtimestamp(now, timezone.utc)
+        try:
+            problems.keep_served(self.state, self.pulled, moment)
+            if problems.show_by(self.state, self.loaded, moment) and self.door is not None:
+                self.door.front.inbox_changed = True
+        except OSError as error:
+            self.log(f"core: the problems were not marked: {error}")
 
     def failed(self, flight, error, now):
         """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a failure of a service is waited out

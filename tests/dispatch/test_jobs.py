@@ -1,9 +1,10 @@
 """The machine's duties as the core's timed jobs."""
 from concurrent.futures import Future
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from vataga.dispatch.adapters import jobs, serve
-from vataga.engine import daemon, run, runtimes, stands
+from vataga.engine import daemon, problems, run, runtimes, stands
 from vataga.engine.journal import Journal
 from tests.dispatch.test_door import machine
 
@@ -117,3 +118,34 @@ def test_a_daemon_that_yielded_leaves_the_stands_to_the_core():
                             next_recheck=1.0, dispatch=lambda: 0, state=None, chats_queued=False)
     daemon.Daemon.tick(found)
     assert "watch_agents" in done and "reconcile_stands" not in done
+
+
+def a_cause_that_waits(core, reference):
+    problems.wait(core.state, "service:github", "service", "github", "no answer", reference, at(0), 0)
+
+
+def at(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc)
+
+
+def test_a_core_that_serves_alone_marks_the_open_problems_as_shown(tmp_path, monkeypatch):
+    core, _ = a_core(tmp_path, monkeypatch)
+    a_cause_that_waits(core, "a#1")
+    later = 24 * 3600          # past the `show` time of every place
+    core.show_problems(later)
+    assert [problem.key for problem in problems.visible(core.state, "queue")] == ["service:github"]
+
+
+def test_a_core_that_serves_alone_drops_the_tasks_of_a_repository_no_longer_served(tmp_path, monkeypatch):
+    core, _ = a_core(tmp_path, monkeypatch)
+    a_cause_that_waits(core, "gone#1")
+    core.show_problems(0)
+    assert not any("gone#1" in problem.waiting for problem in problems.open_problems(core.state))
+
+
+def test_the_problems_are_the_daemons_to_mark_while_a_repository_is_left_to_it(tmp_path, monkeypatch):
+    core, _ = a_core(tmp_path, monkeypatch, alone=False)
+    a_cause_that_waits(core, "gone#1")
+    core.show_problems(24 * 3600)
+    assert problems.visible(core.state, "queue") == []
+    assert [problem.waiting for problem in problems.open_problems(core.state)] == [("gone#1",)]

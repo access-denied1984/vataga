@@ -67,13 +67,17 @@ class Telegram:
                                                               "message": {"message_id": 1, "chat": {"id": OWNER}}}})
 
 
-@given('every repository of the machine says core = "pull"')
+@given("the machine serves the repositories alpha and beta")
+def _serves_alpha_and_beta(scene, monkeypatch):
+    pulled_machine(scene, monkeypatch, repositories=("alpha", "beta"))
+
+
 def _every_repository_pulled(scene, monkeypatch):
     pulled_machine(scene, monkeypatch)
 
 
-def pulled_machine(scene, monkeypatch, engine_extra=""):
-    """A machine whose one repository is pulled, no core started yet."""
+def pulled_machine(scene, monkeypatch, engine_extra="", repositories=("alpha",)):
+    """A machine whose repositories are pulled, no core started yet."""
     scene.tmp.mkdir(parents=True, exist_ok=True)
     token = scene.tmp / "bot.token"
     token.write_text("123:secret\n")
@@ -83,7 +87,7 @@ def pulled_machine(scene, monkeypatch, engine_extra=""):
     settings = (f'[api]\nport = {port}\npublic_port = {public_port}\ntoken_file = "{scene.tmp / "api.token"}"\n'
                 f'[web]\napi_url = "https://vataga.example"\n'
                 f'[telegram]\nvia = "bot"\ntoken_file = "{token}"\nowners = [{OWNER}]\n')
-    scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",), engine_extra=settings + engine_extra, core=False)
+    scene.update = UpdateWorld(scene.tmp, repositories=repositories, pulled=repositories, engine_extra=settings + engine_extra, core=False)
     scene.telegram = telegram
     scene.update.agent.verdicts[("worker", 1)] = QUESTION
 
