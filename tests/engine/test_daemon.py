@@ -369,7 +369,7 @@ def test_a_task_is_known_at_a_start_from_its_journal_and_no_tracker_read(machine
 def test_a_task_with_no_started_step_is_not_added_at_a_start(machine):
     machine.tracker.add(1)
     machine.journal(1).append({"step": "take task", "result": "ok", "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     found.add_unfinished()
     assert found.known == {}
 
@@ -1316,7 +1316,7 @@ def test_a_cleaned_last_round_ends_a_closed_reference_but_a_cleanup_before_a_lat
     journal = Journal(REPOSITORY, "pr-3", machine.state)
     for entry in ({"step": "cleanup", "result": "ok"}, {"step": "worker", "result": "done"}, {"ended": "done", "again": ""}):
         journal.append({**entry, "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     engine = found.engine(REPOSITORY)
     ref = Ref(REPOSITORY, "pr comments", "3", "pr-")
     monkeypatch.setattr(run, "read", lambda *a, **k: Facts(None, None, "main", None, "none", True))
@@ -1578,7 +1578,7 @@ def snapshot_of_nothing():
 
 
 def test_the_shipped_queue_refresh_is_half_an_hour(machine):
-    assert machine.daemon().value("daemon.queue_refresh") == 1800
+    assert machine.core().value("daemon.queue_refresh") == 1800
 
 
 # ---- the listed tasks (store.Listed)
@@ -1948,7 +1948,7 @@ def test_tree_survives_restart(machine):
     found.read_queue(engine, REPOSITORY)
     found.save_facts()
     tracker.calls.clear()
-    again = machine.daemon()
+    again = machine.core()
     assert again.trees == found.trees
     again.read_queue(again.engine(REPOSITORY), REPOSITORY)
     assert tracker.count("blockers") == 0 and tracker.count("task") == 0
@@ -2807,7 +2807,7 @@ def test_leave_stops_bridges_and_exits_with_the_code(machine, monkeypatch):
     seen = []
     monkeypatch.setattr(daemon.bridge, "stop_all", lambda: seen.append("stopped"))
     monkeypatch.setattr(daemon.os, "_exit", lambda code: seen.append(code))
-    machine.daemon().leave(75)
+    machine.core().leave(75)
     assert seen == ["stopped", 75]
 
 
@@ -2842,7 +2842,7 @@ def test_start_line_and_report_name_running_commit(machine, remote, monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(machine.state))
     daemon.run_daemon(machine.machine, log=lines.append)
     assert any("daemon started" in line and remote.first in line for line in lines)
-    found = machine.daemon()
+    found = machine.core()
     status, report = api.get_report(SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
     assert status == 200 and report["commit"] == remote.first
 
