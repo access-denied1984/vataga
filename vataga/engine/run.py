@@ -2581,9 +2581,11 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
     else:
         pools = list(dict.fromkeys(line.partition(":")[0] for line in pick.reasons))
         why = f"no model of tier {floor} or higher is open ({', '.join(pools)})"
-    if not (pools and all(": held: " in line for line in pick.reasons)):      # the notice of a hold, in journal 0, says it for every task
+    if not (pools and all(": held: " in line for line in pick.reasons)):      # the problem of a held provider says it for every task
         notice(ctx, hide(f"{role} waits for a pool: {why}"))
-    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
+    held_models = [line.partition(": held: ")[0] for line in pick.reasons if ": held: " in line]      # the daemon's problem of a held provider
+    return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools,
+                                       **({"held_models": held_models} if held_models else {})})
 
 
 def skills_missing(ctx, step):
@@ -3509,11 +3511,16 @@ def active_wait(entries, step, token):
     return None
 
 
-def tracker_waits(entries):
-    """`[(index, entry)]` of the waits for the tracker in force, of every step and branch: each begins a period of its own."""
+def waits_in_force(entries, what):
+    """`[(index, entry)]` of the waits for `what` (`waiting_for`) in force, of every step and branch."""
     pairs = {(entry["waiting"], entries_module.token_of(entry)) for entry in entries if "waiting" in entry}
     found = sorted(index for step, token in pairs if (index := active_wait(entries, step, token)) is not None)
-    return [(index, entries[index]) for index in found if entries[index].get("waiting_for") == "tracker_read"]
+    return [(index, entries[index]) for index in found if entries[index].get("waiting_for") == what]
+
+
+def tracker_waits(entries):
+    """The waits for the tracker in force: each begins a period of its own."""
+    return waits_in_force(entries, "tracker_read")
 
 
 def journal_waiting(ctx, step, note, wait={}):

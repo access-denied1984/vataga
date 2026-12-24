@@ -7,11 +7,12 @@ from datetime import datetime, timezone
 
 from pytest_bdd import given, parsers, then, when
 
-from vataga.engine import application, findings, holds, inbox
+from vataga.engine import application, findings, holds, inbox, run
 from vataga.engine.daemon import RATE_LIMITED
 from vataga.engine.journal import Journal
 from tests.product.patience import WAIT
 from tests.product.steps import hold_steps
+from tests.product.steps.digest_steps import Phone
 from tests.product.steps.update_steps import Reads
 from tests.product.steps.workflow_steps import ctx_of, settings_of
 from tests.product.world import REPOSITORY
@@ -44,6 +45,7 @@ def plan(scene):
 class SimpleActions:
     def __init__(self):
         self.models, self.actions, self.ctx = ["nous:solar", "nous:hermes", "laptop:qwen"], [], None
+        self.extra = ""
 
 
 def act(scene, action):
@@ -60,7 +62,7 @@ def world(scene):
     if found.ctx is None:
         models = ", ".join(f'"{model}"' for model in found.models)
         found.ctx = ctx = ctx_of(scene)
-        settings_of(ctx, PROVIDERS + f'[roles.orchestrator]\nmodels = [{models}]\ntier_min = "local"\n' + FINDINGS + ANSWERED)
+        settings_of(ctx, PROVIDERS + f'[roles.orchestrator]\nmodels = [{models}]\ntier_min = "local"\n' + FINDINGS + ANSWERED + found.extra)
         ctx.engine.now = lambda: NOW
         ctx.engine.state = ctx.engine.state
         from functools import partial
@@ -137,6 +139,30 @@ def _reopens(scene, key):
     act(scene, lambda ctx: holds.release(state_of(ctx), key))
 
 
+@given(parsers.parse("both providers are held and {count:d} findings wait for the orchestrator"))
+def _both_held(scene, count):
+    for model in ("nous:solar", "laptop:qwen"):
+        act(scene, lambda ctx, model=model: hold(ctx, model, "limit", "provider"))
+    _findings(scene, count)
+
+
+@when(parsers.parse('the provider "{provider}" is held for "{kind}" and a task waits for it'))
+def _held_and_waited_for(scene, monkeypatch, provider, kind):
+    plan(scene).extra = f'[telegram]\nvia = "none"\n[roles.worker]\nmodels = ["{provider}:solar"]\ntier_min = "local"\n'
+    monkeypatch.setattr(run, "capability_lacks", lambda *args, **kwargs: None)
+    ctx = world(scene)
+    scene.phone = ctx.daemon.notifier = Phone()
+    hold(ctx, f"{provider}:solar", kind, "provider")
+    step_daemon(scene)
+
+
+@when("10 minutes pass")
+def _ten_minutes(scene):
+    step_daemon(scene)      # the tasks meet the holds
+    world(scene).daemon.clock = lambda: time.time() + 600
+    step_daemon(scene)
+
+
 # ---- what waits, and what the daemon and GitHub do
 
 @given(parsers.parse("{count:d} findings wait for the orchestrator"))
@@ -203,6 +229,26 @@ def _holds_rate(scene):
 @then("the inbox holds no notice")
 def _holds_nothing(scene):
     assert notices(scene) == []
+
+
+def problems_of(scene, provider):
+    return [item for item in inbox.problem_items(state_of(world(scene)), "inbox") if item.title == provider]
+
+
+@then(parsers.parse('the inbox holds 1 problem of "{first}" and 1 problem of "{second}"'))
+def _problem_of_each(scene, first, second):
+    assert [len(problems_of(scene, first)), len(problems_of(scene, second))] == [1, 1], inbox.problem_items(state_of(world(scene)), "inbox")
+
+
+@then(parsers.re(r'the inbox holds 1 problem of "(?P<provider>[^"]+)"$'))
+def _one_problem(scene, provider):
+    assert len(problems_of(scene, provider)) == 1, inbox.problem_items(state_of(world(scene)), "inbox")
+
+
+@then(parsers.parse('the inbox holds no problem of "{provider}"'))
+def _no_problem(scene, provider):
+    step_daemon(scene)      # a release is seen at the daemon's next tick
+    assert problems_of(scene, provider) == []
 
 
 def of_findings(scene):

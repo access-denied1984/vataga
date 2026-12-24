@@ -79,4 +79,9 @@ def test_the_daemon_looks_at_the_holds_in_the_state_folder_of_the_machine(machin
     assert [line for line in lines if "holds" in line] == []
     state_root().mkdir(parents=True, exist_ok=True)
     (state_root() / "holds.json").write_text("{}")
-    assert found.hold_notices == set() and daemon.holds_.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
+    assert found.hold_notices_closed == {REPOSITORY} and daemon.holds_.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
+
+
+def test_a_wait_for_held_models_names_them():
+    _, pending = waiting(["nous:solar: held: limit: HTTP 429", "laptop:qwen: banned"])
+    assert pending.wait["held_models"] == ["nous:solar"]

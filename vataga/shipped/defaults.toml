@@ -106,7 +106,7 @@ order = []                       # the owner's order, e.g. ["acme/app#12", "acme
 take = "status"                  # which cards make the queue: status = every card in the queue status (`order` first, the others as the tracker lists them) | order = only the cards `order` names, whatever their status; `repositories.<r>.queue_take` wins
 workflow_order = ["pr comments", "task", "pr review"]   # the workflows in the order their woken references are stepped, across repositories; one not listed goes last
 
-[sources.default]                 # what a source (an adapter: github, forgejo, a plugin, git) reads, and when
+[sources.default]                 # what a source (an adapter: github, forgejo, a plugin, git) reads, and when; `show`, `show_login` and `settle` hold for providers too
 poll_interval = 60                # seconds between passes of a repository with no webhook; a pending check and a target's head are read again after it
 webhook_poll_interval = 900       # seconds between passes of a repository whose webhook is on
 max_age = 900                     # seconds after which a cached fact that no list read since answered is stale
@@ -7745,7 +7745,7 @@ replica_batch = 262144
 
 # What a run that ended for a cause outside the model does. closes: provider | model | nothing; lasts: time | released | step;
 # pause, pause_max: seconds; backoff: the factor of each further hold of a key in a row; again: the step runs again at once and the run is no
-# failure of the role; resume: the run that starts again resumes the session; notice (only where a hold is kept): held | always.
+# failure of the role; resume: the run that starts again resumes the session; notice (only where a hold is kept): held | always, not read any more.
 [run_failures]
 continue_prompt = "Your last turn was cut off ({kind}: {detail}). Go on from where you were; the task and its rules are as before."
 
