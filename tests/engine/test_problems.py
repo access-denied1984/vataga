@@ -268,6 +268,21 @@ def test_only_a_step_that_got_past_the_service_stops_waiting_for_it(tmp_path, st
     assert bool(problems.open_problems(tmp_path)) == waits
 
 
+def test_a_step_that_gets_through_answers_the_service_for_every_task_that_waits(tmp_path):
+    engine = engine_at(tmp_path)
+    for ref in ("demo#1", "demo#2", "demo#3"):
+        wait(tmp_path, ref)
+    show(tmp_path, 0)
+    shown = stored(tmp_path)[GITHUB]["shown"]
+
+    problems.stepped(engine, None, "demo#1", outcome("checks pending"), at(10))
+
+    assert problems.open_problems(tmp_path) == []
+    wait(tmp_path, "demo#2", seconds=20)
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.shown, found.waiting) == (NOON, shown, ("demo#2",))
+
+
 def test_a_pass_that_meets_a_failure_opens_the_problem_for_the_tasks_that_wait_for_its_keys(tmp_path):
     from types import SimpleNamespace
 

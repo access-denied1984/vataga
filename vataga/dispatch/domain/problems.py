@@ -2,7 +2,8 @@
 
 One key has one problem, however many tasks wait for it. It is open until it is answered; a failure of the same key within `settle`
 seconds of the answer is the same problem still, with its start and what was told of it. A problem of a service is answered also
-when its last task stops waiting; the kinds of `STANDING` are open with no task and are answered only by name.
+when a step of a task that waits for it gets through, and when its last task stops waiting; the kinds of `STANDING` are open with no
+task and are answered only by name.
 """
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -52,6 +53,13 @@ def left(problem: Problem, ref, now: datetime) -> Problem:
     if not waiting and problem.kind not in STANDING:
         return answered(problem, now)
     return replace(problem, waiting=waiting)
+
+
+def passed(problem: Problem, ref, now: datetime) -> Problem:
+    """The problem once a step of `ref` has got through: a service it waited for answers, so no task waits for it any more."""
+    if ref in problem.waiting and problem.kind not in STANDING:
+        return answered(problem, now)
+    return left(problem, ref, now)
 
 
 def reason_of(reason, message):

@@ -4,7 +4,7 @@ from typing import ContextManager, Protocol
 from vataga.dispatch.domain import problems as rules
 from vataga.dispatch.domain.problems import LOGIN, PLACES, Problem, may_ask, reason_of
 
-__all__ = ["LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "leave", "may_ask", "open_problems", "reason_of", "seen", "show",
+__all__ = ["LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "leave", "may_ask", "open_problems", "passed", "reason_of", "seen", "show",
            "visible", "wait"]
 
 
@@ -28,6 +28,13 @@ def leave(store: Store, ref, now):
     with store.changing() as found:
         for key, problem in found.items():
             found[key] = rules.left(problem, ref, now)
+
+
+def passed(store: Store, ref, now):
+    """A step of `ref` has got through."""
+    with store.changing() as found:
+        for key, problem in found.items():
+            found[key] = rules.passed(problem, ref, now)
 
 
 def answered(store: Store, key, now):
