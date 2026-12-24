@@ -9,11 +9,11 @@ from tests.product.steps.core_steps import quiet
 from tests.product.update_world import UpdateWorld
 from tests.product.world import build
 
-HOW = {"raises": "error", "is refused": "aborted", "is lost": "aborted", "meets a transient error of the code host": "error"}
+HOW = {"raises": "error", "is refused": "aborted", "is lost": "aborted", "meets a transient error of the code host": "waiting"}
 
 
 class Unanswered(Exception):
-    """A transient error of the code host, as `daemon.transient_reason` knows one."""
+    """A transient error of the code host, as `run.service_error` knows one."""
     reason, write = "transient", False
 
 

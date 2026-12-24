@@ -52,6 +52,7 @@ from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures
 from ..questions import application as questions
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
@@ -72,7 +73,7 @@ from . import holds as holds_module
 from .scheme_flow import SchemeFlow
 from .writes import context, gate, ledger, legacy
 from .decisions import Ask, End, Step, Wait
-from .per import PER, entry_value, recorded_value
+from .per import PER, entry_value, recorded_value, resolution_name, resolutions
 from .rounds import begun, last_ended, restart_cut, rounds_closed
 from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
@@ -274,7 +275,7 @@ class Ctx:
     def per(self, head):
         """`{fact: value}` of the facts the workflow's `per` names except `head`, as an entry made now records them."""
         now = replace(self.facts, head=head, commit=self.git.commit(self.branch))
-        if "change" in self.flow.per_facts():       # the fork of the head the entry records, not of the one the facts were read at
+        if {"change", "resolution"} & set(self.flow.per_facts()):       # the fork of the head the entry records, not of the one the facts were read at
             now = replace(now, fork=works_on_module.fork_of(self.engine, now.base, self.source()[0], head))
         if "remote_head" in self.flow.per_facts() and self.works is WORKS_ON["task"] and self.branch and not self.local() and self.begun():
             now = replace(now, remote_head=ports.remote_head_of(self.host, self.host.pr_for_branch(self.branch), self.branch))     # read again: the step may have pushed
@@ -323,13 +324,25 @@ def epic_members(ctx):
     return epics.members_in(ctx.engine, ctx.branch, entry["head"], ctx.local()) if entry and entry.get("head") else ()
 
 
+def service_error(error):
+    """The error of `error` (itself, or what it was raised from) that says a service failed, else None. An action raises such a failure and
+    never makes a result of it: the step waits, and its next try goes on after what was written."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "reason", None) in SERVICE_REASONS and hasattr(error, "write"):
+            return error
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def run_members(ctx, node):
     return write_members(ctx, ctx.args["what"])
 
 
 def write_members(ctx, what):
-    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that failed make the result `partial` (written again at the
-    next step: a task already as wanted is skipped)."""
+    """`done` on each task in the epic's branch, or closing each, and each read back; the ones that were refused make the result `partial` (written again at
+    the next step: a task already as wanted is skipped), a failure of the service is raised (`service_error`)."""
     failed = []
     for number in epic_members(ctx):
         try:
@@ -350,6 +363,8 @@ def write_members(ctx, what):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": number, "reason": str(error)})
     return Done("partial", {"failed": failed}, note=f"{len(failed)} of the epic's tasks were not written") if failed else Done("ok")
 
@@ -374,8 +389,9 @@ def split_with_sizes(ctx, tasks):
 
 
 def run_split(ctx, node):
-    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that failed make the result `partial` (written
-    again at the next step: what is already as wanted is skipped), and the split task stays open until every write stands."""
+    """The parts enter the queue in order: a blocker for each of a part's `needs`, every task the split task blocks blocked by every part, every part queued (one with `needs` waits on its blockers there), then the split task closed. Each write is read back; the ones that were refused make the result `partial` (written
+    again at the next step: what is already as wanted is skipped), a failure of the service is raised (`service_error`), and the split task stays open
+    until every write stands."""
     tasks = split_tasks(ctx.entries)
     if not tasks:
         return Aborted("the split lists no tasks: data.tasks of the role's verdict is empty")
@@ -394,6 +410,8 @@ def run_split(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
 
     for number, blocker in edges:
@@ -491,8 +509,8 @@ def run_add_tasks(ctx, node):
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
     `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
-    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what failed
-    makes the result `partial`. A retry sets no status on a task that is closed, taken or done."""
+    a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
+    makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
     role, event = ctx.args.get("from"), ctx.args.get("status", PART_QUEUED)
     if not role:
         return Aborted("add tasks: the node's args name no role in `from`")
@@ -539,7 +557,9 @@ def run_add_tasks(ctx, node):
             closed = ctx.tracker.task(origin).state == "closed"
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
-        except Exception:      # unread: write the blocker and read it back below
+        except Exception as error:      # unread: write the blocker and read it back below
+            if service_error(error):
+                raise
             closed = False
         blocker, blocker_written = origin, closed
     attached = None if parent is None else str(parent)
@@ -578,6 +598,8 @@ def run_add_tasks(ctx, node):
         except (guard.Forbidden, gate.WriteHeld, gate.WriteRefused):
             raise
         except Exception as error:      # a tracker write or read failed: the others still go, this one is tried again
+            if service_error(error):
+                raise
             failed.append({"task": what, "reason": str(error)})
     if failed:
         return Done("partial", {"tasks": tasks, "failed": failed}, note=f"{len(failed)} of the findings' tasks were not written")
@@ -799,7 +821,33 @@ def git_merge_base(ctx, step):
     if merged == "conflict":        # left in the folder for the role that the settings route it to
         return Aborted("the base conflicts: the merge is left unfinished in the worktree", conflict=True)
     data = changed(ctx, folder, remote)
-    return Done("ok", {**data, **clean_merge_of(ctx, before, data["commit"])})
+    clean = clean_merge_of(ctx, before, data["commit"])
+    # A merge a git hook altered is not clean: it is a resolution as well.
+    return Done("ok", {**data, **(clean or (resolution_of(ctx, before, data["commit"]) if before else {}))})
+
+
+def open_resolution(ctx):
+    """The `started` entry of the first run on the merge of the base whose resolution is still open, else None. It is open until the task goes past the gate of its
+    review, to its checks or its push, or until the rules check sends it back: what the worker fixes then is a new change."""
+    found = None
+    for entry in ctx.entries[branches.cut_of(ctx.entries) or 0:]:
+        if "started" in entry and entry.get("merging"):
+            found = found or entry
+        elif "step" in entry and ({"publishes", "pr_checks"} & (tags := set(ctx.flow.tags(entry["step"]))) or "rules_check" in tags and entry.get("result") == "changed"):
+            found = None
+    return found
+
+
+def resolution_of(ctx, of, commit):
+    """`{resolution: ...}` of the head `commit` made of the merge of the base into `of`; {} when `commit` took nothing of the base in, or when the workflow reads
+    no `resolution`: a head it steps over would get no review."""
+    if commit == of or "resolution" not in ctx.flow.per_facts():
+        return {}
+    base, base_from = ctx.facts.base, ctx.source()[0]
+    fork, taken = (works_on_module.fork_of(ctx.engine, base, base_from, head) for head in (of, commit))
+    if not fork or not taken or fork == taken:
+        return {}
+    return {"resolution": {"of": of, "base_commit": taken, "fork": fork, "commit": commit}}
 
 
 def clean_merge_of(ctx, before, after):
@@ -922,7 +970,10 @@ def digest_of(value):
 
 def head_payload(ctx):
     """What a yes to a merge is bound to: the change where the workflow reads it, else the head."""
-    return PER["change"](ctx.facts, ctx.round) if "change" in ctx.flow.per_facts() else ctx.facts.head
+    if "change" not in ctx.flow.per_facts():
+        return ctx.facts.head
+    resolved = PER["resolution"](ctx.facts, ctx.round) if "resolution" in ctx.flow.per_facts() else ""
+    return " ".join(filter(None, (PER["change"](ctx.facts, ctx.round), resolved)))
 
 
 def commit_payload(ctx):
@@ -1343,13 +1394,16 @@ def lost_run(ctx, step, handle, why, stop):
 
 def host_failures(ctx, head):
     """The `data` of checks the code host calls failed: what failed there, which the worker's history tells it. A host that has no
-    `failed_checks` (not a method of the port: only GitHub's has it) or cannot be read now still gives a reason: the result stands."""
+    `failed_checks` (not a method of the port: only GitHub's has it) or refuses the read still gives a reason: the result stands. A failure of
+    the service is raised (`service_error`)."""
     read = getattr(ctx.host, "failed_checks", None)
     if read is None:
         return {"reason": f"the checks of {head} failed on the code host"}
     try:
         return {"failed": read(head)}
     except Exception as error:
+        if service_error(error):
+            raise
         return {"reason": f"the checks of {head} failed on the code host; what failed was not read: {error}"}
 
 
@@ -1977,6 +2031,26 @@ MERGE = ("The worktree holds an unfinished merge of {merged} with conflicts: res
          "abort the merge. ")
 MERGED_BASE = {"merged": "the base", "whose": "the base's"}
 MERGED_PUSHED = {"merged": "the commits somebody else pushed to the branch", "whose": "theirs"}      # `push` took them in
+RESOLVES = ("Change nothing. The task's own change is reviewed already: you review only the resolution of a merge conflict, shown below. Answer whether a change "
+            "of either side was lost (`no_go` names it) and whether whatever else is in the difference is right. Do not commit, add, reset or check anything out.")
+RESOLUTION = """
+## The resolution of a merge conflict
+
+The target was merged into the task's branch with conflicts: the task's head was {of}, the target is {base_commit}, the resolved head is {commit}.
+
+Git's messages of that merge:
+
+```
+{messages}
+```
+
+`git diff {tree} {commit}`, from the merge git makes by itself (conflict markers included) to what was committed:
+
+```diff
+{diff}
+```
+"""
+DIFF_SHOWN = 60000      # characters of the difference a prompt holds; the reviewer reads a longer one by the command
 DETACHED = "(none: a detached checkout of the PR's head)"
 WORKS = "Commit your work in the folder; do not push it and do not touch the tracker."
 READS = ("Change nothing: the change is the commits of the branch against the base (git diff {base_ref}...HEAD). "
@@ -2261,19 +2335,34 @@ def merging_pushed(ctx):
     return stopped == "push"
 
 
-def role_prompt(ctx, role, folder, selection=None, given=None):
+def resolution_part(ctx, step):
+    """What the review of a resolution is told: each resolution in the head its own earlier `go` did not cover."""
+    made = {resolution_name(found): found for found in resolutions(ctx.round).values()}
+    names = PER["resolution"](ctx.facts, ctx.round).split()
+    passed = {name for e in ctx.round if (e.get("step"), e.get("result")) == (step, "go") for name in (e.get("per") or {}).get("resolution", "").split()}
+    parts = []
+    for name in [n for n in names if n not in passed] or names:
+        found = made[name]
+        tree, messages, diff = ctx.git.resolution(found["of"], found["base_commit"], found["commit"])
+        if len(diff) > DIFF_SHOWN:
+            diff = diff[:DIFF_SHOWN] + f"\n[cut: run `git diff {tree} {found['commit']}` for the whole difference]"
+        parts.append(RESOLUTION.format(**found, tree=tree, messages=messages, diff=diff))
+    return "".join(parts)
+
+
+def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     loaded = ctx.loaded
     remote = loaded.repository_value(ctx.engine.repository, "remote")
     words = {"remote": remote, "base": ctx.facts.base, "base_ref": targets.ref_of(remote, ctx.facts.base, ctx.source()[0])}
     writes = loaded.value(f"roles.{role}.writes_code")
     merge = MERGE.format(**(MERGED_PUSHED if merging_pushed(ctx) else MERGED_BASE)) if ctx.facts.conflict else ""
-    work = ((merge + WORKS) if writes else READS).format(**words)
+    work = ((merge + WORKS) if writes else RESOLVES if resolved else READS).format(**words)
     rules = rules_part(ctx, role)
-    facts, part = ctx.facts, ""
+    facts, part = ctx.facts, resolved
     if given:           # the run holds the step, not the task: the card without its plan, and the one step
         plan, progress = given
         facts = replace(facts, task=replace(facts.task, body=without_steps(facts.task.body)))
-        part = "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
+        part = resolved + "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
                          finish=answer_schema.text(answer_schema.of(loaded, role, answer_check.asked(ctx)))
@@ -2625,7 +2714,8 @@ def role_run(ctx, step):
         if selection is not None and (errors := role_check(ctx, role).refusal(ctx, selection)):       # nothing is started
             return Done(role_check(ctx, role).NONE, {"errors": errors}, ctx.facts.head)
         given = step_of_run(ctx, step, role)
-        prompt = role_prompt(ctx, role, folder, selection, given)
+        resolved = resolution_part(ctx, step) if "resolution" in ctx.flow.per_of(step) else ""
+        prompt = role_prompt(ctx, role, folder, selection, given, resolved)
         if protect_stand_role(ctx, role):
             prompt = stand_actions.mask(ctx, role)(prompt)
     except inputs.TrackerUnavailable as error:
@@ -2644,7 +2734,7 @@ def role_run(ctx, step):
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
-                return Pending("model choice changed while preparing; chosen again")
+                return chosen_again(ctx, "model choice changed while preparing; chosen again")
     try:
         if managed and (stop := start_model(ctx, root, provider)):
             return stop
@@ -2653,7 +2743,7 @@ def role_run(ctx, step):
                                      **({"starting_of": handle} if managed else {}), **task_keyword(ctx, role, step),
                                      demote=demoted(ctx, role))
             if not isinstance(pick, providers.Pick) or pick.model != ctx.model:
-                return Pending("model choice changed while preparing; chosen again")
+                return chosen_again(ctx, "model choice changed while preparing; chosen again")
             ctx.rules, ctx.commits = pick.rules, pick.commits
             entry = {"started": step, "handle": handle, "runs": "agent", "model": ctx.model, "folder": folder, "remote": remote,
                                 "effort": ctx.loaded.value(f"roles.{role}.effort"),
@@ -2663,6 +2753,7 @@ def role_run(ctx, step):
                                 **({"commit": ctx.git.commit(ctx.branch)} if ctx.branch else {}),
                                 **untouched_start(ctx, role, folder),
                                 **marks(ctx, step),
+                                **({"merging": True} if ctx.facts.conflict and ctx.loaded.value(f"roles.{role}.writes_code") and not merging_pushed(ctx) else {}),
                                 **({"plan_step": given[1].next.number, "steps": len(given[0].steps), "plan": given[0].key} if given else {}),
                                 **({"snapshot": snapshot} if snapshot else {}),
                                 **({"check": (stands_of_round(ctx, role) or {}).get("check") if role_check(ctx, role) is checks.CHECKS["walk"] and role in live_check_roles(ctx) and (stands_of_round(ctx, role) or {}).get("check") is not None else role_check(ctx, role).record(selection, lambda text: settings_view.redact_all(text, list(env.values())))} if selection is not None else {}),
@@ -2690,6 +2781,12 @@ def role_run(ctx, step):
             runtimes.release_slot(root, provider, handle)
 
 
+def chosen_again(ctx, note):
+    """The wait of a start to be chosen again: nothing outside ends it, so it is due `daemon.poll_interval` from now, however rarely the
+    repository is polled."""
+    return Pending(note, retry_at=seconds(ctx.engine.now()) + ctx.loaded.value("daemon.poll_interval"))
+
+
 def start_model(ctx, root, provider):
     """Bring up the model server of a managed `provider` (outside every lock but the runtime's own): None when it is ready (`ctx.endpoint` set),
     else the `Pending` of a failed start, which also closes the provider for `retry_after` (its verdict reads the `attempt`). A start that
@@ -2701,7 +2798,7 @@ def start_model(ctx, root, provider):
         failure = {"at": now.isoformat(), "result": "failed", "reason": found.reason, "seconds": found.seconds}
         runtimes.update(root, provider, lambda state: {**state, "attempt": failure})
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "failed", "reason": found.reason, "seconds": found.seconds, "source": "engine"})
-        return Pending("model start failed; chosen again")
+        return chosen_again(ctx, "model start failed; chosen again")
     if not was_ready:
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
     ctx.endpoint = {"url": found.url, "model": found.model}
@@ -2859,8 +2956,12 @@ def role_recover(ctx, step, started):
         if taken is not None:
             verdict, data = taken
             uncommitted = verdict == NOT_COMMITTED
+    if isinstance(data, dict):
+        data = {key: value for key, value in data.items() if key != "resolution"}      # the engine's own: what a role writes does not count
     if ctx.loaded.value(f"roles.{role}.writes_code"):       # nothing is pushed: the step `push` publishes what the role committed
         data = {**(data if isinstance(data, dict) else {}), **changed(ctx, info["folder"], info.get("remote"))}
+        if merging := open_resolution(ctx):
+            data.update(resolution_of(ctx, merging["commit"], data["commit"]))
     elif "local" in info:
         moved, cleaned = untouched(ctx, info)
         if moved:

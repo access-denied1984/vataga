@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ...adapters.github.git_tools import git as run_git
+from ...adapters.github.git_tools import classified, git as run_git
 from .. import targets
 from ..ports import KeepFailed, Kept, LockTimeout, MergePlan, NotFetched, PushRefused, PushUnknown, RemoteMoved
 
@@ -168,10 +168,13 @@ def keep_work(folder, branch, message, ref):
 
 
 def rejection(name, error):
-    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise."""
+    """The stderr of the failed push of `name` when the server rejected it; PushUnknown otherwise. A failure of the service is no rejection, and one
+    that came before anything was sent says so (`write`)."""
     text = (error.stderr or "").strip()
-    if not any(line in text for line in REJECTIONS):
-        raise PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}") from error
+    if getattr(error, "reason", None) or not any(line in text for line in REJECTIONS):
+        unknown = PushUnknown(f"{name}: the push failed, the remote may or may not hold it: {text[-200:]}")
+        unknown.write = getattr(error, "write", unknown.write)
+        raise unknown from error
     return text
 
 
@@ -485,6 +488,18 @@ class GitAdapter:
         tree = subprocess.run(["git", "-C", str(self.repo), "rev-parse", f"{commit}^{{tree}}"], capture_output=True, text=True)
         return made.returncode == 0 and tree.returncode == 0 and made.stdout.splitlines()[0] == tree.stdout.strip()
 
+    def resolution(self, of, base_commit, commit):
+        """What `commit` made of the conflict of merging `base_commit` into `of`: the difference to the merge git makes by itself, conflict markers included, and
+        git's messages of that merge (a file one side deleted, a binary file and two renames show only there)."""
+        def read(*args, ok=(0,)):
+            done = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, errors="replace")
+            if done.returncode not in ok:
+                raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+            return done.stdout
+        made = read("merge-tree", "--write-tree", "--messages", "--name-only", of, base_commit, ok=(0, 1))       # 1: conflicts
+        tree = made.split("\n", 1)[0]
+        return tree, made.partition("\n\n")[2].strip(), read("diff", "--no-color", "--no-ext-diff", tree, commit)
+
     def _public(self):
         """The arguments that leave out what the remote base shows publicly already: the base itself, every branch a glob base
         matches, or (no base set here: the target is the host's default) everything the remote has."""
@@ -690,7 +705,8 @@ class GitAdapter:
         if any(line in text for line in REMOTE_RULES):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         found = subprocess.run(["git", "-C", str(cwd), "ls-remote", self.remote, f"refs/heads/{name}"], capture_output=True, text=True)
-        found.check_returncode()
+        if found.returncode:
+            raise classified(subprocess.CalledProcessError(found.returncode, found.args, found.stdout, found.stderr), "ls-remote")
         if (found.stdout.split() or [None])[0] == (expected or None):
             return PushRefused(f"{name}: the remote refused the push: {text[-200:]}")
         return RemoteMoved(f"{name}: the push was refused: {text[-200:]}")

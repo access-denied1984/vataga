@@ -4,6 +4,7 @@
 their own); the default goes through `urllib`. A list read is complete or it fails: a page that repeats, a `next`
 link to another host or more pages than `MAX_PAGES` raise instead of returning what was read so far.
 """
+import http.client
 import json
 import re
 import threading
@@ -21,14 +22,18 @@ MAX_PAGES = 500
 TIMEOUT_SECONDS = 30
 CACHE_ENTRIES = 2000        # `daemon.http_cache_entries`
 HOUR = 3600
-REASONS = ("missing", "scope", "invalid", "rate_limited", "transient", "unsupported", "conflict")
+REASONS = ("missing", "scope", "invalid", "rate_limited", "transient", "login", "unsupported", "conflict", "unknown")
+SERVICE_REASONS = ("rate_limited", "transient", "login")      # the service failed; any other reason is about the one thing asked
 
 
 class GitHubError(TrackerError):
     """A provider failure with its class (`reason`, one of `REASONS`) and whether it may have written (`write`). A refusal for the rate
-    (`rate_limited`) carries `rate_limited_until`, the time the source takes requests again (epoch seconds): never slept on."""
+    (`rate_limited`) carries `rate_limited_until`, the time the source takes requests again (epoch seconds): never slept on.
+    `source` names the service in the wait of a step. A failure nobody can tell is `unknown`: it is the task's."""
 
-    def __init__(self, message, status=None, reason="transient", write="none", rate_limited_until=None):
+    source = "github"
+
+    def __init__(self, message, status=None, reason="unknown", write="none", rate_limited_until=None):
         super().__init__(message, status)
         assert reason in REASONS, reason
         self.reason, self.write, self.rate_limited_until = reason, write, rate_limited_until
@@ -57,15 +62,19 @@ def classify(status, headers, detail):
     if status == 429 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers
                                             or "rate limit" in detail.lower())):
         return "rate_limited"
-    if status in (401, 403):
+    if status == 401:
+        return "login"
+    if status == 403:
         return "scope"
     if status in (404, 410):
         return "missing"
-    if status == 409:
+    if status in (405, 409):        # 405: a merge the repository does not allow
         return "conflict"
     if status in (400, 422):
         return "invalid"
-    return "transient"
+    if status == 408 or status >= 500:
+        return "transient"
+    return "unknown"
 
 
 def unsure(method, reads=False):
@@ -116,8 +125,15 @@ class Stats:
         return None
 
 
+def graphql_reason(errors):
+    """The reason of a GraphQL answer with errors: `transient` when GitHub says it failed itself, else nobody can tell."""
+    failed = errors and all(isinstance(error, dict) and str(error.get("message", "")).startswith("Something went wrong") for error in errors)
+    return "transient" if failed else "unknown"
+
+
 class Transport:
     page_key = "per_page"       # the query key that sets the size of a page (a Forgejo transport says `limit`)
+    source = GitHubError.source
 
     def __init__(self, token, fetch=None, api=API, size=100, cache_entries=CACHE_ENTRIES, stats=None):
         self.token, self.fetch, self.api, self.size = token, fetch or urlopen_fetch, api.rstrip("/"), size
@@ -133,8 +149,10 @@ class Transport:
         return {"Authorization": f"Bearer {self.token()}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "vataga"}
 
-    def failure(self, text, status=None, reason="transient", write="none", until=None):
-        return GitHubError(self.redact(text), status, reason, write, until)
+    def failure(self, text, status=None, reason="unknown", write="none", until=None):
+        error = GitHubError(self.redact(text), status, reason, write, until)
+        error.source = self.source
+        return error
 
     def send(self, method, path, body=None, query=None, reads=False):
         url = path if path.startswith("https://") else self.api + path
@@ -151,9 +169,10 @@ class Transport:
             self.meter(method, reads)       # a request the budget has no room for is not sent: `RateLimited`
         try:
             status, reply, raw = self.fetch(method, url, headers, data)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             self.stats.record("error")
             raise self.failure(f"{method} {path}: the server is not reachable ({type(error).__name__})",
+                               reason="invalid" if isinstance(error, ValueError) and not isinstance(error, OSError) else "transient",
                                write=unsure(method, reads)) from None
         if self.meter is not None and getattr(self.meter, "seen", None) is not None:
             self.meter.seen(status, reply)
@@ -239,6 +258,6 @@ class Transport:
             errors = data.get("errors") if isinstance(data, dict) else None
             limited = bool(errors) and (reply.get("x-ratelimit-remaining") == "0"        # GitHub answers its GraphQL limit inside a 200
                                         or any(isinstance(error, dict) and error.get("type") == "RATE_LIMITED" for error in errors))
-            raise self.failure("POST /graphql: the answer has errors or no data", reason="rate_limited" if limited else "transient",
+            raise self.failure("POST /graphql: the answer has errors or no data", reason="rate_limited" if limited else graphql_reason(errors),
                                write="unknown" if write else "none", until=until_of(200, reply, self.stats.clock()) if limited else None)
         return data["data"]

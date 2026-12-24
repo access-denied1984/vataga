@@ -11,8 +11,7 @@ from pytest_bdd import given, parsers, then, when
 from vataga.engine import application, daemon, epics, inbox, pin, run
 from vataga.engine.agent import RUNNING
 from vataga.engine.journal import Journal
-from tests.product.real_git import SHARED, commit, git
-from tests.product.steps import target_taken_in_steps as real_git_steps
+from tests.product.steps import target_taken_in_steps as conflict_steps
 from tests.product.steps.workflow_steps import journal as journal_of_task, step_until_it_waits
 from tests.product.update_world import UpdateWorld
 from tests.product.world import REPOSITORY as EPIC_REPOSITORY
@@ -36,6 +35,7 @@ def journal(world, number=1):
 
 def until_it_waits(world, number=1, done=lambda: False):
     """Turns of the daemon, each past the poll interval, every run ended, until the journal stops growing (or `done()`)."""
+    # Daemon acceptance: bounded condition waits, not sleeps; test_what_holds_a_task tests the hold rule.
     quiet, size = 0, -1
     for _ in range(200):
         world.advance(world.poll_interval + 1)
@@ -240,6 +240,7 @@ def worker_starts(world):
 @given(parsers.parse("task 1 waits for repair after its worker was lost {count:d} times"))
 def _waits_after_losses(scene, monkeypatch, count):
     world = world_of(scene)
+    # Daemon acceptance uses bounded condition waits; test_what_holds_a_task tests the hold rule directly.
     lost = set()
     monkeypatch.setattr(world.agent, "lost", lambda handle: "process gone" if handle in lost else None)
     for _ in range(200):
@@ -313,7 +314,7 @@ def _push_passes(scene):
     assert passed(scene.update, "push"), journal(scene.update).read()
 
 
-# ---- a conflict, over a real git
+# ---- a conflict, over the fake git
 
 EPIC = f"{EPIC_REPOSITORY}#epic-9"
 
@@ -328,20 +329,13 @@ def epic_questions(scene):
 
 @given("the epic branch and the target change the same line")
 def _epic_conflicts(scene):
-    real_git_steps.real(scene, 'epic_branch = true\nenabled_workflows = ["task", "epic"]\n')
+    conflict_steps.scripted(scene, 'epic_branch = true\nenabled_workflows = ["task", "epic"]\n')
     step_until_it_waits(scene, EPIC)        # the epic branch is made; the epic waits for its members
-    engine, repository = scene.ctx.engine, scene.repository
-    branch = epics.pair(engine, "9")[1]
-    git(repository.other, "fetch", "-q", "origin")
-    git(repository.other, "checkout", "-q", "-B", "delivered", f"origin/{branch}")
-    commit(repository.other, SHARED, "of the epic\n")
-    git(repository.other, "push", "-q", "origin", f"HEAD:{branch}")
-    git(repository.other, "checkout", "-q", "main")
-    repository.move_target(SHARED)
-    git(repository.work, "fetch", "-q", "origin")      # the engine asks its own checkout what a head holds
+    branch = epics.pair(scene.ctx.engine, "9")[1]
+    scene.ctx.world.move_target()
     for number in (1, 2):       # what `epics.members_in` reads
         journal_of_task(scene.ctx, number).append({"step": "merge", "result": "ok", "head": f"head-{number}", "source": "engine",
-                                                    "data": {"target": branch, "merged": repository.head(branch)}})
+                                                    "data": {"target": branch, "merged": scene.ctx.world.remote[branch]}})
 
 
 @given('the owner answers "retry" to the conflict and nobody mends it')
@@ -367,14 +361,16 @@ def _asked_again(scene):
 
 @given(parsers.parse("the worker of task 1 does not finish the merge in its first {count:d} runs for it"))
 def _does_not_finish(scene, count):
+    world, agent = scene.ctx.world, scene.ctx.engine.agent
     left_open = []
 
     def act(folder, run_):
-        if git(folder, "diff", "--name-only", "--diff-filter=U") and len(left_open) < count:
+        branch = world.worktrees[folder]
+        if branch in world.unresolved and len(left_open) < count:
             left_open.append(run_)
-        else:
-            real_git_steps.work(scene, folder, run_, 1)
-    scene.ctx.engine.agent.acts[("worker", 1)] = [act]
+            world.made[branch] = world.unresolved[branch]      # the fake commits for a run that is done: taken back, the merge stays open
+    agent.acts[("worker", 1)] = [act]
+    agent.effects[("worker", 1, 0)] = lambda world: world.move_target()      # the target moves while the first run writes the line
 
 
 @then(parsers.parse("the worker of task 1 was run {count:d} times for the conflict"))
@@ -382,4 +378,5 @@ def _conflict_runs(scene, count):
     entries = journal_of_task(scene.ctx).read()
     assert len([e for e in entries if e.get("started") == "worker" and e.get("handle") and e.get("via") == "conflict"]) == count, entries
     assert not [e for e in entries if "repair" in e], entries
-    assert not git(scene.repository.adapter.worktree_of(real_git_steps.branch(1)), "diff", "--name-only", "--diff-filter=U")
+    [branch] = scene.ctx.world.unresolved       # the one merge that was left with a conflict
+    assert not scene.ctx.engine.git.conflict(branch), entries

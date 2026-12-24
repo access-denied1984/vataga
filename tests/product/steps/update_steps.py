@@ -377,6 +377,7 @@ def _steps_until_waiting(scene):
     if scene.feature == "lost-run.feature":
         from tests.product.steps.kept_lost_steps import steps
         return steps(scene)
+    # Only step-failed uses this branch; earlier examples retain their dispatch.
     if scene.feature == "step-failed.feature":
         if scene.ctx is not None:       # the conflict over a real git: no daemon world
             from tests.product.steps.workflow_steps import step_until_it_waits
