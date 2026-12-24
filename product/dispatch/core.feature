@@ -188,7 +188,7 @@ Feature: The core serves the repositories that are pulled
 
   Rule: The core serves alone when no repository is left to the daemon
 
-    @target @task-1298
+    @task-1298
     Scenario: The core answers the API, the bot and the chats when every repository is pulled
       Given every repository of the machine says core = "pull"
       When the machine's engine is installed and started

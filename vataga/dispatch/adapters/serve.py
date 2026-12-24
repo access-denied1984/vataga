@@ -21,7 +21,8 @@ from pathlib import Path
 
 from vataga import shipped
 from vataga.dispatch.adapters.store import HELD_SLOTS, NO_GENERATION, Store
-from vataga.dispatch.adapters import hub, remote as hub_link, runs
+from vataga.dispatch.adapters import front, hub, remote as hub_link, runs
+from vataga.dispatch.adapters.door import Door
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import inherit_leases, renew_leases, return_expired, take_ready
@@ -119,8 +120,10 @@ class Core:
     reads no source by itself."""
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
-                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), machine=None, checkout=None, remote=None):
+                 load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), machine=None, checkout=None, remote=None,
+                 door=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
+        self.make_door, self.door = door, None     # `door(core)` makes the front door the core opens while it serves alone
         self.clock, self.log, self.load = clock, log, load
         self.loaded = load(None, self.machine_file)
         self.machine = machine or settings.machine_name(self.loaded)
@@ -217,6 +220,7 @@ class Core:
     def shutdown(self):
         if hub.is_hub(self.loaded) or self.remote:
             context.set_generation_source(None)
+        self.close_door()
         self.pool.shutdown(wait=False)
         self.turns.shutdown(wait=False)
         if self.store is not None:
@@ -268,6 +272,7 @@ class Core:
         """The part of a turn that may call outside (a poll of an agent, a connection): `serve` runs it on the `turns` thread."""
         now = self.clock()
         self.look_at_settings(now)
+        self.tend_door(now)
         self.migrate()
         self.read_events(now)
         self.read_changes(now)
@@ -306,6 +311,29 @@ class Core:
             except Exception as error:      # the core outlives any one failing turn
                 self.log(f"core: {error!r}")
             await loop.run_in_executor(None, stop.wait, step)
+
+    # ---- the front door
+
+    def tend_door(self, now):
+        """While every repository is pulled the core answers the API, the bot and the chats itself; when one is the daemon's again, so is the door."""
+        if self.make_door is None:
+            return
+        try:
+            if not front.alone(self.loaded):
+                self.close_door()
+                return
+            if self.door is None:
+                self.door = self.make_door(self)
+            self.door.turn(now)
+            if self.door.front.exit_code is not None and self.checkout.head() == self.started_at:     # moved code is `look_at_code`'s, after the steps
+                self.exit_code = self.door.front.exit_code
+        except Exception as error:      # the door failing must not stop the queue
+            self.log(f"core: the front door: {error!r}")
+
+    def close_door(self):
+        if self.door is not None:
+            self.door.close()
+            self.door = None
 
     # ---- the settings
 
@@ -1245,7 +1273,7 @@ class Core:
 
 def run_core(machine_file, log=print):
     """Serve in the foreground until SIGTERM or SIGINT; `AlreadyRunning` when another core holds the lock."""
-    core = Core(machine_file, log=lambda text: log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"))
+    core = Core(machine_file, log=lambda text: log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"), door=Door)
     stop = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: stop.set())

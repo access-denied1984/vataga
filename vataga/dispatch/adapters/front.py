@@ -9,6 +9,7 @@ from pathlib import Path
 from vataga.dispatch.adapters.store import HELD_SLOTS, Store
 from vataga.dispatch.application.ready import record_event
 from vataga.dispatch.application.rows import rows
+from vataga.dispatch.domain import serving
 from vataga.engine import settings, trackers
 from vataga.engine.journal import state_root
 from vataga.intake.application.hooks import record_hook
@@ -23,6 +24,12 @@ def core_file(state) -> Path:
 
 def is_pulled(loaded, repository: str) -> bool:
     return bool(repository) and settings.handed_over(loaded, repository) and settings.pulled(loaded, repository)
+
+
+def alone(loaded) -> bool:
+    """Whether no repository of the machine is left to the daemon."""
+    served = [name for name in loaded.names("repositories") if settings.handed_over(loaded, name)]
+    return serving.alone(served, [name for name in served if settings.pulled(loaded, name)])
 
 
 def opened(state, loaded) -> Store:

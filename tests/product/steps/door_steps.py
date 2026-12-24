@@ -1,0 +1,119 @@
+"""Steps of the `@task-1298` scenarios of `product/dispatch/core.feature`: the core serves alone.
+
+The same world as `core_steps.py`: a real `Core` with its front door over fake repositories, the API on real ports of this machine (any free
+one), and the own bot over a fake Telegram.
+"""
+import json
+import queue
+import socket
+import urllib.request
+
+from pytest_bdd import given, then, when
+
+from vataga.dispatch.adapters.door import Door
+from vataga.engine import api, daemon, inbox, notify
+from vataga.engine.adapters import telegram_bot
+from tests.product.patience import WAIT
+from tests.product.steps.front_door_steps import QUESTION, turn_until as turns_until
+from tests.product.steps.lost_steps import entries
+from tests.product.steps.update_steps import worker_runs
+from tests.product.update_world import UpdateWorld
+
+OWNER = 7
+
+
+def turn_until(world, predicate, what):
+    turns_until(world, predicate, what, timeout=WAIT)       # a loaded machine is slow, not wrong
+
+
+def free_ports(count):
+    held = [socket.socket() for _ in range(count)]
+    for one in held:
+        one.bind(("127.0.0.1", 0))
+    ports = [one.getsockname()[1] for one in held]
+    for one in held:
+        one.close()
+    return ports
+
+
+class Telegram:
+    """The Bot API as the own bot calls it: what it was sent, and the updates the test hands to its long poll."""
+
+    def __init__(self):
+        self.calls, self.updates, self.sent = [], queue.Queue(), 0
+
+    def __call__(self, url, payload, timeout):
+        method = url.rsplit("/", 1)[1]
+        self.calls.append((method, payload))
+        if method == "getUpdates":
+            try:
+                return {"ok": True, "result": [self.updates.get(timeout=0.01)]}
+            except queue.Empty:
+                return {"ok": True, "result": []}
+        if method == "sendMessage":
+            self.sent += 1
+            return {"ok": True, "result": {"message_id": self.sent, "chat": {"id": payload["chat_id"]}}}
+        return {"ok": True, "result": True}
+
+    def buttons(self, reference):
+        """The `callback_data` of every button the bot has sent with a question of `reference`."""
+        return [button["callback_data"] for method, payload in self.calls if method == "sendMessage" and reference in payload["text"]
+                for row in (payload.get("reply_markup") or {}).get("inline_keyboard", []) for button in row if "callback_data" in button]
+
+    def tap(self, data):
+        self.updates.put({"update_id": 1, "callback_query": {"id": "tap-1", "data": data, "from": {"id": OWNER},
+                                                              "message": {"message_id": 1, "chat": {"id": OWNER}}}})
+
+
+@given('every repository of the machine says core = "pull"')
+def _every_repository_pulled(scene, monkeypatch):
+    scene.tmp.mkdir(parents=True, exist_ok=True)
+    token = scene.tmp / "bot.token"
+    token.write_text("123:secret\n")
+    telegram = Telegram()
+    monkeypatch.setitem(notify.NOTIFIERS, "bot", lambda loaded, log=print, **wiring: telegram_bot.build(loaded, log, http=telegram, **wiring))
+    port, public_port = free_ports(2)
+    settings = (f'[api]\nport = {port}\npublic_port = {public_port}\ntoken_file = "{scene.tmp / "api.token"}"\n'
+                f'[web]\napi_url = "https://vataga.example"\n'
+                f'[telegram]\nvia = "bot"\ntoken_file = "{token}"\nowners = [{OWNER}]\n')
+    scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",), engine_extra=settings, core=False)
+    scene.telegram = telegram
+    scene.update.agent.verdicts[("worker", 1)] = QUESTION
+
+
+@when("the machine's engine is installed and started")
+def _installed_and_started(scene):
+    world = scene.update
+    daemon.install(world.tmp / "machine.toml", world.tmp / "units")
+    world.start_core(door=Door)
+    # the fake lists a start before it marks the run as running: wait for both, or `finish` is overwritten
+    turn_until(world, lambda: worker_runs(world, "alpha", 1) and world.worker("alpha", 1) in world.agent.state, "the worker of task 1 to run")
+
+
+def get(world, path):
+    server = world.core.door.server
+    request = urllib.request.Request(f"http://127.0.0.1:{server.local_port}{path}", headers={"Authorization": f"Bearer {server.token}"})
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        return json.loads(answer.read())
+
+
+@then("the core answers the API, the bot and the chats")
+def _core_answers(scene):      # a few seconds: the whole core, its servers and the bot's thread, which are the seam checked
+    world, telegram = scene.update, scene.telegram
+    # the API, over its port
+    assert get(world, "/health")["ok"]
+    assert set(get(world, "/api/queue")["order"]) >= {"alpha#1"}
+    # the bot asks the owner the worker's question
+    world.agent.finish(world.worker("alpha", 1))
+    turn_until(world, lambda: telegram.buttons("alpha#1"), "the bot to send the question")
+    # the chat of the task, written through the API while the task waits for the owner and no role runs
+    status, found = api.post_chat(world.core.door.server, {}, {}, json.dumps({"ref": "alpha#1", "text": "hello"}).encode())
+    assert status == 202, found
+    turn_until(world, lambda: world.chat_turn() is not None, "the chat turn to start")
+    world.finish_chat()
+    turn_until(world, lambda: any(m["state"] == "replied" for m in world.outbox("alpha", 1).values()), "the reply to be recorded")
+    # the bot takes the owner's tap
+    world.agent.verdicts[("worker", 1)] = ("done", {})
+    telegram.tap(telegram.buttons("alpha#1")[0])
+    turn_until(world, lambda: inbox.open_ask(entries(world)) is None and "answerCallbackQuery" in [m for m, _ in telegram.calls],
+               "the tap to answer the question")

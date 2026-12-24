@@ -708,6 +708,7 @@ class Daemon:
         self.keep_notifier = notifier is not None   # a notifier handed in stays
         self.notifier = notifier        # the Notify adapter of `telegram.via` (built at start, again after a change of `telegram.*`)
         self.tapped = False             # the notifier's taps are started
+        self.yields = False             # `serve` found every repository pulled: the API, the bot and the fleet are the core's
         self.sent = notify.Sent(state)
         self.digest_seen = None         # `(the last time of the digest, quiet hours)` the notifications were last looked at with
         self.inbox_changed = True       # a journal changed (or the daemon just started): the open questions are looked at again
@@ -2471,7 +2472,8 @@ class Daemon:
             self.next_recheck = now + self.value("writes.recheck_after")
             self.recheck_writes(now)
         self.notice_writes()
-        self.fleet.tick(self)
+        if not self.yields:
+            self.fleet.tick(self)
         self.watch_agents()
         self.reconcile_stands()
         for _ in range(STEPS_AT_MOST):
@@ -2573,7 +2575,7 @@ class Daemon:
     def connect_notifier(self):
         """Connect the notifier of `telegram.via` and start its taps (the menu button with them), once; a failure is logged and
         tried again at the next tick."""
-        if not self.fleet.notifies() or self.tapped or not notify.ready(self.loaded):
+        if self.yields or not self.fleet.notifies() or self.tapped or not notify.ready(self.loaded):
             return
         try:
             found = self.notifier or notify.connect(self.loaded, self.log, answer=self.answer_tap, sent=self.sent, items=self.open_item)
@@ -2690,23 +2692,30 @@ class Daemon:
         stopped = threading.Event()
         watcher = threading.Thread(target=watch.run, daemon=True, name="events", args=(
             watch.Watcher(self.state), log, stopped, self.value("api.watch_interval"), self.log, self.watched))
-        watcher.start()
-        server = api.Server(self, self.loaded, log=log)
-        try:
-            server.start()
-        except OSError as error:        # the API is not the daemon's work: a taken port must not stop the queue
-            self.log(f"engine: the API is not started: {error}")
-            server = None
-        self.reconcile_funnel()
+        self.yields = front.alone(self.loaded)
+        server = None
+        if not self.yields:
+            watcher.start()
+            server = api.Server(self, self.loaded, log=log)
+            try:
+                server.start()
+            except OSError as error:        # the API is not the daemon's work: a taken port must not stop the queue
+                self.log(f"engine: the API is not started: {error}")
+                server = None
+            self.reconcile_funnel()
         self.look_at_code()
         self.record_first()
         self.connect_notifier()
-        self.fleet.start(self)
+        if not self.yields:
+            self.fleet.start(self)
         while not stop.is_set() and self.exit_code is None:
             try:
                 self.tick()
             except Exception as error:      # the daemon outlives any one failing pass
                 self.log(f"engine: {error!r}")
+            if front.alone(self.loaded) != self.yields and not (self.busy or self.chatting):
+                self.log(f"engine: the API, the bot and the fleet are now the {'daemon' if self.yields else 'core'}'s: starting again")
+                self.exit_code = RESTART_CODE
             if self.exit_code is not None or stop.is_set():
                 break
             delay = self.value("daemon.watch_interval")
@@ -2726,7 +2735,8 @@ class Daemon:
             self.stop_models()
             if server is not None:
                 server.stop()
-            watcher.join()
+            if watcher.ident is not None:
+                watcher.join()
 
         closing = threading.Thread(target=close, daemon=True, name="stop-close")
         closing.start()

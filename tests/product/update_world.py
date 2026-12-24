@@ -283,7 +283,7 @@ class UpdateWorld:
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None, core=True):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
@@ -321,7 +321,7 @@ class UpdateWorld:
         self.daemon.look_at_code()
         self.daemon.record_first()
         self.running.start()
-        if self.pulled:
+        if self.pulled and core:
             self.start_core()
 
     def write_settings(self):
@@ -380,11 +380,12 @@ class UpdateWorld:
             step=self._step("daemon"), clock=self.clock, now=self.clock.now, log=lambda text: None,
             pool=ThreadPoolExecutor(max_workers=8))
 
-    def start_core(self):
+    def start_core(self, door=None):
         """A core starts over the world's state (a new epoch); a core before it is left as it is, as a killed one is."""
         from vataga.dispatch.adapters.serve import Core
         self.core = Core(self.tmp / "machine.toml", state=self.state, connect=self._connect("core"), step=self._step("core"), clock=self.clock,
-                         log=lambda text: None, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine")
+                         log=lambda text: None, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine",
+                         **({"door": door} if door else {}))
         self.core.start()
         self.cores.append(self.core)
         return self.core
@@ -531,6 +532,8 @@ class UpdateWorld:
         for event in (*self.blocked.values(), *self.block_worker.values()):  # release every unfinished step
             event.set()
         for found in getattr(self, "cores", ()):
+            if getattr(found, "door", None) is not None:
+                found.door.close()
             found.pool.shutdown(wait=True)
             if found.store is not None:
                 found.store.close()

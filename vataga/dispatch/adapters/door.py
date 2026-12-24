@@ -1,0 +1,60 @@
+"""The front door of a core that serves alone: the API, the event log, the Funnel, the fleet and the notifications with the owner's taps.
+
+It is the engine's `Daemon`, made and never ticked: the API's routes and the bot's taps reach a pulled repository through it as they do through the
+daemon (an answer, a stop, a message or a delivery is an event of the core's store). `turn` is what a tick did for the door.
+"""
+import threading
+
+from vataga.engine import api, daemon, events, watch
+
+
+class Door:
+    def __init__(self, core):
+        self.core, self.server, self.refused, self.next_look = core, None, None, 0.0
+        front = self.front = daemon.Daemon(core.machine_file, state=core.state, connect=core.connect, load=core.load, clock=core.clock,
+                                           log=core.log, pool=core.pool, checkout=core.checkout)
+        front.event_log = events.Log(front.state, front.value("api.events_keep"))
+        self.stopped = threading.Event()
+        self.watcher = threading.Thread(target=watch.run, daemon=True, name="events", args=(
+            watch.Watcher(front.state), front.event_log, self.stopped, front.value("api.watch_interval"), front.log, front.watched))
+        self.watcher.start()
+        try:
+            front.reconcile_funnel()
+            front.fleet.start(front)
+        except BaseException:       # the next turn makes another door: this one leaves no thread behind
+            self.close()
+            raise
+
+    def listen(self):
+        """Start the API; a taken port (a daemon that has not yielded yet) is tried again at the next turn, and said once per reason."""
+        if self.server is not None:
+            return
+        server = api.Server(self.front, self.front.loaded, log=self.front.event_log)
+        try:
+            server.start()
+        except OSError as error:
+            if str(error) != self.refused:
+                self.refused = str(error)
+                self.core.log(f"core: the API is not started: {error}")
+            return
+        self.server, self.refused = server, None
+
+    def turn(self, now):
+        front = self.front
+        front.reload()
+        self.listen()
+        front.connect_notifier()
+        if now >= self.next_look:       # as the daemon's poll did: the questions are looked at again, whatever the watcher saw
+            self.next_look = now + front.value("daemon.poll_interval")
+            front.inbox_changed = True
+        front.fleet.tick(front)
+        front.notify_owner()
+
+    def close(self):
+        self.front.fleet.stop()
+        self.stopped.set()
+        self.front.drop_notifier()
+        if self.server is not None:
+            self.server.stop()
+            self.server = None
+        self.watcher.join()
