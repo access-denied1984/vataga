@@ -53,8 +53,9 @@ round whose scheme says nothing of a failure (an older pin) gets one inbox entry
 A task that waits for repair (its journal's `repair` entry) is told in one notice per cause (`repair:<key>`, journal 0) that names the
 tasks; a task that joins the cause replaces it, and it closes when none waits (`RepairNotices`).
 A refusal for a merge conflict is no failure and is not counted, except in a round pinned before registry 5.
-A step that raised a transient GitHub error (a rate limit, a 5xx, a timeout) is no failure: it is tried again after the rate limit's
-reset, or after a backoff that doubles from `daemon.poll_interval` up to an hour; only a permanent error counts towards `daemon.failures`.
+A step that met a failure of a service (the adapter's error says so with its `reason`: no connection, a timeout, a 5xx, a rate limit, a
+refused login) waits and writes no `error`: it is tried again after the rate limit's reset, or after a backoff that doubles from
+`daemon.poll_interval` up to an hour. Anything else is a failure of the task and counts towards `daemon.failures`.
 """
 from .. import shipped
 import fcntl
@@ -84,6 +85,7 @@ from . import (api, api_json, branches, bridge, chat, events, funnel, inbox, mig
                machine_check as machine_check_, model_use, runtimes, stopping, store, take, watch, webhooks)
 from ..dispatch.adapters import front
 from ..dispatch.application import failures as failed_steps
+from ..intake.domain.budget import busy_text
 from .agent import FAILED, FINISHED, RUNNING
 from .decisions import Ask, End, Step, Wait
 from .journal import Journal, ReadOnly, state_root
@@ -243,35 +245,39 @@ def hold_closes(loaded, key):
 
 
 def transient_in_a_row(entries, step):
-    """How many transient GitHub errors of `step` in a row end the journal (they set the backoff). Any other entry of the step starts again."""
+    """How many failures of a service `step` met in a row at the end of the journal (they set the backoff). Any other entry of the step starts again."""
     found = 0
     for entry in reversed(entries):
         if entry.get("source") == "owner":
             break
-        if entry.get("error") == step and entry.get("transient"):
+        if step in (entry.get("error"), entry.get("waiting")) and entry.get("transient"):      # `error`: how an older engine wrote it
             found += 1
         elif step in (entry.get("aborted"), entry.get("error"), entry.get("step")):
             break
     return found
 
 
-def transient_reason(error):
-    """`rate_limited` or `transient` when `error` (or what it was raised from) is a GitHub failure that waiting cures, else None."""
-    seen = set()
-    while error is not None and id(error) not in seen:
-        seen.add(id(error))
-        if getattr(error, "reason", None) in ("rate_limited", "transient") and hasattr(error, "write"):
-            return error.reason
-        error = error.__cause__ or error.__context__
-    return None
-
-
 def transient_retry_at(entries, step, reason, now, poll, reset):
-    """When a step that met a transient GitHub error is tried again: a rate limit after GitHub's `reset`, anything else after a backoff that
+    """When a step that met a failure of a service is tried again: a rate limit after its `reset` (0: not known), anything else after a backoff that
     doubles with each error in a row, from `poll` up to an hour."""
     if reason == "rate_limited" and reset > now:
         return reset
     return now + min(poll * 2 ** (transient_in_a_row(entries, step) - 1), 3600)
+
+
+def service_wait(entries, error, step, token, now, poll, reset):
+    """`(entry, retry_at)` for a step that met `error`, a failure of a service: the wait to journal in place of an `error`, and when the step
+    is tried again. `entries`: the journal before it; `reset`: of GitHub's rate limit, no time for another service. None when `error` is the task's."""
+    found = run.service_error(error)
+    if found is None:
+        return None
+    entry = {"waiting": step, "transient": True, **({"token": token} if token else {})}
+    same = [e for e in entries if entries_module.token_of(e) == token]
+    source = getattr(found, "source", "github")
+    reset = reset if source == "github" else 0
+    retry_at = transient_retry_at([*same, entry], step, found.reason, now, poll, reset)
+    entry["reason"] = busy_text(source, retry_at) if found.reason == "rate_limited" and reset > now else f"{source} does not answer"
+    return entry, retry_at
 
 
 def again_in_a_row(entries, step):
@@ -2374,13 +2380,13 @@ class Daemon:
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = getattr(error, "start", None) or begun[-1]
-            waits = transient_reason(error)
-            journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
-                            **({"transient": True} if waits else {}), **({"engine": self.started_at} if self.started_at else {}),
-                            **({"place": place} if (place := error_place(error)) else {})})
-            if waits:
-                self.wait_out(reference, node, waits, journal)
+            found = service_wait(journal.read(), error, node, token, self.clock(), self.value("daemon.poll_interval"), self.stats.reset)
+            if found:
+                self.wait_out(reference, *found, journal)
             else:
+                journal.append({"error": node, "reason": repr(error), "source": "daemon", **({"token": token} if token else {}),
+                                **({"engine": self.started_at} if self.started_at else {}),
+                                **({"place": place} if (place := error_place(error)) else {})})
                 self.fail(reference, node, repr(error))
         else:
             self.retry_later(known)     # before any step began (a read failed)
@@ -2390,13 +2396,13 @@ class Daemon:
         known.retry_at = self.clock() + self.value("daemon.poll_interval")
         known.retry = True
 
-    def wait_out(self, reference, step, reason, journal):
-        """A transient GitHub error: no failure is counted. A rate limit is tried again after GitHub's reset, anything else after a backoff
-        that doubles with each error in a row, from `daemon.poll_interval` up to an hour."""
-        known, now = self.known[reference], self.clock()
-        known.retry_at = transient_retry_at(journal.read(), step, reason, now, self.value("daemon.poll_interval"), self.stats.reset)
+    def wait_out(self, reference, entry, retry_at, journal):
+        """A step that met a failure of a service waits (`service_wait`): nothing is counted, and it is tried again at `retry_at`."""
+        known = self.known[reference]
+        journal.append({**entry, "source": "daemon"})
+        known.retry_at = retry_at
         known.retry = True
-        self.log(f"{reference}: {step} met a {reason.replace('_', ' ')} GitHub error: tried again after {known.retry_at - now:.0f}s")
+        self.log(f"{reference}: {entry['waiting']}: {entry['reason']}: tried again after {retry_at - self.clock():.0f}s")
 
     def fail(self, reference, step, reason):
         """A step failed: tried again after `daemon.poll_interval`; one whose run ended for a cause outside the model at once. The scheme of the

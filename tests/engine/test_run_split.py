@@ -3,13 +3,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from vataga.adapters.github.issues_transport import GitHubError
 from vataga.engine import run
 from tests.engine import claude_client
 from tests.engine.test_agents import env, run_agent  # noqa: F401  (fixture)
 
 
 class Tracker:
-    def __init__(self, blocking=(), fail=None):
+    def __init__(self, blocking=(), fail=None, error=None):
+        self.error = error or RuntimeError("HTTP 500")
         self.edges = set()          # (blocked, blocker)
         self.status = {}
         self.closed = {}
@@ -26,7 +28,7 @@ class Tracker:
     def _maybe_fail(self, key):
         if self.fail == key:
             self.fail = None
-            raise RuntimeError("HTTP 500")
+            raise self.error
 
     def add_blocker(self, number, blocker):
         self._maybe_fail(("add_blocker", (number, blocker)))
@@ -733,3 +735,12 @@ def test_size_label_that_is_not_a_non_empty_string_is_not_sent():
         tracker=SimpleNamespace(split=lambda number, tasks: tasks))
     sent, _ = run.split_with_sizes(ctx, [{"title": "a", "size": "s"}, {"title": "b", "size": "m"}, {"title": "c", "size": "l"}])
     assert [one.get("labels") for one in sent] == [None, None, ["size/l"]]
+
+
+@pytest.mark.parametrize("key", [("add_blocker", (40, 101)), ("set_status", 100), ("close", 9)])
+def test_a_failure_of_the_service_in_a_split_is_no_result(key):
+    tracker = Tracker(blocking=[40], fail=key, error=GitHubError("down", reason="transient", write="unknown"))
+    ctx = ctx_for(tracker, tasks(None, [0]))
+    with pytest.raises(GitHubError):
+        run.run_split(ctx, "split task")
+    assert run.run_split(ctx, "split task").result == "ok" and tracker.closed == {9: "completed"}

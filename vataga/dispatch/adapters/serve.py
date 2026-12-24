@@ -733,8 +733,8 @@ class Core:
             self.log(f"core: the notices of the waits for repair were not kept: {error}")
 
     def failed(self, flight, error, now):
-        """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a transient error of the code host is
-        waited out instead (as `Daemon.wait_out` does)."""
+        """A step that raised: journalled as an error of its step, and counted as the daemon counts it; a failure of a service is waited out
+        instead (`daemon.service_wait`)."""
         journal = Journal(flight.ref.repository, flight.ref.name(), self.state)
         raised = getattr(error, "failed_step", None)
         begun = [raised] if raised else list(run.unfinished(journal.read()))
@@ -743,13 +743,14 @@ class Core:
         if node is None:
             return run.Outcome(Wait("none"), None, "the step raised before it began", retry=True)
         name, token = node
-        transient = daemon.transient_reason(error)
+        found = daemon.service_wait(journal.read(), error, name, token, now, self.value("daemon.poll_interval"), github.STATS.reset)
+        if found:
+            entry, retry_at = found
+            journal.append({**entry, "source": "core"})
+            return run.Outcome(Wait(entry["reason"]), None, repr(error), retry_at=retry_at)
         journal.append({"error": name, "reason": repr(error), "source": "core", **({"token": token} if token else {}),
-                        **({"transient": True} if transient else {}), **({"engine": self.started_at} if self.started_at else {}),
+                        **({"engine": self.started_at} if self.started_at else {}),
                         **({"place": place} if (place := daemon.error_place(error)) else {})})
-        if transient:
-            retry_at = daemon.transient_retry_at(journal.read(), name, transient, now, self.value("daemon.poll_interval"), github.STATS.reset)
-            return run.Outcome(Step(name), None, repr(error), retry_at=retry_at)
         if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up")
         return run.Outcome(Step(name), None, repr(error))

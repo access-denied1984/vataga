@@ -297,7 +297,7 @@ def test_a_branch_that_moves_after_the_read_of_a_push_is_moved(world, monkeypatc
         world[2].push(folder, first)
 
 
-def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
+def test_a_push_that_finds_no_connection_says_that_nothing_was_written(world):
     repo, origin, git = world
     folder = prepare(git)
     commit(folder, "mine.txt")
@@ -308,7 +308,7 @@ def test_a_lost_connection_during_the_push_leaves_the_write_unknown(world):
         for call in calls:                   # the reads still reach the remote, the push does not
             with pytest.raises(ports.PushUnknown) as caught:
                 call()
-            assert caught.value.write == "unknown"
+            assert caught.value.write == "none"
 
 
 def test_the_checks_before_a_push_raise_without_pushing(world, monkeypatch):
