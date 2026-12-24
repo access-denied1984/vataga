@@ -33,6 +33,7 @@ class Problem:
     repair: str | None = None
     shown: dict[str, str] = field(default_factory=dict)      # place (or `SEEN`) -> when it was told there
     elsewhere: dict[str, tuple[str, ...]] = field(default_factory=dict)      # on a hub: runner that reports it -> its tasks that wait
+    answered_here: datetime | None = None      # on a hub: when it was over here while a runner still reported it
 
     @property
     def open(self):
@@ -49,7 +50,7 @@ def met(before: Problem | None, key, kind, name, reason, ref, now: datetime, set
     if before is None or (not before.open and now - before.answered_at >= timedelta(seconds=settle)):
         before = Problem(key, kind, name, reason, now)
     waiting = before.waiting if ref is None or ref in before.waiting else (*before.waiting, ref)
-    return replace(before, kind=kind, name=name, reason=reason, answered_at=None, waiting=waiting)
+    return replace(before, kind=kind, name=name, reason=reason, answered_at=None, waiting=waiting, answered_here=None)
 
 
 def held_providers(waits, hold_of, account_of) -> dict[str, tuple[str, str, tuple[str, ...]]]:
@@ -84,7 +85,8 @@ def answered(problem: Problem, now: datetime) -> Problem:
     """The problem once it is over here: no task here waits, and it is closed unless a runner still reports it."""
     if not problem.open:
         return problem
-    return replace(problem, answered_at=None if problem.elsewhere else now, waiting=())
+    here = now if problem.elsewhere and problem.waiting else problem.answered_here
+    return replace(problem, answered_at=None if problem.elsewhere else now, waiting=(), answered_here=here)
 
 
 def left(problem: Problem, ref, now: datetime) -> Problem:
@@ -127,8 +129,9 @@ def gathered(reports) -> dict[str, tuple[Problem, dict[str, tuple[str, ...]]]]:
 
 
 def reported(before: Problem | None, one: Problem, elsewhere, now: datetime, settle: int) -> Problem:
-    """The problem of the hub once runners report `one` with their tasks `elsewhere`. What the hub itself met keeps its own words."""
-    if before is None or (not before.open and now - before.answered_at >= timedelta(seconds=settle)):
+    """The problem of the hub once runners report `one` with their tasks `elsewhere`. What the hub itself met keeps its own words.
+    A report with the start of the closed problem is that problem still: its runner was not heard for a while."""
+    if before is None or (not before.open and before.since != one.since and now - before.answered_at >= timedelta(seconds=settle)):
         before = replace(one, waiting=(), answered_at=None, shown={})
     said = before if before.waiting else one
     return replace(before, name=said.name, reason=said.reason, repair=said.repair, answered_at=None, elsewhere=elsewhere)
@@ -163,8 +166,13 @@ def may_ask(problems, ref, asking) -> bool:
 
 def counts_from(problem: Problem | None, written: datetime) -> datetime | None:
     """From when a write made at `written` is counted as open, `problem` being its service's: from the answer of the service when that
-    came later, and None while it is down, when the write has no notice of its own. A service only runners report is not down here."""
-    if problem is None or (problem.elsewhere and not problem.waiting):
+    came later, and None while it is down, when the write has no notice of its own. A service only runners report is not down here:
+    one that answered here counts from that answer."""
+    if problem is None:
+        return written
+    if problem.answered_here is not None:
+        return max(written, problem.answered_here)
+    if problem.elsewhere and not problem.waiting:
         return written
     return None if problem.open else max(written, problem.answered_at)
 

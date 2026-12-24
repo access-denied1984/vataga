@@ -967,3 +967,35 @@ def test_a_service_only_a_runner_reports_down_holds_no_write_of_the_hub(tmp_path
 def test_the_same_report_again_changes_nothing(tmp_path):
     assert reported(tmp_path, {"beta": [of_runner()]})
     assert not reported(tmp_path, {"beta": [of_runner()]}, 10)
+
+
+@pytest.mark.parametrize("still", [{"beta": [of_runner()]}, {}])
+def test_a_write_counts_from_the_answer_the_hub_met_whatever_a_runner_still_reports(tmp_path, still):
+    wait(tmp_path, "sp-1")
+    reported(tmp_path, {"beta": [of_runner()]})
+
+    problems.passed(tmp_path, "sp-1", at(3600))
+    reported(tmp_path, still, 7200)
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, at(5)) == at(3600)
+
+
+def test_the_hub_that_meets_the_service_again_holds_its_writes_again(tmp_path):
+    wait(tmp_path, "sp-1")
+    reported(tmp_path, {"beta": [of_runner()]})
+    problems.answered(tmp_path, GITHUB, at(3600))
+
+    wait(tmp_path, "sp-2", 4000)
+
+    assert cases.counts_from(problems.File(tmp_path), GITHUB, at(5)) is None
+
+
+def test_a_runner_back_with_the_same_problem_has_it_still(tmp_path):
+    reported(tmp_path, {"beta": [of_runner()]})
+    problems.show(tmp_path, lambda problem: {"queue": 0}, NOON)
+    reported(tmp_path, {}, 100, settle=0)
+
+    reported(tmp_path, {"beta": [of_runner()]}, 5000, settle=0)
+
+    [found] = problems.open_problems(tmp_path)
+    assert (found.since, found.shown) == (NOON, {"queue": NOON.isoformat()})

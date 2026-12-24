@@ -25,10 +25,11 @@ AT_ONCE = {place: 0 for place in cases.PLACES}      # its places: no setting del
 
 
 def _of(row):
-    answered_at = row["answered_at"]
+    answered_at, here = row["answered_at"], row.get("answered_here")
     return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], datetime.fromisoformat(row["since"]),
                    datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"],
-                   {machine: tuple(refs) for machine, refs in row.get("elsewhere", {}).items()})
+                   {machine: tuple(refs) for machine, refs in row.get("elsewhere", {}).items()},
+                   datetime.fromisoformat(here) if here else None)
 
 
 def _row(problem):
@@ -37,6 +38,8 @@ def _row(problem):
              "repair": problem.repair, "shown": problem.shown}
     if problem.elsewhere:
         found["elsewhere"] = {machine: list(refs) for machine, refs in problem.elsewhere.items()}
+    if problem.answered_here:
+        found["answered_here"] = problem.answered_here.isoformat()
     return found
 
 
