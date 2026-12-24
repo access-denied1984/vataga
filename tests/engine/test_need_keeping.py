@@ -11,7 +11,7 @@ from vataga.dispatch.application import needs as cases
 from vataga.dispatch.application import problems
 from vataga.dispatch.domain import needs as rules
 from vataga.dispatch.adapters import serve
-from vataga.engine import inbox, machine_check, run, settings
+from vataga.engine import command_node, inbox, machine_check, run, settings, stand_actions  # noqa: F401
 from vataga.engine.journal import Journal
 from vataga.engine import problems as problem_store
 
@@ -294,6 +294,32 @@ def test_a_command_waits_for_a_need_of_its_run(tmp_path, monkeypatch, condition,
     assert (found is not None) is waits
     if waits:
         assert found.wait == {"waiting_for": "machine", "need": "n"}
+
+
+def test_a_stand_up_starts_only_once_its_need_is_met(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    started, journal = [], []
+    monkeypatch.setattr(run, "boundary_wait", lambda *args: None)
+    monkeypatch.setattr(run, "values_wait", lambda *args: None)
+    monkeypatch.setattr(run, "isolation_mark", lambda ctx: {})
+    monkeypatch.setattr(run, "isolated", lambda ctx: {})
+    monkeypatch.setattr(run, "command_check", lambda ctx: SimpleNamespace(start_argv=lambda *args: started.append(args)))
+    monkeypatch.setattr(stand_actions, "_command", lambda *args: (tmp_path, ["up"], {}))
+    monkeypatch.setattr(stand_actions.stands, "folder", lambda loaded: tmp_path)
+    monkeypatch.setattr(stand_actions.stands, "launch", lambda *args, handle, owner: args[-1](handle) or True)
+    ctx = step_context(tmp_path, text='[machine.needs.n]\ncheck = "true"\n')
+    ctx.journal = SimpleNamespace(append=journal.append)
+    claim = SimpleNamespace(context={"folder": str(tmp_path)}, stand="app", slot=1)
+
+    def launch():
+        return stand_actions._launch(ctx, "stands", {}, claim, ("demo", "demo#1", 1))
+
+    machine_check.hold(tmp_path, {"n"})
+    waits, reason = launch()
+    assert waits.wait == {"waiting_for": "machine", "need": "n"} and reason is None
+    assert not started and not journal          # no handle in the journal: the wait does not use the need
+    machine_check.hold(tmp_path, set())
+    assert launch()[0].started and len(started) == 1 and journal[0]["handle"]
 
 
 @pytest.mark.parametrize("wait, asks", [({"waiting_for": "machine", "need": "n"}, False), ({"waiting_for": "pool"}, True), ({}, True)])

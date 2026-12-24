@@ -166,7 +166,7 @@ def _launch(ctx, step, record, claim, owner):
     from . import run
     from .command_node import Unresolved
     folder = claim.context["folder"]
-    if stop := run.boundary_wait(ctx, folder):
+    if stop := run.command_wait(ctx, step, folder):
         return stop, None
     try:
         _, argv, given = _command(ctx.loaded, claim, "up")
