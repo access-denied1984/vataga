@@ -145,6 +145,45 @@ def _one_message(scene):
     assert len(scene.phone.messages) == 1, scene.phone.messages
 
 
+# ---- a service that fails again soon
+
+def github_stops(scene, monkeypatch, *methods):
+    """The `methods` of GitHub meet no answer while `scene.down`; `scene.met` notes each call that met it."""
+    scene.down, scene.met = True, []
+    host = scene.update.engines["alpha"].host
+    for method in methods:
+        def asked(*args, name=method, real=getattr(host, method), **kwargs):
+            if scene.down:
+                scene.met.append(name)
+                service_steps.read_of_github(None)
+            return real(*args, **kwargs)
+        monkeypatch.setattr(host, method, asked)
+
+
+@given("GitHub did not answer for an hour and the owner was told")
+def _was_down_and_told(scene, monkeypatch):
+    build(scene)
+    github_stops(scene, monkeypatch, "open_pr")
+    turns_until(scene.update, lambda: scene.met)
+    pass_time(scene, 3600)
+    assert len(scene.phone.messages) == 1, scene.phone.messages
+
+
+@when("GitHub answers for a minute and then does not answer for an hour")
+def _fails_again(scene, monkeypatch):
+    scene.down = False
+    turns_until(scene.update, lambda: rows(scene) == [])       # a turn is a poll interval: about a minute
+    github_stops(scene, monkeypatch, "pr_for_branch", "checks", "threads")       # what the task asks once its PR is open
+    turns_until(scene.update, lambda: scene.met)
+    pass_time(scene, 3600)
+    assert scene.met and [row["name"] for row in rows(scene)] == ["github"], (scene.met, rows(scene))
+
+
+@then("the owner's phone got no other message")
+def _no_other_message(scene):
+    assert len(scene.phone.messages) == 1, scene.phone.messages
+
+
 # ---- a merge the code host does not allow
 
 def not_allowed(*args):

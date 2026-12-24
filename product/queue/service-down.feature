@@ -12,7 +12,7 @@ Feature: A service that does not answer
       And the inbox holds 1 notice of GitHub
       And the owner's phone got 1 message
 
-    @target @task-1425
+    @task-1425
     Scenario: A service that fails again soon is not told anew
       Given GitHub did not answer for an hour and the owner was told
       When GitHub answers for a minute and then does not answer for an hour
