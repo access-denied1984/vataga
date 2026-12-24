@@ -276,9 +276,7 @@ def get_queue(server, query, headers, body):
 
 def get_problems(server, query, headers, body):
     """`GET /api/problems`: the problems the queue shows now, the earliest first."""
-    return 200, [{"key": found.key, "kind": found.kind, "name": found.name, "reason": found.reason, "since": found.since.isoformat(),
-                  "waiting": list(found.waiting), "repair": found.repair}
-                 for found in problems.visible(server.daemon.state, "queue")]
+    return 200, [problems.public(found, found.tasks) for found in problems.visible(server.daemon.state, "queue")]
 
 
 def post_answer(server, query, headers, body):

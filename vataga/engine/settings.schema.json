@@ -29,6 +29,46 @@
         "name": {
           "type": "string",
           "pattern": "^(?:[a-z0-9][a-z0-9-]{0,31})?$(?![\\s\\S])"
+        },
+        "needs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "check": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A command (exit 0: the need is met), or the name of a check of the engine: `skills`, `isolation`, `disk`, `check program`, `deny list`."
+              },
+              "fix": {
+                "type": "string",
+                "description": "The command that mends the need; \"\": the owner is only told."
+              },
+              "for": {
+                "type": "string",
+                "description": "A condition over `repository`, `workflow`, `role` and `agent` (`agent == 'claude'`); left out: every task."
+              },
+              "inside": {
+                "type": "boolean",
+                "description": "true: the check runs in the isolation of the runs it is for."
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds between two checks."
+              },
+              "timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Seconds either command may run."
+              },
+              "show": {
+                "type": "object",
+                "description": "`{place: seconds}`, as `sources.<service>.show`: how long after its start the problem of this need is shown in each place."
+              }
+            }
+          }
         }
       }
     },
@@ -1886,6 +1926,10 @@
           "minimum": 0,
           "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
         },
+        "endpoint": {
+          "type": "boolean",
+          "description": "Local, runtime `external`: the agent reaches the model at `url` (and `key_file`) through its adapter's own API (a managed provider always does)."
+        },
         "deny_terms": {
           "type": "boolean",
           "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
@@ -2018,6 +2062,14 @@
             "minimum": 0,
             "description": "Local: bytes of available memory a managed runtime needs before it starts the model; 0: not checked."
           },
+          "endpoint": {
+            "type": "boolean",
+            "description": "Local, runtime `external`: the agent reaches the model at `url` (and `key_file`) through its adapter's own API (a managed provider always does)."
+          },
+          "deny_terms": {
+            "type": "boolean",
+            "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
+          },
           "show": {
             "type": "object",
             "description": "The same as `sources.<adapter>.show` for a problem of this provider; unset: `sources.default.show`."
@@ -2030,10 +2082,6 @@
             "type": "integer",
             "minimum": 0,
             "description": "Seconds the provider has to answer before its next failure is a new problem; unset: `sources.default.settle`."
-          },
-          "deny_terms": {
-            "type": "boolean",
-            "description": "The roles this provider runs for a `public` repository are given the words of the deny list with their task."
           },
           "paused_until": {
             "type": "string",
@@ -3472,7 +3520,7 @@
             "notice_lines": {
               "type": "integer",
               "minimum": 1,
-              "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
+              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
             },
             "outcomes": {
               "type": "object",
@@ -4339,7 +4387,7 @@
               "notice_lines": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
+                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
               },
               "outcomes": {
                 "type": "object",

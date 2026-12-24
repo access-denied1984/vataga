@@ -145,6 +145,8 @@
   "tasks.epic": "{title} · {done}/{all}",
   "tasks.epic_unread": "{ref} · ещё не прочитан",
   "tasks.none_done": "На этой неделе ничего не сдано.",
+  "problems.waiting": "ждут: {count}",
+  "problems.repair": "чинит {ref}",
   "queue.mode.always": "Всегда",
   "queue.mode.schedule": "По расписанию",
   "queue.mode.pause": "Пауза",

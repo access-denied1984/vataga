@@ -67,7 +67,8 @@ def heartbeat(state, name: str, token_sha256: str, body: dict, now) -> store.Mac
         "api_url": str(body.get("api_url") or ""), "listen_url": str(body.get("listen_url") or ""),
         "slots_free": int(body.get("slots_free") or 0), "slots_total": int(body.get("slots_total") or 0),
         "capabilities": body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {},
-        "running": ledger.reported(body.get("running"), body.get("capabilities"))})
+        "running": ledger.reported(body.get("running"), body.get("capabilities")),
+        "problems": body.get("problems") if isinstance(body.get("problems"), list) else []})
     if row is None:
         return None
     SEEN[name] = clock.elapsed()

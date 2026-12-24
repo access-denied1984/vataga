@@ -50,15 +50,17 @@ import types
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, replace, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
 from ..adapters.github.git_tools import git as run_git
+from ..agents.protocol import Endpoint
 from ..adapters.github.issues_transport import SERVICE_REASONS
-from ..dispatch.application import failures
+from ..dispatch.application import failures, needs as need_cases
 from ..findings.application import repair as repairs
 from ..questions import application as questions
+from . import machine_check, problems as problem_store
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
@@ -1455,7 +1457,7 @@ def host_checks(ctx, step):
         return Done("changed", {"reason": f"the worktree is at {commit}, the head to check is {head}", "commit": commit}, head=head)
     if (why := unbound(ctx, folder, commit)) is not None:
         return Done("changed", {"reason": why, "commit": commit}, head=head)
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # the command runs on the commit: what is not in it is not there
     handle = uuid.uuid4().hex
@@ -1543,7 +1545,7 @@ def step_tests_run(ctx, step):
         return Done("passed", {**data, "tests": {}, "note": "no rerun command"})
     if (why := unbound(ctx, folder, commit)) is not None:
         return Done("changed", {**data, "reason": why})
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     cleaned = ctx.git.clean(folder, [STATUS_EXCLUSION])        # as the check command: what is not in the commit is not there
     handle = uuid.uuid4().hex
@@ -2476,8 +2478,13 @@ def seconds(moment):
     return moment.timestamp() if hasattr(moment, "timestamp") else float(moment)
 
 
+KEYED_LOCAL_REASON = "a keyed local model cannot be reached inside the isolation boundary"
+
+
 def capability_lacks(ctx, role=None, models=None, writes=None):
-    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter>
+    """`lacks(model)`: `<adapter> is not usable: <reason>` when its `describe` fails, `<adapter> cannot reach a model by address` for a model
+    on an endpoint provider (`agents.endpoint_of`) when its client cannot, `a keyed local model cannot be reached inside the isolation
+    boundary` (C8) for one with a `key_file` when the run must be isolated, `<adapter>
     cannot run hook <name> on <event>` for the first hook of the repository on an event its client lacks, `<adapter> runs tools outside the
     isolation boundary` when the run must be isolated and the client cannot be, and for Hermes the gate's lacks (`hermes_gate_lack`).
     None itself when the role's list has no model, so `choose` is given nothing to ask. `describe` is read inside the closure.
@@ -2497,6 +2504,12 @@ def capability_lacks(ctx, role=None, models=None, writes=None):
         if isinstance(found, str):
             return f"{name} is not usable: {found}"
         capabilities = found["capabilities"]
+        provider = model.partition(":")[0]
+        if agents.endpoint_of(loaded, provider):
+            if not capabilities.get("endpoint", False):
+                return f"{name} cannot reach a model by address"
+            if isolated(ctx) and loaded.value(f"providers.{provider}.key_file"):
+                return KEYED_LOCAL_REASON
         if getattr(ctx, "tools", ()) and not capabilities.get("mcp", False):
             return f"no tool {ctx.tools[0]}"
         events = capabilities.get("events", [])
@@ -2547,7 +2560,7 @@ def role_ready(ctx, step):
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
-    return skills_missing(ctx, step)
+    return need_unmet(ctx, step) or skills_missing(ctx, step)
 
 
 def resumes(ctx, step):
@@ -2623,8 +2636,50 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
                                        **({"held_models": held_models} if held_models else {})})
 
 
+def waits_for_need(ctx, name, reason):
+    """The step waits for the need `name`: its task joins the need's problem, nothing is counted, and the daemon wakes it when the
+    check passes."""
+    state, now = ctx.engine.state, ctx.engine.now()
+    down = next((found for found in problem_store.open_problems(state) if found.key == f"need:{name}"), None)
+    reason = down.reason if down else reason        # the daemon's says what the command that mends said
+    problem_store.wait(state, f"need:{name}", "machine", name, reason, ctx.ref.text(), now.astimezone(timezone.utc), 0)
+    return Pending(f"{problem_store.LACKS}{name}: {reason}", wait={"waiting_for": "machine", "need": name}, retry=False)
+
+
+def need_unmet(ctx, step, agent=True):
+    """The step waits for a need of its run that is known to be unmet or is being mended (ADR 0025; `need_cases.blocking`).
+    `agent`: whether an agent runs the step; a command has no role and no agent."""
+    state = ctx.engine.state
+    down = {found.name: found.reason for found in problem_store.open_problems(state) if found.kind == need_cases.KIND}
+    mending = machine_check.held(state)
+    if not down and not mending:
+        return None
+    role = ctx.flow.role_of_node(step) if agent else ""
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role,
+           "agent": agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0]) if agent else ""}
+    found = need_cases.blocking(machine_check.needs(ctx.loaded), down, mending, lambda need: machine_check.applies(need, env),
+                                bool(agent and role_skills(ctx.loaded, role)), ctx.engine.repository, machine_check.only(state))
+    if found is None:
+        return None
+    name, why = found
+    if why is not None:
+        return waits_for_need(ctx, name, why)
+    return Pending(f"{problem_store.LACKS}{name}: it is being mended", wait={"waiting_for": "machine", "need": name})
+
+
+def command_wait(ctx, step, folder):
+    """The wait of a command before it starts in `folder`: for the boundary it must run in, or for a need of its run."""
+    return boundary_wait(ctx, folder) or need_unmet(ctx, step, agent=False)
+
+
+def asks_owner(stop):
+    """Whether the question of an answering role that waits with `stop` goes to the owner too. A wait for a need of the machine does
+    not: the need is one problem of the machine, and the role answers when it is met."""
+    return stop.wait.get("waiting_for") != "machine"
+
+
 def skills_missing(ctx, step):
-    """The role's skills that the agent adapter of its model has not installed: nothing starts, the owner is told which and how."""
+    """The role's skills that the agent adapter of its model has not installed: nothing starts, and the task waits for the need."""
     role = ctx.flow.role_of_node(step)
     port, names = skills.connect(ctx.loaded), role_skills(ctx.loaded, role)
     adapter = agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])
@@ -2635,10 +2690,13 @@ def skills_missing(ctx, step):
     how = port.install(adapter)
     reason = (f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." if not failed else
               f"{role} needs skills ({', '.join(missing)}) but the {adapter} agent's skill listing failed: {failed}") + (f" Install: {how}" if how else "")
-    if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
-        return Pending(reason)
-    question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
-    return Pending(reason)
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": role, "agent": adapter}
+    name = next((need.name for need in machine_check.needs(ctx.loaded)
+                 if need.check == "skills" and machine_check.applies(need, env)), None)
+    if name is None:        # no need checks or mends this run's skills: the step is tried again until they are there
+        notice(ctx, f"{reason} No need of `machine.needs` with `check = \"skills\"` is for this run.")
+        return Pending(reason, wait={"waiting_for": "settings"})
+    return waits_for_need(ctx, name, reason)
 
 
 def replying(ctx):
@@ -2772,6 +2830,8 @@ def role_run(ctx, step):
     root = ctx.engine.state if ctx.engine.state is not None else state_root()
     provider = ctx.model.partition(":")[0]
     managed = runtimes.managed(ctx.loaded, provider)
+    if not managed:
+        ctx.endpoint = external_endpoint(ctx, provider)
     if managed:
         with model_choice.locked(root):       # the place is taken where the runs are counted; the model is started outside this lock
             if not runtimes.reserve(ctx.loaded, root, provider, handle, model_use.running(root, provider)):
@@ -2810,9 +2870,10 @@ def role_run(ctx, step):
             ctx.journal.append(entry)
             model_rules.commit_holds(root, role, ctx.commits, ctx.engine.now())
         try:
+            endpoint = Endpoint(ctx.endpoint["url"], agents.key_file_of(ctx.loaded, provider)) if ctx.endpoint else None
             again = resumes(ctx, step)
             spec = agents.spec_of(ctx.loaded, ctx.engine.repository, role, ctx.model, folder, again[1] if again else prompt, entry["effort"], ctx.tools,
-                                  resume=again[0] if again else None, question=answer_check.asked(ctx))
+                                  resume=again[0] if again else None, question=answer_check.asked(ctx), endpoint=endpoint)
             ctx.agent.start(spec, handle=handle, **({"env": env} if env else {}), **isolated(ctx))
         except AgentError as error:
             return Done("failed", {"reason": str(error), "failure": CLIENT})
@@ -2844,6 +2905,13 @@ def start_model(ctx, root, provider):
         ctx.journal.append({"runtime": "start", "provider": provider, "result": "ready", "seconds": found.seconds, "source": "engine"})
     ctx.endpoint = {"url": found.url, "model": found.model}
     return None
+
+
+def external_endpoint(ctx, provider):
+    """`ctx.endpoint` of an `external` provider with `endpoint = true`: its own `url` and the model's name (None for any other provider)."""
+    if not agents.endpoint_of(ctx.loaded, provider):
+        return None
+    return {"url": ctx.loaded.value(f"providers.{provider}.url", ""), "model": ctx.model.partition(":")[2]}
 
 
 def answered(data, snapshot):
@@ -3179,7 +3247,7 @@ def setup_run(ctx, step):
     """The repository's `setup` command, run in the worktree as a process of its own (journalled by its handle before it starts, as the `check` command)."""
     command = repository_value(ctx, "setup")
     folder = workspace(ctx)
-    if stop := boundary_wait(ctx, folder):
+    if stop := command_wait(ctx, step, folder):
         return stop
     handle = uuid.uuid4().hex
     ctx.journal.append({"started": step, "handle": handle, "runs": "command", "folder": folder, "head": ctx.facts.head, "branch": ctx.branch,
@@ -3641,7 +3709,7 @@ def run_step(ctx, step):
         if isinstance(stop, Done):          # the step ends without a start: every model refused the request
             return settle(ctx, step, stop)
         journal_waiting(ctx, step, stop.note, stop.wait)
-        if ctx.answers:         # the answering role cannot start: the owner is asked too, whoever answers first
+        if ctx.answers and asks_owner(stop):         # the answering role cannot start: the owner is asked too, whoever answers first
             if ctx.flow.node_kind(ctx.answers) == "ask":
                 ask_run(ctx, ctx.answers)
             else:

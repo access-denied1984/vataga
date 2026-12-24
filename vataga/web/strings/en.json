@@ -145,6 +145,8 @@
   "tasks.epic": "{title} · {done}/{all}",
   "tasks.epic_unread": "{ref} · not read yet",
   "tasks.none_done": "Nothing delivered this week.",
+  "problems.waiting": "waiting: {count}",
+  "problems.repair": "repaired by {ref}",
   "queue.mode.always": "Always",
   "queue.mode.schedule": "Schedule",
   "queue.mode.pause": "Pause",

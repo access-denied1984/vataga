@@ -1,12 +1,13 @@
 """The target branch of a repository and every remote contact are settings (vataga/engine/targets.py, C1)."""
 from vataga import shipped
 import subprocess
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from vataga.engine import run, settings, targets
+from vataga.engine import epics, run, settings, targets
 from vataga.engine.adapters.git import GitAdapter
 from vataga.engine.journal import Journal
 from vataga.engine.targets import NoTarget, resolve
@@ -222,6 +223,74 @@ def test_a_journalled_target_is_kept_after_a_newer_release_appears(tmp_path, mon
     assert facts.target == "release-1" and facts.wanted == "release-1"
     base.engine_step(engine)
     assert all(base_ != "release-2" for base_, _ in git.prepared)
+
+
+def begun_on(tmp_path, target, *after):
+    """The journal of a task whose step `branch` chose `target`, then `after`."""
+    for entry in ({"step": "take task", "result": "ok"},
+                  {"step": "branch", "result": "ok", "data": {"target": target, "name": "feat/sp-7/calc-add-power", "base": target}}, *after):
+        base.journal(tmp_path).append(entry)
+    return base.journal(tmp_path).read()
+
+
+STOPPED = ({"action": "stop", "aborted": [], "source": "owner"}, {"ended": "stopped by the owner"})
+
+
+@pytest.mark.parametrize("keep", [{"keep_branch": True}, {}])
+def test_a_restart_takes_the_target_from_the_settings(tmp_path, monkeypatch, keep):
+    world, git, engine = engine_with(tmp_path, monkeypatch, 'base = "develop"\n', host=Host)
+    entries = begun_on(tmp_path, "master", *STOPPED, {"restart": True, "source": "owner", **keep})
+    facts = run.read(engine, base.TASK, entries)
+    assert facts.target == "develop" and facts.wanted == "develop"
+
+
+def test_the_round_after_a_restart_journals_the_target_of_the_settings_on_the_kept_branch(tmp_path, monkeypatch):
+    world, git, engine = engine_with(tmp_path, monkeypatch, 'base = "develop"\n', host=Host)
+    begun_on(tmp_path, "master", *STOPPED, {"restart": True, "source": "owner", "keep_branch": True})
+    go_to_branch(engine)
+    chosen = [e["data"] for e in base.journal(tmp_path).read() if e.get("step") == "branch"]
+    assert [data["target"] for data in chosen] == ["master", "develop"]
+    assert chosen[-1]["name"] == chosen[0]["name"]
+
+
+def test_a_restarted_epic_without_a_branch_forgets_the_target_of_its_earlier_round():
+    begun = [{"target": "master", "source": "engine"}, {"step": "qa", "result": "ok"}]
+    assert epics.recorded_target(begun) == "master"
+    restarted = [*begun, *STOPPED, {"restart": True, "source": "owner"}]
+    assert epics.recorded_target(restarted) is None
+    assert epics.recorded_target([*restarted, {"target": "develop", "source": "engine"}]) == "develop"
+
+
+def test_the_open_pull_request_of_a_kept_branch_is_moved_to_the_new_target(tmp_path, monkeypatch):
+    moved = []
+
+    class OldPr(Host):
+        based = "main"
+
+        def pr_for_branch(self, branch):
+            found = super().pr_for_branch(branch)
+            return replace(found, base=self.based) if found else None
+
+        def retarget(self, pr, target):
+            moved.append((pr, target))
+            self.based = target
+            return True
+
+    world, git, engine = engine_with(tmp_path, monkeypatch, 'base = "develop"\n', host=OldPr)
+    engine.agent = base.Agent(world, base.SCRIPT)
+    world.pr_number, world.remote[world.branch] = 12, "h1"
+    begun_on(tmp_path, "main", *STOPPED, {"restart": True, "source": "owner", "keep_branch": True})
+    steps = [base.label(base.engine_step(engine)) for _ in range(5)]
+    assert ("worker", "started") in steps, steps
+    assert moved == [(12, "develop")]
+    facts = run.read(engine, base.TASK, base.journal(tmp_path).read())
+    assert (facts.base, facts.wanted, facts.target) == ("develop", "develop", "develop")
+
+
+def test_a_changed_base_does_not_move_a_task_that_was_not_restarted(tmp_path, monkeypatch):
+    world, git, engine = engine_with(tmp_path, monkeypatch, 'base = "develop"\n', host=Host)
+    facts = run.read(engine, base.TASK, begun_on(tmp_path, "master"))
+    assert facts.target == "master" and facts.wanted == "master"
 
 
 def test_a_literal_base_makes_no_git_call_and_the_host_is_not_asked(tmp_path, monkeypatch):

@@ -13,6 +13,11 @@ def _cache(adapter: str, text: str) -> Path:
     return journal.state_root() / "describe" / f"{adapter}-{hashlib.sha1(text.encode()).hexdigest()[:12]}.json"
 
 
+def forget(adapter: str, client: dict):
+    """Drop the kept answer: the next `of` asks the program."""
+    _cache(adapter, json.dumps(client, sort_keys=True)).unlink(missing_ok=True)
+
+
 def of(loaded, adapter: str, client: dict, now) -> dict | str:
     """The `describe` answer of `adapter`'s program for `client`, or the reason text when the program failed (a failure is not kept)."""
     text = json.dumps(client, sort_keys=True)

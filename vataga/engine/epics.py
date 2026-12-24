@@ -14,6 +14,7 @@ from pathlib import Path
 from . import branches, targets
 from .journal import Journal, state_root
 from .ports import subject_id
+from .rounds import restart_cut
 
 EPIC = "epic"                  # the `works_on` of the workflows that work on an epic
 FALLBACK_PREFIX = "epic-"      # the journal prefix of an epic when no workflow of the settings works on epics
@@ -59,8 +60,9 @@ def pair(engine, epic):
 
 
 def recorded_target(entries):
-    """The target journalled for an epic without its own branch (`{target}` alone: no step, no branch pair, no merge in it), else None."""
-    found = next((e for e in reversed(entries) if "target" in e and not {"step", "started", "epic_branch"} & e.keys()), None)
+    """The target journalled for an epic without its own branch (`{target}` alone: no step, no branch pair, no merge in it) since the
+    owner's last restart, else None."""
+    found = next((e for e in reversed(entries[restart_cut(entries):]) if "target" in e and not {"step", "started", "epic_branch"} & e.keys()), None)
     return found["target"] if found else None
 
 

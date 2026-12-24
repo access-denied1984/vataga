@@ -223,6 +223,7 @@ class Machine:
 
     def daemon(self, **options):
         options.setdefault("pool", Inline())
+        options.setdefault("needs_pool", Inline())
         found = daemon.Daemon(self.machine, state=self.state, connect=self.connect, step=self.step,
                               clock=lambda: self.time, now=lambda: self.clock_now, log=lambda text: None, **options)
         return found

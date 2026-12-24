@@ -211,7 +211,7 @@ class Agent:
         self.started, self.waiting, self.done = [], {}, {}
         self.effects = {}       # role -> what it leaves in its folder (a callable of the folder and the world)
 
-    def start(self, spec, handle=None):
+    def start(self, spec, handle=None, env=None, isolate=False):
         role, model, folder, prompt, effort = spec.role, spec.model, spec.folder, spec.prompt, spec.effort
         if self.w.crash == "before_agent_start":
             raise Crash()

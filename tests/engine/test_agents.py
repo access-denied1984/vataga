@@ -243,6 +243,16 @@ def test_profile_word_from_profiles(env):
     assert agents.client_of(loaded, "other:m")["profile"] == "other"          # the provider's name by default
 
 
+def test_endpoint_provider_profile_is_its_profiles_entry_or_none(env):
+    tmp_path, folder = env
+    box = '[providers.box]\nkind = "local"\nruntime = "external"\nurl = "http://127.0.0.1:9"\nendpoint = true\nmodels = ["q"]\n'
+    loaded = load(tmp_path, box + '[providers.also]\nkind = "local"\nruntime = "external"\nurl = "http://127.0.0.1:9"\nendpoint = true\nmodels = ["q"]\n'
+                  '[agents.hermes.profiles]\nalso = "mine"\n')
+    assert agents.client_of(loaded, "box:q")["profile"] == ""                 # Hermes's default profile: none is made for the provider
+    assert agents.client_of(loaded, "also:q")["profile"] == "mine"
+    assert agents.client_of(load(tmp_path, box.replace("endpoint = true", "endpoint = false")), "box:q")["profile"] == "box"
+
+
 def test_hook_wait_reaches_the_run_spec_client(env):
     tmp_path, folder = env
     assert agents.client_of(load(tmp_path, "[agents]\nhook_wait = 7\n"), "claude:sonnet")["hook_wait"] == "7"

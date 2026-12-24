@@ -9,7 +9,7 @@ from vataga.engine import daemon, runtimes, settings
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(seconds=901)).isoformat()
-TEXT = ('[providers.box]\nkind = "local"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "x.gguf"\nwindow = 5\n'
+TEXT = ('[providers.box]\nkind = "local"\nagent = "hermes"\nruntime = "system"\nmodels = ["m"]\nmodel_path = "x.gguf"\nwindow = 5\n'
         '[roles.worker]\nmodels = ["box:m"]\n[model_tiers]\nm = "local"\n')
 
 

@@ -379,6 +379,9 @@ def _worker_of_a_newer_release(scene):
 
 @when("the daemon steps task 1 until it waits")
 def _steps_until_waiting(scene):
+    if scene.feature == "machine-needs.feature":
+        from tests.product.steps.needs_steps import step_until_the_worker_waits
+        return step_until_the_worker_waits(scene)
     if scene.feature == "lost-run.feature":
         from tests.product.steps.kept_lost_steps import steps
         return steps(scene)

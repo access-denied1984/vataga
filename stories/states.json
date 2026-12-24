@@ -6,6 +6,10 @@
     "Running": [
       "tasks/running.json"
     ],
+    "Problems": [
+      "tasks/running.json",
+      "tasks/problems.json"
+    ],
     "AgentQuestion": [
       "tasks/agent_question.json"
     ],
