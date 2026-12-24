@@ -1,4 +1,6 @@
 """The hub's take, renew and done, and the hub's own executor, over one store (#1297)."""
+from dataclasses import asdict
+
 import pytest
 
 from tests.dispatch.hub_world import HubWorld
@@ -29,7 +31,8 @@ def test_a_grant_carries_the_hubs_generation_and_raises_the_writers_fence(world)
     world.ready(1)
     status, body = world.take()
     assert status == 200
-    assert body == {"leases": [{"reference": "app#1", "generation": [1, "alpha", 5], "until": world.now + world.ttl}]}
+    assert body == {"leases": [{"reference": "app#1", "generation": [1, "alpha", 5], "until": world.now + world.ttl,
+                              "ttl": world.ttl}]}
     old = push((1, "alpha", 4))
     assert isinstance(write_ledger.admit(world.state, old, "app#1"), write_ledger.Refused)
 
@@ -82,7 +85,8 @@ def test_a_renewal_keeps_the_lease_and_a_wrong_generation_is_lost(world):
     held = world.take()[1]["leases"][0]
     world.now += 10
     row = {"reference": "app#1", "generation": held["generation"]}
-    assert world.renew([row]) == (200, {"renewed": [{"reference": "app#1", "until": world.now + world.ttl}], "lost": []})
+    assert world.renew([row]) == (200, {"renewed": [{"reference": "app#1", "until": world.now + world.ttl, "ttl": world.ttl}],
+                                        "lost": []})
     assert world.renew([{**row, "generation": [1, "alpha", 999]}]) == (200, {"renewed": [], "lost": ["app#1"]})
 
 
@@ -240,3 +244,22 @@ def test_the_model_rules_of_a_runners_take_read_the_tasks_labels_from_the_cache(
         assert leasing._listed(hub.state, "app#2") == {}
     finally:
         hub.close()
+
+
+def test_a_grant_to_a_remote_writer_that_has_not_taken_the_fence_admits_no_older_write(tmp_path):
+    """The fence of a remote writer is queued for its next poll; until then the hub refuses the older holder's requests itself."""
+    world = HubWorld(tmp_path, extra='writer = "gamma"\n')
+    try:
+        world.ready(1)
+        old = tuple(world.take()[1]["leases"][0]["generation"])
+        world.now += world.ttl + 1
+        core = world.start_core()
+        world.now += world.ttl + 1
+        core.expire(world.now)
+        core.dispatch(world.now)
+        assert world.leases()["app#1"].generation > old
+        assert write_ledger.fence_of(world.state, "app", "app#1") > old
+        status, body = world.post("write", op={**asdict(push(old)), "scopes": ["branch:x"], "generation": list(old)}, reference="app#1")
+        assert (status, body) == (200, {"result": "refused", "reason": "superseded"})
+    finally:
+        world.close()

@@ -577,14 +577,20 @@ class Core:
         except hub_link.Unreachable:
             return
         for row in answer.get("leases") or []:
-            lease = Lease(row["reference"], self.executor, tuple(row["generation"]), now, now + self.store.ttl)
-            if lease.reference in self.flights or lease.reference in self.unreported:
+            lease = Lease(row["reference"], self.executor, tuple(row["generation"]), now, self.hub_expiry(row, now))
+            if lease.reference in self.flights or lease.reference in self.unreported or lease.until <= self.clock():
                 continue
             with self.store.transaction() as tx:
                 tx.put_lease(lease)
                 tx.drop_ready(lease.reference)
             self.dropped.pop(lease.reference, None)
             self.start_step(lease, now)
+
+    def hub_expiry(self, row, asked):
+        """When a lease the hub granted or renewed ends on this machine's clock: the hub's `ttl` from the moment it was asked, which is
+        not after the hub's own expiry, however the two clocks or `lease.ttl` settings differ. It is renewed three times in that time."""
+        self.next_renew = min(self.next_renew, asked + row["ttl"] / 3)
+        return asked + row["ttl"]
 
     def as_executor(self):
         return {"machine": self.executor.machine, "epoch": self.executor.epoch}
@@ -1104,7 +1110,7 @@ class Core:
         for row in answer.get("renewed") or []:
             with self.store.transaction() as tx:
                 if (lease := tx.lease(row["reference"])) is not None:
-                    tx.put_lease(replace(lease, until=now + self.store.ttl))
+                    tx.put_lease(replace(lease, until=self.hub_expiry(row, now)))
         for reference in answer.get("lost") or []:
             self.lose(reference, now)
 

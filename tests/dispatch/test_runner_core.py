@@ -110,3 +110,49 @@ def test_a_runner_reads_no_source_by_itself(hub, beta):
     beta.turn()
     assert beta.core.passing == {} and beta.core.next_pass == {}
     assert ("close newer", "app") not in beta.core.job_due
+
+
+@pytest.fixture
+def short_hub(tmp_path):
+    """A hub whose `lease.ttl` is shorter than its runner's own."""
+    found = HubWorld(tmp_path / "hub", on='["beta"]', extra="[lease]\nttl = 30\n")
+    found.polled()
+    yield found
+    found.close()
+
+
+@pytest.fixture
+def short_beta(short_hub, tmp_path):
+    found = RunnerWorld(short_hub, tmp_path)
+    assert found.core.store.ttl > short_hub.ttl
+    yield found
+    found.close()
+
+
+def test_a_runners_lease_lasts_as_long_as_the_hubs(short_hub, short_beta):
+    short_hub.ready(1)
+    short_beta.starts_run = True
+    short_beta.turn()
+    assert short_beta.holds()["app#1"].until == short_hub.leases()["app#1"].until
+
+
+def test_a_renewed_lease_lasts_as_long_as_the_hubs(short_hub, short_beta):
+    short_hub.ready(1)
+    short_beta.starts_run = True
+    short_beta.turn()
+    taken = short_hub.leases()["app#1"].until
+    short_beta.turn(short_hub.ttl / 3)          # renewed by the hub's ttl, not the runner's own
+    assert short_hub.leases()["app#1"].until > taken
+    assert short_beta.holds()["app#1"].until == short_hub.leases()["app#1"].until
+
+
+def test_a_runner_without_the_hub_starts_no_step_after_the_hubs_expiry(short_hub, short_beta):
+    short_hub.ready(1)
+    short_beta.starts_run = True
+    short_beta.turn()
+    short_beta.turn(1)
+    short_beta.reachable = False
+    short_beta.turn(short_hub.ttl)
+    short_beta.agent.running.clear()
+    short_beta.turn(2)
+    assert short_beta.steps == ["app#1"]

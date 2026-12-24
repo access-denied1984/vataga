@@ -194,7 +194,9 @@ def take(server, query, headers, body):
     if not (isinstance(slots, dict) and all(type(count) is int for count in slots.values()) and isinstance(repositories, list)):
         return 400, {"error": "expected {executor, slots: {repository: n}, capabilities: {repositories: []}}"}
     found = leasing.take(server.state, server.loaded, executor, slots, {name for name in repositories if isinstance(name, str)}, server.clock())
-    return 200, {"leases": [{"reference": lease.reference, "generation": list(lease.generation), "until": lease.until} for lease in found]}
+    ttl = server.loaded.value("lease.ttl")
+    return 200, {"leases": [{"reference": lease.reference, "generation": list(lease.generation), "until": lease.until, "ttl": ttl}
+                            for lease in found]}
 
 
 def renew(server, query, headers, body):
@@ -208,7 +210,8 @@ def renew(server, query, headers, body):
         return 400, {"error": "expected {executor, leases: [{reference, generation}]}"}
     held = [(row["reference"], tuple(row["generation"])) for row in rows]
     renewed, lost = leasing.renew(server.state, server.loaded, executor, held, server.clock())
-    return 200, {"renewed": [{"reference": lease.reference, "until": lease.until} for lease in renewed], "lost": lost}
+    ttl = server.loaded.value("lease.ttl")
+    return 200, {"renewed": [{"reference": lease.reference, "until": lease.until, "ttl": ttl} for lease in renewed], "lost": lost}
 
 
 def done(server, query, headers, body):
