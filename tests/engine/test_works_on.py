@@ -43,7 +43,7 @@ when = "result == 'stop'"
 [workflows.x.edges."worker: owner"]
 from = "worker"
 to = "@owner"
-"""
+""" + schemes.fails("x")
 
 
 class SharedGit(base.Git):

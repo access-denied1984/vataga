@@ -4,6 +4,7 @@ import io
 
 from vataga import cli
 from vataga.engine import scheme_cli, settings
+from tests.engine import schemes
 from tests.engine.test_daemon import Machine, machine  # noqa: F401  (fixture)
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
 
@@ -43,7 +44,7 @@ when = "result == 'stop'"
 [workflows.flowx.edges."worker: rest"]
 from = "worker"
 to = "@owner"
-'''
+''' + schemes.fails("flowx")
 
 
 def loaded_for(home_):
@@ -62,7 +63,7 @@ def test_check_prints_nodes_edges_interrupts_facts_and_needs_host(home):
     lines = out.splitlines()
     assert code == 0
     assert "workflow flowx" in lines
-    assert "nodes: 4  edges: 6  interrupts: 0" in lines
+    assert "nodes: 5  edges: 7  interrupts: 1" in lines
     assert any(line.startswith("fact needs_work  ports host.threads  cost 1/per_decision") for line in lines)
     assert "needs_host: threads" in lines
 

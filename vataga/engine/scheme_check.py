@@ -17,6 +17,9 @@ RUNS = ("role", "action", "command")      # the node kinds that run a step
 VIRTUAL = ("xor", "wait", "fork", "join")      # the node kinds the token passes or holds at without a step
 ANSWERING = "{setting:questions.answered_by}"      # the `role` of the node that answers questions before the owner
 APPROVAL, DECISION = "approval", "decision"        # the authority of an ask
+# what a condition may read and still be decided without reading the facts of the task: the failures of the journal, and the engine's commit
+FAILURE_COUNTS = frozenset({"failures_in_row", "aborts_in_row"})
+JOURNAL_ALONE = FAILURE_COUNTS | {"failure_cause", "failure_age", "failed_on", "words_in_row", "engine_commit"}
 
 
 @dataclass(frozen=True)
@@ -718,6 +721,21 @@ def _check_role(scheme, live, node, path, err):
         err(path, "role", f"the setting {key} names the role {role!r}, which lacks the verdicts the routes of {node.id} need: {', '.join(missing)}")
 
 
+def _failures(scheme, err):
+    """A scheme that runs steps says what a failing one leads to: an interrupt reads `failures_in_row`. Such an interrupt of the phase `first`
+    is decided from the journal alone, so it reads no other fact of the task."""
+    top = f"workflows.{scheme.name}"
+    reading = [(i, set().union(*_named(expr))) for i in scheme.interrupts if (expr := _parsed(i.when)) is not None]
+    reading = [(i, read) for i, read in reading if "failures_in_row" in read]
+    if not reading and any(node.kind in RUNS for node in scheme.nodes.values()):
+        err(top, "interrupts", f"{scheme.name} runs steps and no interrupt reads failures_in_row: nothing says what a failing step leads to")
+    for i, read in reading:
+        other = sorted(read - JOURNAL_ALONE)
+        if i.phase == "first" and other:
+            err(f"{top}.interrupts.{i.id}", "when",
+                f"{i.id} is decided from the journal alone and reads beside failures_in_row what the journal does not tell: {', '.join(other)}")
+
+
 def check_semantic(scheme, live, host_supports=None):
     top = f"workflows.{scheme.name}"
     nodes, problems = scheme.nodes, []
@@ -788,6 +806,7 @@ def check_semantic(scheme, live, host_supports=None):
     _authorities(scheme, live, err)
     _routes(scheme, live, err)
     _published_unreviewed(scheme, live, err)
+    _failures(scheme, err)
 
     if host_supports is not None:
         for path, key, method in _host_methods(scheme):

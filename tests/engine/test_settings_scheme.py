@@ -8,6 +8,7 @@ import pytest
 
 from vataga.engine import scheme_check, settings, settings_view
 from vataga.engine.scheme import Scheme
+from tests.engine import schemes
 from tests.engine.test_daemon import Machine, machine  # noqa: F401  (fixture)
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
 
@@ -47,7 +48,7 @@ when = "result == 'stop'"
 [workflows.flowx.edges."worker: rest"]
 from = "worker"
 to = "@owner"
-'''
+''' + schemes.fails("flowx")
 NO_GO = ("workflows", "flowx", "edges", "reviewer: no_go", "to")
 
 
@@ -207,7 +208,7 @@ def test_the_interrupt_table_keys_are_settings(home):
                     '[workflows.flowx.interrupts."on stop".reset_on]\nnode = "worker"\nresult = "done"\nclean = false\n'
     home.machine_layer(text)
     found = home.load().scheme(None, "flowx")
-    assert [(i.id, i.phase, i.order, i.reset_on.node, i.reset_on.clean) for i in found.interrupts] == [("on stop", "first", 2, "worker", False)]
+    assert [(i.id, i.phase, i.order, i.reset_on.node, i.reset_on.clean) for i in found.interrupts if i.id != "step fails"] == [("on stop", "first", 2, "worker", False)]
 
 
 @pytest.mark.parametrize("where", ["machine", "repository"])

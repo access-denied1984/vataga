@@ -40,7 +40,7 @@ def problems(edges, live=None, node=None, **top):
     nodes = {"work": {"kind": "role", "role": "worker", "next": "done", **(node or {})}, "done": {"kind": "end"}}
     edges = {f"e{n}": {"from": "work", "to": to, **({"when": when} if when else {})} for n, (to, when) in enumerate(edges)}
     scheme = parse("task", {"start": "work", "nodes": nodes, "edges": edges, **top})
-    return [p for p in scheme_check.check(scheme, live or Roles()) if p.level == "error"]
+    return [p for p in scheme_check.check(scheme, live or Roles()) if p.level == "error" and p.key != "interrupts"]      # test_scheme_check.py
 
 
 def untaken(found):

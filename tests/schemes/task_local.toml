@@ -320,3 +320,15 @@ order = 1001
 from = "worker"
 to = "@owner"
 order = 1001
+
+# A step that keeps failing is tried again later (#1424).
+[workflows."task local".nodes."wait for repair"]
+kind = "wait"
+until = "false"
+next = "done"
+
+[workflows."task local".interrupts."step fails"]
+phase = "first"
+order = -1
+when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"
+to = "wait for repair"

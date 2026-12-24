@@ -53,8 +53,8 @@ def scheme(t):
 
 
 def quiet(problems):
-    """Without the warning of a role node that has no failed edge: the schemes of these tests are about something else."""
-    return [p for p in problems if not (p.level == "warning" and "result == 'failed'" in p.message)]
+    """Without the warning of a role node that has no failed edge and the missing failure interrupt: the schemes of these tests are about something else."""
+    return [p for p in problems if not (p.level == "warning" and "result == 'failed'" in p.message) and p.key != "interrupts"]
 
 
 def run(t, live=None, host=None):

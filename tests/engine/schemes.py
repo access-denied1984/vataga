@@ -92,6 +92,15 @@ def cut(shipped, steps, gates=(), nodes=(), edges=(), interrupts=(), **more) -> 
 MINIMAL = {"works_on": "task", "start": "done", "on_end": ""}
 
 
+def fails(name, end="done", prefix="") -> str:
+    """The TOML text of what the check wants of a workflow `name` that runs steps: it waits when a step keeps failing. `end` is one of its
+    ends; `prefix` is the table path of the workflow in its layer."""
+    path = f'{prefix}workflows."{name}"'
+    return (f'[{path}.nodes."wait for repair"]\nkind = "wait"\nuntil = "false"\nnext = "{end}"\n'
+            f'[{path}.interrupts."step fails"]\nphase = "first"\norder = -1\nto = "wait for repair"\n'
+            'when = "(failures_in_row >= 3 || aborts_in_row >= 5) && failed_on == engine_commit && failure_age < 3600"\n')
+
+
 def minimal(name, **overrides) -> str:
     """The TOML text of the smallest valid scheme workflow `name`: one `end` node. `overrides` are leaf values of the workflow table
     (`works_on`, `start`, ...); a value that is a list or str is written as TOML."""
