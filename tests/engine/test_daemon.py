@@ -278,10 +278,13 @@ def test_the_queue_goes_in_the_owners_order(machine):
     machine.set('[queue]\nparallel = 1\norder = ["demo#3", "demo#1"]\n')
     for number in (1, 2, 3):
         machine.tracker.add(number)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [3]
-    assert found.order() == ["demo#3", "demo#1", "demo#2"]      # the listed ones first, the rest as the tracker gives them
+    machine.finish(3)
+    for _ in range(3):
+        found.tick()
+    assert machine.calls[-1] == 1
 
 
 def test_a_task_already_begun_goes_before_a_queued_one_whatever_the_order(machine):
