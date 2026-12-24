@@ -6,7 +6,7 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
-from vataga.engine import application, daemon, inbox, settings
+from vataga.engine import application, inbox, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
 from tests.product.core_driver import CoreDriver, pull
