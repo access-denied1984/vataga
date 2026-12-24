@@ -25,7 +25,7 @@ from tests.product.update_world import UpdateWorld, before_worker
 def world_of(scene, repositories=("alpha",)):
     """The world of the scenario, made at its first step. In `core.feature` the repositories are pulled: the core steps them, the daemon only runs."""
     if getattr(scene, "update", None) is None:
-        scene.update = UpdateWorld(scene.tmp, repositories=repositories, pulled=repositories if scene.feature == "core.feature" else ())
+        scene.update = UpdateWorld(scene.tmp, repositories=repositories)
     return scene.update
 
 
@@ -90,7 +90,7 @@ def _code_moves(scene):
     world = scene.update
     scene.worker_starts = {1: worker_starts(world, 1), 2: worker_starts(world, 2)}
     world.move_code(tick=False)
-    if world.daemon.busy:
+    if world.busy():
         # a step is in flight: the daemon sees the move but holds the update; it does not exit yet
         world.tick()
         assert world.running.exit_code is None, world.running.exit_code
@@ -120,18 +120,18 @@ def _chat_turn(scene):
     world = world_of(scene, ("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1), "task 1's worker to run")
     world.agent.finish(world.worker("alpha", 1))
-    world.tick()
-    world.wait_until(lambda: recorded(world, "alpha", 1), what="the worker result to be recorded")
+    drive(world, lambda: (world.turn(), recorded(world, "alpha", 1))[1], "the worker result to be recorded")
     # let task 1 finish its reviewer so the only run in flight is the chat turn
     def settled():
+        world.turn()
         reviewer = last_handle(world, "alpha", 1, "reviewer")
         if reviewer is not None and world.agent.poll(reviewer) == RUNNING:
             world.agent.finish(reviewer)
         if (reviewer is not None and world.agent.poll(reviewer) == FINISHED
                 and recorded(world, "alpha", 1, "open PR", "ok")
-                and "alpha#1" not in world.daemon.busy):
+                and "alpha#1" not in world.busy()):
             world.tick()
-            return "alpha#1" not in world.daemon.busy
+            return "alpha#1" not in world.busy()
         return False
 
     drive(world, settled, "task 1 to settle to a waiting state")
@@ -139,6 +139,8 @@ def _chat_turn(scene):
     world.wait_until(lambda: (world.chat_turn() is not None
                              and world.agent.poll(world.chat_turn()["handle"]) == RUNNING),
                      what="the chat turn to run")
+    world.settle()
+    world.tick()                # the step that ended meanwhile is harvested
     def chat_start_finished():
         gate = hold_sends(world.state)
         if gate is None:
@@ -148,7 +150,7 @@ def _chat_turn(scene):
 
     world.wait_until(chat_start_finished, what="the chat start gate to be released")
     # the task is idle (its reviewer is done); the only run in flight is the chat turn
-    assert "alpha#1" not in world.daemon.busy
+    assert "alpha#1" not in world.busy()
     assert world.running.exit_code is None
 
 
@@ -159,8 +161,8 @@ def _chat_ends_new_daemon(scene):
     assert not any(e.get("state") == "replied" for e in outbox(world.engine("alpha"), world.ref("alpha", 1)).read())
     world.finish_chat()
     world.restart()
-    world.wait_until(lambda: any(message["state"] == "replied" for message in world.outbox("alpha", 1).values()),
-                     what="the reply to be recorded")
+    drive(world, lambda: (world.turn(), any(message["state"] == "replied" for message in world.outbox("alpha", 1).values()))[1],
+          "the reply to be recorded")
 
 
 @then("the reply of the turn is recorded once")
@@ -189,7 +191,7 @@ def _two_repositories_at_their_worker(scene):
     world = world_of(scene, ("alpha", "beta"))
     world.block_worker_step("alpha", 1)
     world.block_worker_step("beta", 2)
-    drive(world, lambda: ("alpha#1" in world.daemon.busy and "beta#2" in world.daemon.busy
+    drive(world, lambda: ("alpha#1" in world.busy() and "beta#2" in world.busy()
                          and at_the_worker(world, "alpha", 1) and at_the_worker(world, "beta", 2)),
           "both worker steps to be in flight and both tasks at the step before their worker")
     assert world.running.exit_code is None
@@ -199,7 +201,7 @@ def _two_repositories_at_their_worker(scene):
 def _beta_worker_finished(scene):
     world = scene.update
     world.release("beta", 2)                    # let beta's blocked worker step start the worker
-    drive(world, lambda: worker_runs(world, "beta", 2) and "beta#2" not in world.daemon.busy,
+    drive(world, lambda: worker_runs(world, "beta", 2) and "beta#2" not in world.busy(),
           "beta's worker to run with its step harvested")
     world.agent.finish(world.worker("beta", 2))  # finished; the daemon has not ticked to record it
     assert world.running.exit_code is None
@@ -208,7 +210,7 @@ def _beta_worker_finished(scene):
 @given("a step of task 1 of alpha is in flight")
 def _alpha_step_in_flight(scene):
     world = scene.update
-    assert "alpha#1" in world.daemon.busy
+    assert "alpha#1" in world.busy()
     assert world.worker("alpha", 1) is None
     assert world.running.exit_code is None
 
@@ -247,7 +249,7 @@ def _alpha_step_ends(scene):
 def _step_in_flight_and_never_ends(scene):
     world = world_of(scene, ("alpha",))
     world.block("alpha", 1)
-    drive(world, lambda: "alpha#1" in world.daemon.busy, "task 1's step to be in flight")
+    drive(world, lambda: "alpha#1" in world.busy(), "task 1's step to be in flight")
     assert world.running.exit_code is None
 
 
@@ -269,7 +271,7 @@ def _task_two_blocked(scene):
     scene.update = UpdateWorld(scene.tmp / "stop", repositories=("alpha", "beta"))
     world = scene.update
     world.block("beta", 2)
-    drive(world, lambda: worker_runs(world, "alpha", 1) and "beta#2" in world.daemon.busy,
+    drive(world, lambda: worker_runs(world, "alpha", 1) and "beta#2" in world.busy(),
           "the worker and blocked step")
 
 
@@ -362,7 +364,7 @@ def _finds_the_run(scene):
 @given("the worker of task 1 runs with a state whose format is newer than this release knows")
 def _worker_of_a_newer_release(scene):
     world = world_of(scene, ("alpha",))
-    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.daemon.busy,
+    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.busy(),
           "task 1's worker to run with its step harvested")
     scene.handle = world.worker("alpha", 1)
     home = world.agent.home(scene.handle)
@@ -389,10 +391,10 @@ def _steps_until_waiting(scene):
         from tests.product.steps.lost_steps import steps_until_it_waits
         return steps_until_it_waits(world)
     journal = world.daemon.journal(world.engine("alpha"), world.ref("alpha", 1))
-    drive(world, lambda: any("waiting" in e and "newer release" in e["reason"] for e in journal.read())
-          and "alpha#1" not in world.daemon.busy, "task 1 to wait")
+    drive(world, lambda: (world.turn(), any("waiting" in e and "newer release" in e["reason"] for e in journal.read()))[1]
+          and "alpha#1" not in world.busy(), "task 1 to wait")
     for _ in range(3):
-        world.daemon.wake("alpha#1", "again")
+        world.wake("alpha#1", "answered")
         world.tick()
 
 

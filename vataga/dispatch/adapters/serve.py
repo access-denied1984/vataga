@@ -156,6 +156,7 @@ class Core:
         runtime = daemon.runtime_path(self.loaded)
         self.checkout = checkout or daemon.Checkout(runtime / "vataga" if runtime else None)
         self.started_at, self.moved_to, self.moved_at, self.next_head, self.chat_gate = self.checkout.head(), None, None, 0.0, None   # the commit the code runs at
+        self.newer = set()      # the tasks that wait on a run of a newer release: they are stepped while it counts as running
         self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
         self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
@@ -206,6 +207,14 @@ class Core:
             engine = self.engine(reference.rpartition("#")[0])
             if engine is not None:
                 self.watch(reference, entries)
+                self.say_newer(reference, engine, entries)
+
+    def say_newer(self, reference, engine, entries):
+        """A run a newer release started counts as running and nothing of it is read: its task is stepped once, to say why it waits."""
+        ref = self.parsed(reference)
+        if ref is not None and (run.newer_handles(engine, ref, entries) or chat.newer_turns(engine, ref)):
+            self.newer.add(reference)
+            self.run_is_over(reference, self.clock())      # its lease is let go, or no step would take it
 
     def journals(self, repositories):
         """`(reference, entries)` of every journal of the repositories."""
@@ -502,6 +511,8 @@ class Core:
         for reference, kind in readied:
             if reference.partition("#")[0] == repository:
                 events.record_event(self.store, kind, repository, reference, {}, now)
+                if reference in self.newer and reference not in self.flights:      # held for a run that is not looked at: let go to be stepped
+                    self.run_is_over(reference, now)
 
     def read_what_is_waited_for(self, now):
         """The facts a step waits for are read at once, a pass of only those keys: on the pool, once per repository at a time."""
@@ -543,6 +554,12 @@ class Core:
 
     def give_unread(self, now):
         """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
+        unanswered = getattr(self.intake, "unanswered", [])
+        while unanswered:       # a service that does not answer a read is told as one that fails a call
+            reference, failed = unanswered.pop(0)
+            repository = reference.rpartition("#")[0]
+            if repository in self.pulled and (engine := self.engine(repository)) is not None:
+                problems.failed_call(engine, failed, reference, datetime.fromtimestamp(now, timezone.utc))
         while self.intake.unread:
             reference, key, error = self.intake.unread.pop(0)
             repository = reference.rpartition("#")[0]
@@ -557,6 +574,8 @@ class Core:
                 continue
             self.intake.store.drop_wanted(key, reference)      # the task asks again if its step still wants it
             run.record_unread(engine, ref, Journal(repository, ref.name(), self.state), error)
+            if failed := run.service_error(error):      # a service that does not answer a read is told as one that fails a call
+                problems.failed_call(engine, failed, reference, datetime.fromtimestamp(now, timezone.utc))
             events.record_event(self.store, "read", repository, reference, {}, now)
 
     # ---- the slots

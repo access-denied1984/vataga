@@ -117,7 +117,7 @@ settle = 600                      # seconds a service has to answer before its n
 [repairs]                         # the tasks that wait for repair for one cause are one problem
 repository = "access-denied1984/vataga"          # where a failure of the engine is entered, one finding for each cause; "": nowhere
 queue = "last"                    # where the tasks of a repair stand when queue.take = "order": first | last | none (only where `queue.order` names them)
-helpers = ["vataga/engine/adapters/git.py", "vataga/engine/adapters/github.py", "vataga/engine/adapters/forgejo.py", "vataga/adapters/github/*"]          # files passed over when the line that raised is looked for
+helpers = ["vataga/engine/adapters/git.py", "vataga/engine/adapters/github.py", "vataga/engine/adapters/forgejo.py", "vataga/adapters/github/*", "vataga/intake/adapters/cached.py"]          # files passed over when the line that raised is looked for
 show = { queue = 0, inbox = 600, telegram = 3600 }          # seconds from the first task that waits for a cause until the problem is shown in each place; a place left out is not used
 
 [sources.github.budget]           # per account (host and token): the requests of every repository one token serves share it; none set = no limit but the source's refusals

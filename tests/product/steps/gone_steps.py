@@ -152,7 +152,7 @@ def _not_stopped(scene):
 @given("the daemon died, its watcher saw it and a new daemon started")
 def _died_once(scene, request):
     world = world_of(scene, ("alpha",))
-    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.daemon.busy, "the worker of task 1")
+    drive(world, lambda: worker_runs(world, "alpha", 1) and "alpha#1" not in world.busy(), "the worker of task 1")
     gone = start_watching(scene, request)
     first = scene.handle
     gone.die()

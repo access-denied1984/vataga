@@ -580,7 +580,7 @@ It closes when the step of each task has a result, or its round ended.
 
 For a step that raised, the engine also enters one finding for the cause (`engine finding add`'s workflow) in the repository
 `repairs.repository` names (shipped: the engine's own; `""`: none). Its location is the innermost line of the engine outside the
-files `repairs.helpers` lists (globs; shipped: the git and code host helpers), and its record holds `repair`, the key. A task that
+files `repairs.helpers` lists (globs; shipped: the git and code host helpers and the wrapper of the cache), and its record holds `repair`, the key. A task that
 joins the cause, and a repair that does not cure it, file nothing more; a failure that comes back after every task stopped waiting
 is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
 one that is served and enables no such workflow is named in the daemon's log when it is loaded.

@@ -276,17 +276,18 @@ class Tapped:
 class UpdateWorld:
     """The fake world of one scenario: a daemon over the fake repositories, a real code remote, and controllable runs.
 
-    `pulled`: the repositories whose settings say `core = "pull"`: a `Core` serves them (`start_core`), and `tick` turns it after the daemon.
+    `pulled`: the repositories whose settings say `core = "pull"`, all of them unless said: a `Core` serves them (`start_core`), and `tick` turns
+    it after the daemon, which then steps nothing of theirs and stands for the core's front door.
     `code`: False for a world with no code checkout (no remote, no clone, the restart off) where a scenario's rule does not touch the code.
     `numbers`: the number of each repository's one card (the default keeps alpha's 1 and beta's 2). `fake`: `fake(engine, ref)` stands for
     `run.step` where given. `tap`: the daemon and the core get each its own tapped ports, and `calls` notes what they ask of them.
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None, core=True):
+                 command=None, pulled=None, numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None, core=True):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
-        self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
+        self.pulled, self.extras, self.core, self.cores = set(repositories if pulled is None else pulled), [], None, []
         self.safety_interval = safety_interval
         self.queue_reads, self.queue_slow = [], 0        # what the world was at each read of a queue; the seconds a read takes (the daemon's clock)
         self.state = self.tmp / "state"
@@ -388,6 +389,8 @@ class UpdateWorld:
                          **({"door": door} if door else {}))
         self.core.start()
         self.cores.append(self.core)
+        # the world's daemon stands for the core's front door where no door is made: its update of the code waits for the core's steps
+        self.daemon.awaited = self.core.flights
         return self.core
 
     def kill_core(self):
@@ -407,7 +410,23 @@ class UpdateWorld:
         self.advance(self.queue_slow)
 
     def in_flight(self, reference):
-        return reference in self.daemon.busy or any(reference in found.flights for found in self.cores)
+        return reference in self.busy()
+
+    def busy(self):
+        """`{reference: future}` of every step in flight, the daemon's and the core's."""
+        found = dict(self.daemon.busy)
+        if self.core is not None:
+            found.update({reference: flight.future for reference, flight in dict(self.core.flights).items()})
+        return found
+
+    def settle(self):
+        """Wait until what a turn handed to a pool is done: the steps (but one the test blocks), the passes, the reads and the jobs."""
+        held = {f"{repository}#{number}" for (repository, number), event in (*self.blocked.items(), *self.block_worker.items())
+                if not event.is_set()}
+        futures = [future for reference, future in self.busy().items() if reference not in held]
+        if self.core is not None:
+            futures += [*self.core.passing.values(), *self.core.reading.values(), *self.core.jobs.values()]
+        self.wait_until(lambda: all(future.done() for future in futures), what="the steps to end")
 
     # -- the world the steps drive
 
@@ -445,6 +464,17 @@ class UpdateWorld:
     def advance(self, seconds):
         self.clock.advance(seconds)
 
+    def turn(self, seconds=None):
+        """A poll interval passes, and turns are taken at that moment until nothing more follows from it: the core reads what a step waits for
+        and steps the task again, and a read is fresh only while the clock stands."""
+        self.advance(self.poll_interval + 1 if seconds is None else seconds)
+        for _ in range(20):
+            self.tick()
+            self.settle()
+            if self.core is None or not (self.core.flights or self.core.passing or self.core.reading or self.core.store.ready(self.clock())):
+                break
+        self.tick()
+
     def move_code(self, tick=True):
         """Push a new commit to the code's ref; the daemon sees it at its next tick and, with nothing in flight, exits."""
         self.new_commit = self.remote.push("release")
@@ -478,8 +508,11 @@ class UpdateWorld:
         from vataga.engine import chat
         message = chat.send(self.engine(repository), self.ref(repository, number), text, flush_now=False)
         if flush:
-            self.daemon.ask_chat(self.ref(repository, number))
-            self.tick()  # wait for the daemon turn that starts the chat flush to finish
+            if self.core is None:
+                self.daemon.ask_chat(self.ref(repository, number))
+            else:
+                self.wake(f"{repository}#{number}", "chat")
+            self.tick()  # wait for the turn that starts the chat flush to finish
         return message
 
     def wait_until(self, predicate, timeout=WAIT, what="the condition"):
@@ -507,9 +540,17 @@ class UpdateWorld:
             time.sleep(0.01)
         raise AssertionError(f"timed out waiting for the exit {code}, got {self.running.exit_code}")
 
+    def wake(self, reference, why):
+        """The task is ready again: an event of the core that serves it."""
+        from vataga.dispatch.application.ready import record_event
+        if self.core is None:
+            self.daemon.wake(reference, why)
+        else:
+            record_event(self.core.store, why, reference.rpartition("#")[0], reference, {}, self.clock())
+
     def interrupt_old_chat_flush(self):
         """Simulate the old process ending without settling its in-flight chat."""
-        future = self.daemon.chatting["alpha#1"]
+        future = (self.core or self.daemon).chatting["alpha#1"]
         self.agent.interrupted_chat_thread = self.agent.chat_thread
         self.wait_until(future.done, what="the old chat flush to stop")
         assert isinstance(future.exception(), RuntimeError)
@@ -520,12 +561,17 @@ class UpdateWorld:
         self.daemon.pool.shutdown(wait=True)
         if self.daemon.chat_gate is not None:
             self.daemon.chat_gate.close()  # process exit releases the send gate
+        if self.core is not None and self.core.chat_gate is not None:
+            self.core.chat_gate.close()
         self.daemon = self._daemon()
         self.running = Running(self, self.daemon)
         self.daemon.leave = self.running.leave
         self.daemon.look_at_code()
         self.daemon.record_first()
         self.running.start()
+        if self.core is not None:       # the core exits to start again on new code as the daemon does: a new one takes over
+            self.kill_core()
+            self.start_core()
 
     def stop(self):
         self.running.stop()

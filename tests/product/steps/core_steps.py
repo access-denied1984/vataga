@@ -27,7 +27,7 @@ def idle(engine, ref):
 
 
 def two_repositories(scene, fake=idle, **kw):
-    scene.update = UpdateWorld(scene.tmp, repositories=("alpha", "beta"), numbers={"alpha": 1, "beta": 1}, fake=fake, tap=True, **kw)
+    scene.update = UpdateWorld(scene.tmp, repositories=("alpha", "beta"), numbers={"alpha": 1, "beta": 1}, fake=fake, pulled=(), tap=True, **kw)
     return scene.update
 
 

@@ -7,9 +7,9 @@ from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import run
 from vataga.engine.agent import RUNNING
-from vataga.engine.daemon import SWEEPS
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
+from vataga.dispatch.application.ready import record_event
 from tests.product.steps.update_steps import drive, last_handle, worker_runs
 from tests.product.update_world import UpdateWorld
 
@@ -127,9 +127,10 @@ def _owner_tasks_and_a_finished_worker(scene):
 def dispatch_in_world(scene):
     """`the daemon dispatches` of a scenario over the update world (`branch_steps` has the step, for the others)."""
     world = scene.update
-    world.daemon.wake_all(SWEEPS[1])                    # a sweep wakes every task, the answers of the owner their own tasks
-    for number in (3, 4):
-        world.daemon.wake(f"{NAMES[number]}#{number}", "answered")
+    world.advance(world.core.value("core.watch_interval") + 1)     # the core looks at the runs again: the worker's end is found
+    for number, name in NAMES.items():      # a sweep makes every begun task ready, the answers of the owner their own tasks
+        if name in world.repositories:
+            record_event(world.core.store, "answered" if number in (3, 4) else "settings", name, f"{name}#{number}", {}, world.clock())
     def stepped():
         reviewer = last_handle(world, "alpha", 1, "reviewer")
         if reviewer is not None and world.agent.poll(reviewer) == RUNNING:

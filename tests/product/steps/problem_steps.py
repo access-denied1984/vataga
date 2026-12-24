@@ -14,6 +14,7 @@ from tests.product.steps.repair_steps import RUNNING
 from tests.product.update_world import UpdateWorld
 from vataga.adapters.github.issues_transport import Transport
 from vataga.dispatch.adapters.serve import Core
+from vataga.intake.application.hooks import record_hook
 from vataga.engine import api, daemon, inbox, run
 from vataga.engine.journal import Journal
 
@@ -23,10 +24,7 @@ TELEGRAM = '[telegram]\nvia = "none"\n'
 
 def turn(world):
     """One turn of the daemon past the poll interval, its steps ended and every run finished."""
-    world.advance(world.poll_interval + 1)
-    world.tick()
-    world.wait_until(lambda: all(future.done() for future in list(world.daemon.busy.values())), what="the steps to end")
-    world.tick()
+    world.turn()
     for handle, state in list(world.agent.state.items()):
         if state == RUNNING:
             world.agent.finish(handle)
@@ -167,8 +165,17 @@ def _was_down_and_told(scene, monkeypatch):
 @when("GitHub answers for a minute and then does not answer for an hour")
 def _fails_again(scene, monkeypatch):
     scene.down = False
-    turns_until(scene.update, lambda: rows(scene) == [])       # a turn is a poll interval: about a minute
+    world = scene.update
+    for turn in range(2000):     # one tick of the core at a time: GitHub stops again as soon as it has answered, before the task goes further
+        if any(e.get("step") == "open PR" and e.get("result") == "ok" for e in Journal("alpha", "1", world.state).read()):
+            break
+        if turn % 10 == 0:      # the clock moves on only now and then: what was read stays fresh for the step that waited for it
+            world.advance(world.poll_interval + 1)
+        world.tick()
+        world.settle()
     github_stops(scene, monkeypatch, "pr_for_branch", "checks", "threads")       # what the task asks once its PR is open
+    # what the passes read before the stop is stale, as after a delivery: the next step asks GitHub, not the cache
+    record_hook(world.core.intake.store, ["github", "fake"], ["repo"], repository="alpha")
     turns_until(scene.update, lambda: scene.met)
     pass_time(scene, 3600)
     assert scene.met and [row["name"] for row in rows(scene)] == ["github"], (scene.met, rows(scene))
