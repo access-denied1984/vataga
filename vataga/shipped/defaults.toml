@@ -7721,6 +7721,35 @@ instead = "\"$VATAGA_TEST_AFFECTED\" --range <target>...HEAD (<target>: the bran
 [machine]
 name = ""
 
+# What the machine needs (vataga/engine/machine_check.py; docs/engine-settings.md, "`machine.needs`"): checked at the start and every `every` seconds.
+# `check` is a command (exit 0: met) or a check of the engine; `fix` is the command that mends ("": only told). Only this file and the
+# machine's own engine.toml write these keys.
+[machine.needs.skills]
+check = "skills"                 # every role's `roles.<r>.skills` is listed by its agent
+fix = ""
+show = { queue = 0, inbox = 0, telegram = 0 }
+
+[machine.needs.isolation]
+check = "isolation"              # the agent's interpreter starts inside the boundary
+fix = ""
+inside = true
+show = { queue = 0, inbox = 0, telegram = 0 }
+
+[machine.needs.disk]
+check = "disk"                   # `daemon.disk_min_mib`, `daemon.inodes_min`
+fix = ""
+show = { queue = 0, inbox = 0, telegram = 0 }
+
+[machine.needs."check program"]
+check = "check program"          # the program of each repository's `check` command
+fix = ""
+show = { queue = 0, inbox = 0, telegram = 0 }
+
+[machine.needs."deny list"]
+check = "deny list"              # the list of forbidden words, for a public repository
+fix = ""
+show = { queue = 0, inbox = 0, telegram = 0 }
+
 # The boundary a role process runs in (vataga/engine/isolation.py; docs/engine-settings.md, "`isolation`"). `require` is the
 # fleet's, the other keys are each machine's own.
 [isolation]

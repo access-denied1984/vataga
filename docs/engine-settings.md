@@ -298,6 +298,35 @@ While a repository has a cause it starts no new step (a step that is running goe
 per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
 and the repository takes tasks again at that poll (up to one poll interval after the cause clears); nothing is to be restarted. Both settings are in the machine and settings layers.
 
+## `machine.needs`: what the machine needs
+
+`[machine.needs.<name>]` is one need. The daemon checks it when it starts and every `every` seconds, and at once when a step
+reports it missing. A step that may need one not yet checked waits until it is. An unmet need is mended by its `fix`, one at a time and only while no run uses it, once until `every` passes or the
+engine is on another commit. What stays unmet is one problem of the machine (`need:<name>`) with what the command said: only the tasks
+that need it wait (a need unmet in some repositories stops the steps of those alone), nothing is counted against them, and they go on when
+the check passes. Role steps wait, and so do the commands the engine runs for a task (checks, reruns, `setup`, command nodes), which have no
+`role` and no `agent`; a role that was to answer a question does not send it to the owner while it waits. A check that raises leaves its own
+need unmet. Missing skills that no `skills` need is for make the step wait and be tried again, with a notice. A step that meets a full disk waits for the
+need whose check is `disk`. A need of the check `disk` or `check program` with no `fix` has a problem only once a step reported it: the
+check of the machine above tells of it already. A command of a need with `inside`, and the check `isolation` (the engine's Python
+starts), run inside the boundary as a run of each served repository the need is for would (the ones the core pulls included); a repository whose runs are not isolated
+is not looked at. The other checks of the engine always run outside, and so does `fix`. `skills` asks the agent of every model a
+role lists or a rule may add.
+
+| Key | Meaning | Left out |
+|---|---|---|
+| `check` | a command (exit 0: met), or a check of the engine: `skills`, `disk`, `check program`, `deny list`, `isolation` | required |
+| `fix` | the command that mends the need; `""`: only told | `""` |
+| `for` | a condition over `repository`, `workflow`, `role`, `agent` | every task |
+| `inside` | the check runs in the isolation of the runs it is for | `false` |
+| `every` | seconds between two checks | 3600 |
+| `timeout` | seconds either command may run | 600 |
+| `show` | `{place: seconds}`, as `sources.<service>.show` | 0 everywhere |
+
+The five checks of the engine are the shipped needs. The keys are commands the engine runs, so only the shipped settings and the
+machine's own `engine.toml` write them: a settings repository and a hub are refused, and so is the public listener, whatever
+`web.public_readonly` says.
+
 ## `report.reading_reuse`: a recent limit reading is not read again
 
 Before a role starts the engine reads each subscription's limits (`claude -p /usage`, the Codex app-server). The readings are

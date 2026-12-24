@@ -555,7 +555,7 @@ def _problem_item(state, problem):
     else:
         repository = problem.tasks[0].rpartition("#")[0] if problem.tasks else ""
         waits = "1 task waits" if len(problem.tasks) == 1 else f"{len(problem.tasks)} tasks wait"
-        step = f"{problem.name}: {waits}"
+        step = f"{problem.name}: {waits if problem.tasks or problem.kind != 'machine' else 'the machine lacks it'}"
         output = "\n".join([f"{problem.reason} ({since})", *problem.tasks])
     held = problem.kind != problem_store.SETTINGS and problem.name in holds.providers_held(state).values()
     options = [RELEASE, SEEN] if held else [SEEN]

@@ -160,6 +160,12 @@ class Context:
         self.listener, self.loaded = listener, loaded
 
 
+def _command(found):
+    """Whether the key is of a need of the machine: its commands are never written from the public listener, whatever
+    `web.public_readonly` says."""
+    return tuple(found[:len(settings.NEEDS)]) == settings.NEEDS
+
+
 def _machine_leaves(loaded, prefix):
     """The segments of every leaf the machine layer sets at or under `prefix`."""
     return [found for path, found in loaded.segments.items()
@@ -182,7 +188,7 @@ def check_edit(context, set, reset):
             raise Refused(400, key, f"{key!r} is not a TOML key") from None
 
     def locked(key, found):
-        if context.listener == "public" and any(matches(pattern, found) for pattern in patterns):
+        if context.listener == "public" and (_command(found) or any(matches(pattern, found) for pattern in patterns)):
             raise Refused(403, key, f"{key} is read-only from the public listener")
 
     for key, value in set.items():
@@ -199,6 +205,8 @@ def check_edit(context, set, reset):
         if settings.leaf_of(found) is not None:
             locked(key, found)
         elif settings.is_table(found):
+            if context.listener == "public" and _command(found):      # a need with no key in the machine layer too
+                raise Refused(403, key, f"{key} is read-only from the public listener")
             for leaf in _machine_leaves(loaded, found):
                 locked(key, leaf)
         else:
@@ -242,7 +250,7 @@ def _walk(loaded, node, prefix, leaves, tables):
 
 def _readonly(key, value, listener, edit, public_readonly):
     return (secret(key, value) or listener not in edit
-            or (listener == "public" and any(matches(pattern, key) for pattern in public_readonly)))
+            or (listener == "public" and (_command(key) or any(matches(pattern, key) for pattern in public_readonly))))
 
 
 NEW_DEFAULT_WORKFLOWS = "repository_defaults.enabled_workflows"

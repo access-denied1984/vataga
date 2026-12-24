@@ -226,6 +226,21 @@ FINDINGS = Table({
 })
 
 
+# `[machine.needs.<name>]`: one thing the machine needs (vataga/engine/machine_check.py). Its `check` and `fix` are commands the engine
+# runs, so only the shipped settings and the machine's own file write them (`NEEDS`).
+NEEDS = ("machine", "needs")
+NEED = Table({
+    "check": Leaf("str", machine=True, description="A command (exit 0: the need is met), or the name of a check of the engine: `skills`, `isolation`, `disk`, `check program`, `deny list`."),
+    "fix": Leaf("str", machine=True, empty=True, description="The command that mends the need; \"\": the owner is only told."),
+    "for": Leaf("str", machine=True, empty=True, description="A condition over `repository`, `workflow`, `role` and `agent` (`agent == 'claude'`); left out: every task."),
+    "inside": Leaf("bool", machine=True, description="true: the check runs in the isolation of the runs it is for."),
+    "every": Leaf("int", machine=True, minimum=1, description="Seconds between two checks."),
+    "timeout": Leaf("int", machine=True, minimum=1, description="Seconds either command may run."),
+    "show": Leaf("table", machine=True, description="`{place: seconds}`, as `sources.<service>.show`: how long after its start the problem of this need is shown in each place."),
+})
+NEED_NAMES = ("repository", "workflow", "role", "agent")      # what the condition `for` of a need may name
+
+
 # `[agents.<adapter>]`: how an adapter starts a role, as data. What names a program of the machine is a machine setting.
 ADAPTER = Table({
     "program": Leaf("list", description="The adapter program (`vataga/agents/protocol.py`): its words, `run <home>`, `describe <client-json>` and `limits <client-json>` follow; `{python}` is the engine's own interpreter."),
@@ -396,7 +411,7 @@ PROVIDER_DEFAULTS = {key: replace(leaf, machine=True) for key, leaf in {"runtime
 SPEC = Table({
     "tiers": Leaf("list", description="The model tiers, the strongest first; the last one is the tier of every model of a `local` provider."),
     "model_tiers": Each(Leaf("str", description="The tier (one of `tiers`) of the model of this name, whichever provider or account runs it.")),
-    "machine": Table({"name": Leaf("str", empty=True, own=True, pattern=NAME_PATTERN)}),
+    "machine": Table({"name": Leaf("str", empty=True, own=True, pattern=NAME_PATTERN), "needs": Each(NEED)}),
     "isolation": Table({
         "adapter": Leaf("str", machine=True, own=True, enum=("none", "bwrap", "unshare"), description="The boundary a role runs in: `none`, or an adapter of the registry (vataga/engine/isolation.py)."),
         "require": Leaf("str", enum=("shared", "all"), description="Which repositories must run inside a boundary: `shared` (more than one machine may run them) or `all`."),
@@ -1072,6 +1087,8 @@ def flatten(table, spec, layer, file, path="", out=None, segments=None, at=(), r
         else:
             raise SettingsError(f"{file}: unknown key {here}", here, toml_key(found))
         if isinstance(sub, Leaf):
+            if found[:2] == NEEDS and layer not in (SHIPPED, MACHINE):      # nobody else: a former hub's file is no exception
+                raise SettingsError(f"{file}: {here} is allowed only in the machine's own {ENGINE_FILE}", here, toml_key(found))
             if sub.machine and layer == REPOSITORY:
                 raise SettingsError(f"{file}: {here} is allowed only in the machine's {ENGINE_FILE}, not in the settings repository", here, toml_key(found))
             why = _leaf_problem(sub, value)
@@ -1662,6 +1679,7 @@ class Settings:
         self.check_question_bounds()
         self.check_answered_by()
         self.check_shown()
+        self.check_needs()
         self.check_no_progress_roles()
         self.check_pulled()
         self.check_runners_pull()
@@ -1819,16 +1837,41 @@ class Settings:
                 self.fail(path, f"is {reserve} but sources.{adapter}.budget.requests is {requests}: the reserve must be below the requests, "
                                 f"or no read of source {adapter} could be sent")
 
+    def check_needs(self):
+        """Every `[machine.needs.<name>]` has a `check`, `show` names places as a service's does, and `for` names only `NEED_NAMES`."""
+        from . import cel
+        from .scheme_check import _walk
+        for name in dict.fromkeys(found[2] for found in self.segments.values() if found[:2] == NEEDS):
+            prefix = f"machine.needs.{name}"
+            if f"{prefix}.check" not in self.values:
+                given = next(path for path, found in self.segments.items() if found[:3] == (*NEEDS, name))
+                self.fail(given, f"is set, but {prefix}.check is not: a need says how it is checked")
+            self.check_places_of(f"{prefix}.show")
+            if condition := self.value(f"{prefix}.for", ""):
+                try:
+                    expr = cel.parse(condition)
+                except cel.CelError as error:
+                    self.fail(f"{prefix}.for", f"is not a condition: {error}")
+                for node in _walk(expr):
+                    if isinstance(node, cel.Call):
+                        self.fail(f"{prefix}.for", f"calls {node.name}(): a need's condition calls nothing")
+                    if isinstance(node, cel.Name) and (len(node.parts) != 1 or node.parts[0] not in NEED_NAMES):
+                        self.fail(f"{prefix}.for", f"names {'.'.join(node.parts)!r}, which is not one of {', '.join(NEED_NAMES)}")
+
+    def check_places_of(self, path):
+        """The table `{place: seconds}` at `path` names places of `PLACES`, each with whole seconds from 0."""
+        for place, seconds in self.value(path, {}).items():
+            if place not in PLACES:
+                self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")
+            if type(seconds) is not int or seconds < 0:
+                self.fail(path, f"gives {place!r} {seconds!r}: seconds are a whole number from 0")
+
     def check_shown(self):
         """`repairs.show` and the `show` and `show_login` of `sources.<adapter>` and `providers.<p>` name places of `PLACES`, each with
         whole seconds from 0."""
         for path in ["repairs.show", *(f"{table}.{name}.{key}" for table in ("sources", "providers") for name in self.names(table)
                                        for key in ("show", "show_login"))]:
-            for place, seconds in self.value(path, {}).items():
-                if place not in PLACES:
-                    self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")
-                if type(seconds) is not int or seconds < 0:
-                    self.fail(path, f"gives {place!r} {seconds!r}: seconds are a whole number from 0")
+            self.check_places_of(path)
 
     def check_answered_by(self):
         """`questions.answered_by` is `owner` or the name of a role of `roles.*`; the error names the path, the key and the repository."""

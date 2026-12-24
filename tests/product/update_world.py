@@ -283,10 +283,11 @@ class UpdateWorld:
     """
 
     def __init__(self, tmp_path, repositories=("alpha",), update_wait=120, poll_interval=10, repository_extra="", engine_extra="",
-                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None):
+                 command=None, pulled=(), numbers=None, fake=None, tap=False, queue=None, safety_interval=100000000, code=True, start=None, skills="none"):
         self.tmp = Path(tmp_path)
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(pulled), [], None, []
+        self.skills = skills
         self.safety_interval = safety_interval
         self.queue_reads, self.queue_slow = [], 0        # what the world was at each read of a queue; the seconds a read takes (the daemon's clock)
         self.state = self.tmp / "state"
@@ -328,7 +329,7 @@ class UpdateWorld:
         """The machine's `engine.toml` as the world is now: what the owner edits (`pull`, `unpull`, `set_queue`) is written here, and read again by whoever reloads."""
         names = self.repositories
         (self.tmp / "engine.toml").write_text(
-            '[skills]\nadapter = "none"\n'
+            f'[skills]\nadapter = "{self.skills}"\n'
             + "".join(f'[repositories."{name}"]\nengine = "new"\ntracker = "fake:{name}"\nbase = "main"\n'
                       + ('core = "pull"\n' if name in self.pulled else "") + self.repository_extra for name in names)
             + (f'[daemon]\ncode_repository = "{names[0]}"\ncode_ref = "release"\nruntime_path = "{self.remote.runtime}"\n' if self.code else "[daemon]\n")

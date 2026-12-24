@@ -9,6 +9,7 @@ and a restart of the core stops nothing (a new epoch takes back the leases of th
 `Core.tick` is `hang_the_slow` and `work` in turn; `serve` runs `work` on its own thread and `hang_the_slow` on the asyncio loop until it is told to stop.
 """
 import asyncio
+import errno
 import fcntl
 import signal
 import threading
@@ -799,6 +800,13 @@ class Core:
         if node is None:
             return run.Outcome(Wait("none"), None, "the step raised before it began", retry=True)
         name, token = node
+        if getattr(error, "errno", None) == errno.ENOSPC:
+            try:
+                daemon.wait_for_disk(self.loaded, self.state, journal, flight.lease.reference, name, token, error,
+                                     datetime.fromtimestamp(now, timezone.utc), "core")
+            except OSError as failed:
+                self.log(f"core: {flight.lease.reference}: the wait for the disk was not kept: {failed}")
+            return run.Outcome(Wait("none"), None, repr(error), retry_at=now + self.value("daemon.poll_interval"))
         found = daemon.service_wait(journal.read(), error, name, token, now, self.value("daemon.poll_interval"), github.STATS.reset)
         if found:
             entry, retry_at = found

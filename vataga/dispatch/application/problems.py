@@ -83,10 +83,14 @@ def reported(store: Store, reports, settle_of, now) -> bool:
         return found != before
 
 
-def answered(store: Store, key, now):
+def answered(store: Store, key, now) -> tuple[str, ...]:
+    """What `key` names works again; the tasks that waited for it until now."""
     with store.changing() as found:
-        if key in found:
-            found[key] = rules.answered(found[key], now)
+        before = found.get(key)
+        if before is None:
+            return ()
+        found[key] = rules.answered(before, now)
+        return before.waiting if before.open else ()
 
 
 def counts_from(store: Store, key, written):
