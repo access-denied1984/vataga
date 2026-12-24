@@ -485,6 +485,18 @@ class GitAdapter:
         tree = subprocess.run(["git", "-C", str(self.repo), "rev-parse", f"{commit}^{{tree}}"], capture_output=True, text=True)
         return made.returncode == 0 and tree.returncode == 0 and made.stdout.splitlines()[0] == tree.stdout.strip()
 
+    def resolution(self, of, base_commit, commit):
+        """What `commit` made of the conflict of merging `base_commit` into `of`: the difference to the merge git makes by itself, conflict markers included, and
+        git's messages of that merge (a file one side deleted, a binary file and two renames show only there)."""
+        def read(*args, ok=(0,)):
+            done = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, errors="replace")
+            if done.returncode not in ok:
+                raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+            return done.stdout
+        made = read("merge-tree", "--write-tree", "--messages", "--name-only", of, base_commit, ok=(0, 1))       # 1: conflicts
+        tree = made.split("\n", 1)[0]
+        return tree, made.partition("\n\n")[2].strip(), read("diff", "--no-color", "--no-ext-diff", tree, commit)
+
     def _public(self):
         """The arguments that leave out what the remote base shows publicly already: the base itself, every branch a glob base
         matches, or (no base set here: the target is the host's default) everything the remote has."""
