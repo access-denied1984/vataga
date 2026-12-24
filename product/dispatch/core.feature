@@ -1,85 +1,71 @@
-Feature: The core serves the repositories that are pulled
-  The core is a process of its own beside the daemon. A repository whose settings say `core = "pull"` is stepped and
-  read by the core alone; the daemon stays its front door until no repository is left to it.
+Feature: The core serves the repositories
+  The core is the one process of the engine on a machine: it reads and steps every repository that is handed over to the engine, and
+  answers the API, the bot and the chats. Nothing in the settings chooses who serves a repository.
 
-  Rule: A repository is served by the core when its settings say so
+  Rule: The core serves every repository that is handed over
 
-    @task-1291
-    Scenario: A pulled repository is stepped by the core and read by nobody else
+    @target @task-1298
+    Scenario: A repository is served by the core with nothing said of it
       Given the repositories alpha and beta each have a queued task
-      And the settings of alpha say core = "pull"
-      When the daemon and the core each run for a while
+      And the settings of alpha and beta do not say core
+      When the core runs for a while
       Then the core found and stepped task 1 of alpha
-      And the daemon stepped task 1 of beta
-      And the daemon made no request for alpha and stepped nothing of it
+      And the core found and stepped task 1 of beta
 
-    @task-1291
-    Scenario: A repository taken back from the core is served by the daemon from its journal
-      Given task 1 of alpha was begun by the core and waits for its worker
-      When the owner removes core = "pull" from the settings of alpha
-      And the core and the daemon each run for a while
-      Then the daemon steps task 1 of alpha from its journal
-      And the core steps nothing of alpha
-      And the core holds no lease of alpha and no run of task 1 is marked as the core's
+    @target @task-1298
+    Scenario: The key that chose the core is read and changes nothing
+      Given the settings of alpha still say core = "pull"
+      When the settings are loaded
+      Then they load
+      And the log says once that "repositories.alpha.core" does nothing and can be removed
 
-    @task-1291
-    Scenario: The daemon's death does not stop the runs of a pulled repository
-      Given task 1 of the pulled repository alpha is in work and its worker runs
-      When the daemon dies and nobody holds its lock for longer than daemon.orphan_grace
+    @target @task-1298
+    Scenario: A run goes on however long the core is gone
+      Given task 1 is in work and its worker runs
+      When the core is killed and none runs for 2 hours
       Then the worker of task 1 still runs
+      When the worker ends and a new core starts
+      Then the result of the worker of task 1 is recorded once
       And the journal of task 1 holds no stop
 
-    @task-1291
-    Scenario: A pulled repository that is not handed over is refused
-      Given the settings of alpha say core = "pull" and do not say engine = "new"
-      When the settings are loaded
-      Then they are refused with "repositories.alpha.core = \"pull\" needs repositories.alpha.engine = \"new\""
-
-  Rule: The daemon is the front door of a pulled repository
+  Rule: What the owner or a service says to a task is an event of the core
 
     @task-1295
-    Scenario: A webhook of a pulled repository reaching the daemon is an event of the core
-      Given the settings of alpha say core = "pull"
-      When a delivery "issues" of alpha for task 1 reaches the API of the daemon
+    Scenario: A webhook reaching the API is an event of the core
+      Given the core serves alpha
+      When a delivery "issues" of alpha for task 1 reaches the API
       Then the API answers 204
       And the core's store holds a "hook" event of task 1 of alpha
-      And the daemon made no request for alpha
+      And the API made no request for alpha
 
     @task-1292
-    Scenario: The owner's answer to a task of a pulled repository steps it
-      Given task 1 of the pulled repository alpha asks the owner
+    Scenario: The owner's answer to a task steps it
+      Given task 1 of the repository alpha asks the owner
       When the owner answers it in the inbox
       Then the core's store holds an "answered" event of task 1
       And no wake file of task 1 is left
       And the core steps task 1 with the answer
 
     @task-1292
-    Scenario: The owner's stop of a task of a pulled repository stops its worker
-      Given task 1 of the pulled repository alpha is in work and its worker runs
+    Scenario: The owner's stop of a task stops its worker
+      Given task 1 of the repository alpha is in work and its worker runs
       When the owner stops task 1
       Then the core stops the worker of task 1
       And the journal of task 1 ends its round as stopped by the owner
 
     @task-1292
-    Scenario: A message to a task of a pulled repository is answered by the core
-      Given task 1 of the pulled repository alpha is in work
+    Scenario: A message to a task is answered by the core
+      Given task 1 of the repository alpha is in work
       When the owner writes to the chat of task 1
       Then the core's store holds a "chat" event of task 1
       And the core sends the message to the chat's agent once
 
     @task-1292
-    Scenario: The queue shows a task of a pulled repository and why it waits
-      Given task 1 of the pulled repository alpha is ready and no slot is free
+    Scenario: The queue shows a task and why it waits
+      Given task 1 of the repository alpha is ready and no slot is free
       When the owner reads the queue
       Then it lists task 1 of alpha with its title
       And its hold is "ready since <time>: no free slot"
-
-    @task-1292
-    Scenario: The core starts again on the code the daemon updated
-      Given the core runs and a step of task 1 is in flight
-      When the daemon updates the checkout to a new commit
-      Then the core starts no new step
-      And when the step of task 1 ends the core exits to start again on the new code
 
   Rule: A restart of the core stops nothing
 
@@ -135,23 +121,23 @@ Feature: The core serves the repositories that are pulled
       When the step of task 1 of alpha ends
       Then its outcome is recorded and the notice is closed
 
-  Rule: The core does the duties of the loop for its repositories
+  Rule: The core does the duties of its repositories
 
     @task-1292
-    Scenario: The safety sweep makes the begun tasks of a pulled repository ready
-      Given tasks 1 and 2 of the pulled repository alpha are begun and wait
+    Scenario: The safety sweep makes the begun tasks ready
+      Given tasks 1 and 2 of the repository alpha are begun and wait
       When daemon.safety_interval passes
       Then tasks 1 and 2 are ready
 
     @task-1292
-    Scenario: The daemon's scrub keeps the runs of a pulled repository
-      Given the worker of task 1 of the pulled repository alpha has finished and its result is not recorded yet
-      When the daemon scrubs the leftovers of runs
+    Scenario: The scrub keeps a run whose result is not recorded yet
+      Given the worker of task 1 of the repository alpha has finished and its result is not recorded yet
+      When the leftovers of runs are scrubbed
       Then the run of the worker of task 1 is kept
 
     @task-1292
-    Scenario: An open write of a pulled repository is settled by the core
-      Given a write of task 1 of the pulled repository alpha is open since its answer was lost
+    Scenario: An open write is settled by the core
+      Given a write of task 1 of the repository alpha is open since its answer was lost
       When writes.recheck_after passes
       Then the core reads the outcome of the write
       And the write is settled
@@ -186,7 +172,7 @@ Feature: The core serves the repositories that are pulled
       Then the journal of task 1 records the worker as lost because its process was gone
       And the worker of task 1 is started again
 
-  Rule: The core serves alone when no repository is left to the daemon
+  Rule: The core serves alone
 
     @target @task-1298
     Scenario: The core answers the API, the bot and the chats when every repository is pulled
@@ -211,7 +197,7 @@ Feature: The core serves the repositories that are pulled
 
     @target @task-1298
     Scenario: No daemon loop is left
-      Given every repository of the machine says core = "pull"
+      Given the machine serves the repositories alpha and beta
       When the machine's engine is installed
       Then only the unit of the core is written
       And the command that ran the daemon's loop is gone

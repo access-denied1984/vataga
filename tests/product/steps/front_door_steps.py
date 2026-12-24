@@ -60,7 +60,7 @@ def worked(world):
 
 # ---- the owner's answer
 
-@given("task 1 of the pulled repository alpha asks the owner")
+@given("task 1 of the repository alpha asks the owner")
 def _asks_the_owner(scene):
     world = pulled_world(scene)
     world.agent.verdicts[("worker", 1)] = QUESTION
@@ -113,7 +113,7 @@ def _core_stops_the_worker(scene):
 
 # ---- a message to a task's chat
 
-@given("task 1 of the pulled repository alpha is in work")
+@given("task 1 of the repository alpha is in work")
 def _in_work(scene):
     worked(pulled_world(scene))
 
@@ -139,7 +139,7 @@ def _sent_once(scene):
 
 # ---- the queue
 
-@given("task 1 of the pulled repository alpha is ready and no slot is free")
+@given("task 1 of the repository alpha is ready and no slot is free")
 def _ready_no_slot(scene):
     world = pulled_world(scene, repositories=("alpha", "beta"), pulled=("alpha", "beta"), queue={"parallel": 1, "order": '["beta#2"]'}, fake=more)
     world.block("beta", 2)
@@ -204,7 +204,7 @@ def _core_exits(scene):
 
 # ---- the safety sweep
 
-@given("tasks 1 and 2 of the pulled repository alpha are begun and wait")
+@given("tasks 1 and 2 of the repository alpha are begun and wait")
 def _begun_and_wait(scene):
     world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), fake=idle, safety_interval=100)
     for number in (1, 2):
@@ -231,7 +231,7 @@ def _both_ready(scene):
 
 # ---- the daemon's scrub
 
-@given("the worker of task 1 of the pulled repository alpha has finished and its result is not recorded yet")
+@given("the worker of task 1 of the repository alpha has finished and its result is not recorded yet")
 def _finished_unrecorded(scene):
     world = pulled_world(scene, repositories=("alpha", "beta"), pulled=("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1) and world.daemon.known, "the worker to run and the daemon to know a task")
@@ -241,7 +241,7 @@ def _finished_unrecorded(scene):
     world.agent.finish(scene.handle)
 
 
-@when("the daemon scrubs the leftovers of runs")
+@when("the leftovers of runs are scrubbed")
 def _daemon_scrubs(scene):
     world = scene.update
     world.daemon.leftovers_done = False
@@ -256,7 +256,7 @@ def _run_kept(scene):
 
 # ---- an open write
 
-@given("a write of task 1 of the pulled repository alpha is open since its answer was lost")
+@given("a write of task 1 of the repository alpha is open since its answer was lost")
 def _open_write(scene):
     world = pulled_world(scene, tap=True)
     world.world.remote["sp-1/work"] = "abc123"      # the push happened; its answer was lost
