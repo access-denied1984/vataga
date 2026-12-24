@@ -288,10 +288,12 @@ def test_a_task_already_begun_goes_before_a_queued_one_whatever_the_order(machin
     machine.set("[queue]\nparallel = 1\n")
     for number in (1, 2):
         machine.tracker.add(number)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()                                    # task 1 runs
     machine.finish(1)
     machine.set('[queue]\nparallel = 1\norder = ["demo#2", "demo#1"]\n')
+    found.tick()
+    found.tick()
     found.tick()
     assert machine.calls[:3] == [1, 1, 1]           # it is finished before the owner's first queued one is started
     assert machine.calls[3] == 2
