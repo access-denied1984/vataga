@@ -239,7 +239,7 @@ def test_the_model_rules_of_a_runners_take_read_the_tasks_labels_from_the_cache(
     try:
         hub.ready(1)
         intake = open_intake(front.core_file(hub.state), lambda: hub.now, lambda text: None)
-        read_into(intake.store, "fake", None, Key("tracker", "task", (1,)), ports.Task(1, "t", "open", None, labels=("big",)), hub.now)
+        read_into(intake.store, "fake", None, Key("tracker", "task", (1,), "app"), ports.Task(1, "t", "open", None, labels=("big",)), hub.now)
         intake.store.close()
         assert list(leasing._listed(hub.state, "app#1")) == ["app#1"]
         assert leasing._listed(hub.state, "app#2") == {}
