@@ -1,4 +1,5 @@
 """Steps of the `@task-1432` scenarios of `product/**/machine-needs.feature`: the needs of the machine."""
+import sys
 from types import SimpleNamespace
 
 from pytest_bdd import given, parsers, then, when
@@ -6,7 +7,7 @@ from pytest_bdd import given, parsers, then, when
 from tests.engine.test_daemon import Machine
 from tests.engine.test_settings_api import FakeDaemon, engine_text, put
 from tests.product.update_world import UpdateWorld
-from vataga.engine import api, application, describe, inbox, machine_check
+from vataga.engine import api, application, describe, inbox, isolation, machine_check
 
 UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
 WORKER = ["test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]
@@ -68,7 +69,7 @@ def _refused(scene):
     assert engine_text(scene.folder) == scene.before
 
 
-def build(scene, monkeypatch, installs, count=1):
+def build(scene, monkeypatch, installs, count=1, extra=""):
     """A world of `count` tasks, one a repository, whose agent lists the skills once `scene.installed` is there."""
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     monkeypatch.setattr(machine_check, "unmet", UNMET)
@@ -81,7 +82,7 @@ def build(scene, monkeypatch, installs, count=1):
     names = [f"r{number}" for number in range(1, count + 1)] if count > 1 else ["alpha"]
     fix = f"echo >> {scene.ran}; " + (f"touch {scene.installed}" if installs else "false")
     scene.update = UpdateWorld(scene.tmp / "world", repositories=names, numbers={name: number for number, name in enumerate(names, 1)},
-                               skills="superpowers", engine_extra=f'[machine.needs.skills]\nfix = "{fix}"\n', code=False,
+                               skills="superpowers", engine_extra=f'[machine.needs.skills]\nfix = "{fix}"\n{extra}', code=False,
                                queue={"parallel": count})
 
 
@@ -162,3 +163,24 @@ def _one_notice_of(scene, count):
 @then("no worker was started")
 def _no_worker(scene):
     assert scene.update.agent.starts == []
+
+
+@given("the Python of the worker starts on the machine and not in the isolation")
+def _python_outside_only(scene, monkeypatch):
+    build(scene, monkeypatch, True, extra='[isolation]\nadapter = "bwrap"\nrequire = "all"\n')
+    scene.installed.touch()
+    # only what is started through the boundary fails: the same Python still starts on the machine
+    monkeypatch.setitem(isolation.ADAPTERS, "bwrap", lambda *args: ["false"])
+
+
+@when("the engine checks what the machine needs")
+def _checks_needs(scene):
+    turns(scene, lambda: inbox.problem_items(scene.update.daemon.state, "inbox") and not scene.update.daemon.busy)
+
+
+@then("the inbox holds 1 notice that names the Python")
+def _names_python(scene):
+    context = SimpleNamespace(daemon=scene.update.daemon, loaded=scene.update.daemon.loaded, engine=scene.update.engine("alpha"),
+                              world=scene.update.world, repository="alpha")
+    notices = [item for item in application.list_inbox(context) if item["kind"] == "notice"]
+    assert len(notices) == 1 and sys.executable in str(notices[0]), notices

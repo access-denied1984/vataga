@@ -302,14 +302,16 @@ reports it missing. An unmet need is mended by its `fix`, one at a time and only
 engine is on another commit. What stays unmet is one problem of the machine (`need:<name>`) with what the command said: only the tasks
 that need it wait, nothing is counted against them, and they go on when the check passes. A step that meets a full disk waits for the
 need whose check is `disk`. A need of the check `disk` or `check program` with no `fix` has a problem only once a step reported it: the
-check of the machine above tells of it already. A need with `inside` is not checked yet.
+check of the machine above tells of it already. A command of a need with `inside`, and the check `isolation` (the engine's Python
+starts), run inside the boundary as a run of each served repository the need is for would; a repository whose runs are not isolated
+is not looked at. The other checks of the engine always run outside, and so does `fix`.
 
 | Key | Meaning | Left out |
 |---|---|---|
 | `check` | a command (exit 0: met), or a check of the engine: `skills`, `disk`, `check program`, `deny list`, `isolation` | required |
 | `fix` | the command that mends the need; `""`: only told | `""` |
 | `for` | a condition over `repository`, `workflow`, `role`, `agent` | every task |
-| `inside` | the check runs in the isolation of the runs it is for; such a need is not checked yet | `false` |
+| `inside` | the check runs in the isolation of the runs it is for | `false` |
 | `every` | seconds between two checks | 3600 |
 | `timeout` | seconds either command may run | 600 |
 | `show` | `{place: seconds}`, as `sources.<service>.show` | 0 everywhere |

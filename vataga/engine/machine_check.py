@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..common import deny_terms
-from . import agents, cel, describe, providers, settings, skills, test_runs
+from . import agents, cel, describe, isolation, providers, settings, skills, test_runs
 from .journal import state_root
 
 MIB = 2 ** 20
@@ -207,20 +207,21 @@ def _unread_deny_list(loaded, repositories, state):
 # `check = "<name>"`: `(loaded, {repository: its merge}, state)` -> why the need is not met, [] when it is
 ENGINE_CHECKS = {
     "skills": _missing_skills,
-    "isolation": lambda loaded, repositories, state: [],      # only ever checked inside the isolation, which `unmet` does not judge
+    "isolation": None,       # the engine's Python, started inside the isolation: `_inside`
     "disk": _full_disk,
     "check program": _missing_programs,
     "deny list": _unread_deny_list,
 }
 
 
-def _run(command, timeout):
+def _run(command, timeout, argv=None, env=None):
     """`(why, output)`: why `command` did not exit 0 within `timeout` seconds (None when it did), and the end of what it said.
-    Every process it started is killed at the timeout."""
+    Every process it started is killed at the timeout. `argv` and `env`: what runs `command`, when not a shell of the machine."""
     with tempfile.TemporaryFile() as said:
         try:
-            process = subprocess.Popen(["sh", "-c", command], env=test_runs.inherited(os.environ), stdin=subprocess.DEVNULL,
-                                       stdout=said, stderr=subprocess.STDOUT, start_new_session=True)
+            process = subprocess.Popen(argv or ["sh", "-c", command], env=test_runs.inherited(os.environ) if env is None else env,
+                                       stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=True,
+                                       cwd="/" if argv else None)
         except OSError as error:
             return f"`{command}` did not start: {error.strerror or error}", ""
         try:
@@ -234,17 +235,41 @@ def _run(command, timeout):
         return why, said.read().decode(errors="replace").strip()
 
 
+def _inside(need, repositories):
+    """Why `need` is not met in the isolation of the runs it is for, [] when it is. A repository whose runs are not inside a boundary
+    is not looked at: with no adapter where one is required, no run starts (`run.boundary_wait`)."""
+    python = need.check == "isolation"
+    command = shlex.join([sys.executable, "-c", ""]) if python else need.check
+    argv = [sys.executable, "-c", ""] if python else ["sh", "-c", need.check]
+    failed = {}             # why -> the repositories
+    for repository, merge in repositories.items():
+        if (merge.value("isolation.adapter") == "none" or not isolation.required(merge, repository)
+                or not applies(need, {"repository": repository})):
+            continue
+        words, env = isolation.launch(merge, argv, {}, [], daemon=test_runs.inherited(os.environ), readable=isolation.program_paths())
+        why, output = _run(command, need.timeout, words, env)
+        if why:
+            said = output.splitlines()[-1:]
+            failed.setdefault(": ".join([f"{sys.executable} does not start" if python else why, *said]), []).append(repository)
+    return [f"in the isolation of {', '.join(names)}: {why}" for why, names in failed.items()]
+
+
 def unmet(loaded, repositories, state, names=None):
     """A cause `need:<name>` for each need of `loaded` (of `names`, where given) that its check finds unmet; `repositories` is
-    `{name: its merge}` of those served. Nothing is mended. A need with `inside` is not judged here: outside the isolation the answer
-    would be another."""
+    `{name: its merge}` of those served. Nothing is mended. A command of a need with `inside` runs in the isolation of the runs it is
+    for (`_inside`); a check of the engine other than `isolation` is the engine's own code and runs outside."""
     state = Path(state) if state is not None else state_root()
     found = []
     for need in needs(loaded):
-        if need.inside or names is not None and need.name not in names:
+        if names is not None and need.name not in names:
             continue
         named = ENGINE_CHECKS.get(need.check)
-        why = named(loaded, repositories, state) if named else list(filter(None, [_run(need.check, need.timeout)[0]]))
+        if need.check == "isolation" or need.inside and not named:
+            why = _inside(need, repositories)
+        elif named:
+            why = named(loaded, repositories, state)
+        else:
+            why = list(filter(None, [_run(need.check, need.timeout)[0]]))
         if why:
             found.append(Cause(f"need:{need.name}", "; ".join(why)))
     return found

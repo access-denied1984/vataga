@@ -1870,7 +1870,7 @@ class Daemon:
         store = problems.File(self.state)
         reported = {problem.name for problem in problem_cases.open_problems(store) if problem.kind == need_cases.KIND}
         needs = [need for need in machine_check_.needs(self.loaded)
-                 if not need.inside and (not machine_check_.told_without_a_need(need) or need.name in reported)]
+                 if not machine_check_.told_without_a_need(need) or need.name in reported]
         return self.keeper.due(needs, store, self.need_in_use, self.clock())
 
     def need_in_use(self, need):

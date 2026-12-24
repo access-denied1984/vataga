@@ -33,7 +33,7 @@ Feature: What the machine needs
       Then the inbox holds 1 notice, and it says that 5 tasks wait
       And no worker was started
 
-    @target @task-1432
+    @task-1432
     Scenario: A Python that does not start in the isolation is found before the worker
       Given the Python of the worker starts on the machine and not in the isolation
       When the engine checks what the machine needs

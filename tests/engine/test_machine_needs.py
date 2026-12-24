@@ -1,8 +1,10 @@
 """`machine.needs`: the list of what the machine needs, who may write it and how it is checked (vataga/engine/machine_check.py)."""
+import sys
+
 import pytest
 
 from vataga import shipped
-from vataga.engine import describe, settings, settings_view
+from vataga.engine import describe, isolation, settings, settings_view
 from vataga.engine import machine_check
 from vataga.engine.fleet import routes
 from tests.engine.test_daemon import Inline, Machine
@@ -60,8 +62,46 @@ def test_a_check_runs_no_command_that_mends(tmp_path):
     assert not (tmp_path / "mended").exists()
 
 
-def test_a_need_checked_inside_the_isolation_is_not_judged_outside(tmp_path):
-    assert unmet(only(tmp_path, 'check = "false"\ninside = true'), tmp_path) == []
+@pytest.fixture
+def boundary(monkeypatch):
+    """A boundary that only marks what runs inside it."""
+    monkeypatch.delenv("INSIDE", raising=False)
+    monkeypatch.setitem(isolation.ADAPTERS, "bwrap", lambda loaded, argv, env, writable, readable=(): ["env", "INSIDE=1", *argv])
+
+
+ISOLATED = '[isolation]\nadapter = "bwrap"\nrequire = "all"\n'
+
+
+@pytest.mark.parametrize("command, expected", [('test -n "$INSIDE"', []), ('test -z "$INSIDE"', ["need:n"])])
+def test_a_need_checked_inside_the_isolation_is_judged_there(tmp_path, boundary, command, expected):
+    loaded = only(tmp_path, f"check = '{command}'\ninside = true", ISOLATED)
+    assert unmet(loaded, tmp_path, {"demo": loaded}) == expected
+
+
+@pytest.mark.parametrize("text, extra", [
+    ("", '[isolation]\nadapter = "bwrap"\n'),                 # no run of the repository is isolated
+    ("", '[isolation]\nrequire = "all"\n'),                   # no boundary: no run starts (`run.boundary_wait`)
+    ("for = \"repository == 'other'\"", ISOLATED)])
+def test_a_need_inside_is_not_run_for_a_repository_with_no_such_run(tmp_path, boundary, text, extra):
+    loaded = only(tmp_path, f'check = "false"\ninside = true\n{text}', extra)
+    assert unmet(loaded, tmp_path, {"demo": loaded}) == []
+
+
+def test_a_need_inside_is_held_to_its_own_timeout(tmp_path, boundary):
+    loaded = only(tmp_path, 'check = "sleep 30"\ninside = true\ntimeout = 1', ISOLATED)        # 1 s: the shortest the settings take
+    assert unmet(loaded, tmp_path, {"demo": loaded}) == ["need:n"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_isolation_check_starts_the_python_inside(tmp_path, monkeypatch, fails):
+    def adapter(loaded, argv, env, writable, readable=()):
+        return ["sh", "-c", "echo no encodings >&2; exit 1"] if fails else argv
+    monkeypatch.setitem(isolation.ADAPTERS, "bwrap", adapter)
+    loaded = only(tmp_path, 'check = "isolation"', ISOLATED)
+    found = UNMET(loaded, {"demo": loaded}, tmp_path / "state", ["n"])        # the shipped need `isolation` is inside too
+    assert [cause.key for cause in found] == (["need:n"] if fails else [])
+    if fails:
+        assert sys.executable in found[0].text and "no encodings" in found[0].text and "demo" in found[0].text
 
 
 @pytest.mark.parametrize("listed, expected", [
