@@ -375,6 +375,7 @@ SKILL_PLACES = Table({
 })
 
 TAKE = ("status", "order")        # `queue.take`
+REPAIRS_QUEUE = ("first", "last", "none")       # `repairs.queue`
 QUEUE_MODES = ("always", "schedule", "pause")     # `queue.mode`
 BUDGET_PAGES = ("inbox", "tasks", "queue", "report", "settings", "providers")      # the pages `web.budget_kb` names
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"
@@ -587,6 +588,12 @@ SPEC = Table({
         "show_login": Leaf("table", machine=True, description="The same while the reason is a refused login: waiting does not cure it."),
         "settle": Leaf("int", machine=True, minimum=0, description="Seconds a service has to answer before its next failure is a new problem."),
     })),
+    "repairs": Table({
+        "repository": Leaf("str", machine=True, empty=True, description='The repository a failure of the engine is entered in as a finding, one for each cause; `""`: none. One that is not served gets none.'),
+        "helpers": Leaf("list", machine=True, empty=True, description="Globs of files passed over when the line of the engine that raised is looked for."),
+        "queue": Leaf("str", machine=True, enum=REPAIRS_QUEUE, description='Where the tasks of a repair stand when `queue.take = "order"`: `first` or `last` in the order the queue is read in (`queue.order` is not rewritten); `none`: only where the owner puts them.'),
+        "show": Leaf("table", machine=True, description="`{place: seconds}`: how long after the first task waits for repair for a cause its problem is shown in each place (`queue`, `inbox`, `telegram`); a place left out is not used, `{}`: nowhere. A layer that sets it replaces the shipped table."),
+    }),
     "provider_defaults": Table(PROVIDER_DEFAULTS),
     "providers": Each(Table({
         "account": Leaf("str", own=True),
@@ -1813,8 +1820,10 @@ class Settings:
                                 f"or no read of source {adapter} could be sent")
 
     def check_shown(self):
-        """`show` and `show_login` of `sources.<adapter>` and `providers.<p>` name places of `PLACES`, each with whole seconds from 0."""
-        for path in [f"{table}.{name}.{key}" for table in ("sources", "providers") for name in self.names(table) for key in ("show", "show_login")]:
+        """`repairs.show` and the `show` and `show_login` of `sources.<adapter>` and `providers.<p>` name places of `PLACES`, each with
+        whole seconds from 0."""
+        for path in ["repairs.show", *(f"{table}.{name}.{key}" for table in ("sources", "providers") for name in self.names(table)
+                                       for key in ("show", "show_login"))]:
             for place, seconds in self.value(path, {}).items():
                 if place not in PLACES:
                     self.fail(path, f"names {place!r}, which is not one of: {', '.join(PLACES)}")

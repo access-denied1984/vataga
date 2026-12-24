@@ -58,12 +58,12 @@ def _layer(loaded, repository: str):
 
 def _listed(state, reference: str) -> dict:
     """What the cache holds of the task, for the model rules that read its labels or its size."""
-    number = reference.rpartition("#")[2]
+    repository, _, number = reference.rpartition("#")
     if not number.isdigit() or not front.core_file(state).exists():
         return {}
     intake = open_intake(front.core_file(state), time.time, lambda text: None)
     try:
-        task = task_of(intake.store, int(number))
+        task = task_of(intake.store, repository, int(number))
     finally:
         intake.store.close()
     return {} if task is None else {reference: task}

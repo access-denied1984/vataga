@@ -3,7 +3,8 @@
 One key has one problem, however many tasks wait for it. It is open until it is answered; a failure of the same key within `settle`
 seconds of the answer is the same problem still, with its start and what was told of it. A problem of a service is answered also
 when a step of a task that waits for it gets through, and when its last task stops waiting; the kinds of `STANDING` are open with no
-task and are answered only by name.
+task and are answered only by name. A problem of the engine is a cause tasks wait for repair (ADR 0022): who waits for it is said by
+their journals alone (`held`), so no step that passes or fails takes a task off it, and it holds back no call.
 
 On a fleet a runner reports its open problems to the hub. A service account is one problem of all machines, with the tasks of each
 beside those of the hub; a problem of another kind is the machine's own and is named after it. It stays open while a runner reports it.
@@ -12,6 +13,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 STANDING = ("settings", "machine")      # a problem of these kinds is one also when no task waits
+ENGINE = "engine"       # the kind of the problem of a cause tasks wait for repair
+REPAIR_WAIT = "waits for repair"        # its name
 PLACES = ("queue", "inbox", "telegram")     # where a problem can be shown
 SEEN = "seen"       # in `shown`: the owner put its row in the inbox away
 LOGIN = "the login is refused"      # how the reason of a refused login begins: waiting does not cure it
@@ -89,8 +92,26 @@ def answered(problem: Problem, now: datetime) -> Problem:
     return replace(problem, answered_at=None if problem.elsewhere else now, waiting=(), answered_here=here)
 
 
+def held(before: Problem | None, key, cause, tasks, looked, now: datetime) -> Problem | None:
+    """The problem of `key` once the journals of the repositories `looked` say that `tasks` wait for its `cause`; the tasks of other
+    repositories wait on. None: there was no problem and there is none. One that was answered begins anew."""
+    standing = before is not None and before.open
+    others = [ref for ref in before.waiting if ref.rpartition("#")[0] not in looked] if standing else []
+    waiting = tuple(sorted({*others, *tasks}))
+    if not waiting:
+        return None if before is None else answered(before, now)
+    if not standing:
+        before = Problem(key, ENGINE, REPAIR_WAIT, cause, now)
+    return replace(before, waiting=waiting)
+
+
 def left(problem: Problem, ref, now: datetime) -> Problem:
-    """The problem once `ref` waits for it no more."""
+    """The problem once a step of `ref` says that it waits for it no more."""
+    return problem if problem.kind == ENGINE else dropped(problem, ref, now)
+
+
+def dropped(problem: Problem, ref, now: datetime) -> Problem:
+    """The problem without `ref`, whatever its kind: nothing steps it again."""
     if ref not in problem.waiting:
         return problem
     waiting = tuple(other for other in problem.waiting if other != ref)
@@ -101,7 +122,7 @@ def left(problem: Problem, ref, now: datetime) -> Problem:
 
 def passed(problem: Problem, ref, now: datetime) -> Problem:
     """The problem once a step of `ref` has got through: a service it waited for answers, so no task waits for it any more."""
-    if ref in problem.waiting and problem.kind not in STANDING:
+    if ref in problem.waiting and problem.kind not in (*STANDING, ENGINE):
         return answered(problem, now)
     return left(problem, ref, now)
 
@@ -160,7 +181,7 @@ def waited_for(problem: Problem) -> bool:
 def may_ask(problems, ref, asking) -> bool:
     """Whether `ref` may call now: a service that is down is asked with one call at a time, so not while another task of `asking`
     (those whose call is under way) waits for a service `ref` waits for."""
-    return not any(problem.open and problem.kind not in STANDING and ref in problem.waiting
+    return not any(problem.open and problem.kind not in (*STANDING, ENGINE) and ref in problem.waiting
                    and any(other != ref and other in asking for other in problem.waiting) for problem in problems)
 
 

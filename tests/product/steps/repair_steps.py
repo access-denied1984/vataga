@@ -293,7 +293,7 @@ def _another_commit(scene):
 
 @when("an hour passes")
 def _an_hour(scene):
-    if scene.feature == "service-down.feature":      # an outage: several repositories may wait, and no push passes
+    if scene.feature in ("service-down.feature", "digest.feature"):      # several repositories wait, and no push passes
         return scene.hour()
     world = scene.update
     world.advance(3601)

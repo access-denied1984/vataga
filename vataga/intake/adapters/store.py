@@ -1,5 +1,6 @@
 """The cache in the core's store (Contract): SQLite in WAL mode, the file of
 `vataga/dispatch/adapters/store.py` (`<state>/core/core.db`). Losing it costs one read of each entry."""
+import json
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -56,6 +57,7 @@ class FactStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local, self._open, self._guard = threading.local(), [], threading.Lock()
         self.connection().executescript(SCHEMA)
+        self._drop_keys_of_no_repository()
 
     def connection(self) -> sqlite3.Connection:
         db = getattr(self._local, "db", None)
@@ -66,6 +68,25 @@ class FactStore:
             with self._guard:
                 self._open.append(db)
         return db
+
+    def _drop_keys_of_no_repository(self) -> None:
+        """A store written before a key named its repository: its entries could be any repository's, so they are dropped and read anew. Who read
+        and who waits is kept, under the repository of the task, so that a waiting task is still made ready."""
+        db = self.connection()
+        old = "json_array_length(key) = 3"
+        if not any(db.execute(f"SELECT 1 FROM {table} WHERE {old} LIMIT 1").fetchone() for table in ("facts", "readers", "wanted")):
+            return
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            db.execute(f"DELETE FROM facts WHERE {old}")
+            for table, columns in (("readers", ""), ("wanted", ", since")):
+                for text, reference, *rest in db.execute(f"SELECT key, reference{columns} FROM {table} WHERE {old}").fetchall():
+                    repository = reference.rpartition("#")[0]
+                    if repository:
+                        port, method, args = json.loads(text)
+                        key = Key(port, method, tuple(args), repository)
+                        db.execute(f"INSERT OR IGNORE INTO {table} VALUES (?, ?{', ?' * len(rest)})", (key.text(), reference, *rest))
+                db.execute(f"DELETE FROM {table} WHERE {old}")
 
     def close(self) -> None:
         with self._guard:
@@ -90,9 +111,10 @@ class FactStore:
             "ON CONFLICT(key) DO UPDATE SET source = excluded.source, value = excluded.value, etag = excluded.etag, read_at = excluded.read_at, "
             "stale = 0, listed_at = excluded.listed_at", (key.text(), source, codec.dumps(value), etag, now, now if listed else None))
 
-    def keys(self, source: str | None = None) -> list[Key]:
+    def keys(self, source: str | None = None, repository: str | None = None) -> list[Key]:
         where, args = ("WHERE source = ?", (source,)) if source is not None else ("", ())
-        return [Key.of(row[0]) for row in self.connection().execute(f"SELECT key FROM facts {where} ORDER BY key", args)]
+        found = [Key.of(row[0]) for row in self.connection().execute(f"SELECT key FROM facts {where} ORDER BY key", args)]
+        return found if repository is None else [key for key in found if key.repository == repository]
 
     def mark_stale(self, keys) -> None:
         self.connection().executemany("UPDATE facts SET stale = 1 WHERE key = ?", [(key.text(),) for key in keys])

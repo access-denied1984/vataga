@@ -2,12 +2,12 @@
 from vataga.intake.application.cache import answers_for, touched
 
 
-def record_hook(store, sources: list[str], scopes: list[str], heads: tuple = ()) -> list[str]:
-    """The entries of `sources` that an event of these `scopes` (as a write names them, `cache.touched`) or about these head commits changed
+def record_hook(store, sources: list[str], scopes: list[str], heads: tuple = (), repository: str = "") -> list[str]:
+    """The entries of `repository` from `sources` that an event of these `scopes` (as a write names them, `cache.touched`) or about these head commits changed
     are stale: the next pass reads them. Returns the tasks that read an entry marked, sorted."""
     marked = []
     for source in dict.fromkeys(sources):
-        for key in store.keys(source):
+        for key in store.keys(source, repository):
             if any(touched(key, scope) for scope in scopes) or answers_for(store, key, scopes) or on_head(store, key, heads):
                 marked.append(key)
     store.mark_stale(marked)

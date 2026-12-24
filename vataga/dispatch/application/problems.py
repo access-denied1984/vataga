@@ -2,10 +2,9 @@
 from typing import ContextManager, Protocol
 
 from vataga.dispatch.domain import problems as rules
-from vataga.dispatch.domain.problems import LOGIN, PLACES, Problem, held_providers, may_ask, reason_of, waited_for
+from vataga.dispatch.domain.problems import ENGINE, LOGIN, PLACES, Problem, held_providers, may_ask, reason_of, waited_for
 
-__all__ = ["LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "held", "held_providers", "leave", "may_ask", "open_problems",
-           "passed", "reason_of", "reported", "seen", "show", "visible", "wait", "waited_for"]
+__all__ = ["ENGINE", "LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "drop", "held", "held_providers", "leave", "may_ask", "open_problems", "passed", "reason_of", "repairs_held", "reported", "seen", "show", "visible", "wait", "waited_for"]
 
 
 class Store(Protocol):
@@ -28,6 +27,26 @@ def leave(store: Store, ref, now):
     with store.changing() as found:
         for key, problem in found.items():
             found[key] = rules.left(problem, ref, now)
+
+
+def drop(store: Store, ref, now):
+    """Nothing steps `ref` again: it waits for no problem."""
+    with store.changing() as found:
+        for key, problem in found.items():
+            found[key] = rules.dropped(problem, ref, now)
+
+
+def repairs_held(store: Store, waits, looked, now) -> bool:
+    """Bring the problems of the causes up to `waits` (`{key: (cause, tasks)}`), what the journals of the repositories `looked` say.
+    Whether one of them changed."""
+    with store.changing() as found:
+        before = dict(found)
+        for key in {*waits, *(key for key, problem in found.items() if problem.kind == ENGINE and problem.open)}:
+            cause, tasks = waits.get(key, ("", ()))
+            problem = rules.held(found.get(key), key, cause, tasks, looked, now)
+            if problem is not None:
+                found[key] = problem
+        return found != before
 
 
 def passed(store: Store, ref, now, keep=()):

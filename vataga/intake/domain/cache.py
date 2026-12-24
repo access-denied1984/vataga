@@ -8,18 +8,20 @@ NOT_FINAL = ("pending", "unknown")      # the checks of a head, a PR whose merge
 
 @dataclass(frozen=True)
 class Key:
-    """A read: the port (`tracker`, `host` or `git`), the method and its arguments (`tracker.task(12)`)."""
+    """A read: the port (`tracker`, `host` or `git`), the method and its arguments (`tracker.task(12)`), and the repository whose port it is:
+    two repositories ask the same of different places, so they share no entry."""
     port: str
     method: str
     args: tuple = ()
+    repository: str = ""
 
     def text(self) -> str:
-        return json.dumps([self.port, self.method, list(self.args)], separators=(",", ":"))
+        return json.dumps([self.port, self.method, list(self.args), self.repository], separators=(",", ":"))
 
     @classmethod
     def of(cls, text: str) -> "Key":
-        port, method, args = json.loads(text)
-        return cls(port, method, tuple(args))
+        port, method, args, repository = json.loads(text)
+        return cls(port, method, tuple(args), repository)
 
 
 class NeedsFacts(BaseException):
