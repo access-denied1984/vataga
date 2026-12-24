@@ -58,6 +58,7 @@ refused login) waits and writes no `error`: it is tried again after the rate lim
 `daemon.poll_interval` up to an hour. Anything else is a failure of the task and counts towards `daemon.failures`.
 """
 from .. import shipped
+import errno
 import fcntl
 import os
 import re
@@ -98,7 +99,7 @@ from .fleet.ports import Hold
 from .fleet.solo import Solo
 from .fleet import relay
 from . import problems
-from ..dispatch.application import problems as problem_cases
+from ..dispatch.application import needs as need_cases, problems as problem_cases
 from . import works_on
 from .works_on import SOURCES, Found
 from .ports import Epic, NotifyError, QueueEntry, blocked_reason
@@ -639,11 +640,13 @@ def items_to_tell(daemon):
 
 
 class Daemon:
-    def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time,
+    def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, needs_pool=None, clock=time.time,
                  now=datetime.now, log=print, load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), checkout=None, funnel_run=funnel.execute,
                  notifier=None, stats=None, fleet=None, machine_check=None):
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
         self.pool = pool or ThreadPoolExecutor(max_workers=32)
+        # its own thread: a command that mends may run for minutes, and holds no worker of the steps
+        self.needs_pool = needs_pool or ThreadPoolExecutor(max_workers=1)
         self.clock, self.now, self.log, self.load = clock, now, log, load
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
@@ -721,7 +724,8 @@ class Daemon:
         self.check_machine_with = machine_check or (lambda *args: machine_check_.causes(*args))     # `(loaded, repository, state, now)` -> the causes
         self.machine_causes = {}        # repository -> the `machine_check.Cause`s of its last check: it takes no task while there are any
         self.token_causes = {}          # repository -> the cause its last poll showed when the tracker refused the token
-        self.needs_checked = False      # whether the check of `machine.needs` of the start was begun
+        self.keeper, self.keeping = need_cases.Keeper(), None     # the needs of the machine, and the pass over them under way
+        self.mended = []                # the tasks whose need was met since the last tick: woken by the loop
         self.unmet_needs = []           # the `machine_check.Cause`s that check found
         self.looked = set()             # the repositories where a step has started since the daemon began (`moving`)
         self.pause_looked = False       # whether `pause_reads` has looked at the notices of a pause since the daemon began
@@ -1860,16 +1864,87 @@ class Daemon:
             self.machine_causes[repository] = []
             self.log(f"engine: {repository}: the machine was not checked: {error}")
 
-    def check_needs(self):
-        """Check `machine.needs` (`machine_check.unmet`) and log what is unmet; a check that fails itself is logged too."""
+    def needs_due(self):
+        """The needs of the machine to check now. What `machine_check.causes` tells already has a problem of its own only once a
+        step reported it."""
+        store = problems.File(self.state)
+        reported = {problem.name for problem in problem_cases.open_problems(store) if problem.kind == need_cases.KIND}
+        needs = [need for need in machine_check_.needs(self.loaded)
+                 if not need.inside and (not machine_check_.told_without_a_need(need) or need.name in reported)]
+        return self.keeper.due(needs, store, self.need_in_use, self.clock())
+
+    def need_in_use(self, need):
+        """Whether a step or a run of a task that may need it is under way."""
+        for reference in {*dict(self.busy), *dict(self.flying)}:
+            known = self.known.get(reference)
+            if known is None or machine_check_.applies(need, {"repository": known.repository, "workflow": known.ref.workflow}):
+                return True
+        return False
+
+    def keep_needs(self):
+        """Start a pass over the needs that are due (`vataga.dispatch.application.needs`), when none runs: a command may run for
+        minutes, so the loop goes on."""
+        if self.keeping is not None and not self.keeping.done():
+            return
         try:
-            repositories = {repository: engine.loaded for repository, engine in self.looped_engines().items()}
-            self.unmet_needs = list(machine_check_.unmet(self.loaded, repositories, self.state))
+            due = self.needs_due()
         except Exception as error:
             self.log(f"engine: what the machine needs was not checked: {error}")
             return
-        for cause in self.unmet_needs:
-            self.log(f"engine: the need {cause.key.partition(':')[2]} is not met: {cause.text}")
+        if due:
+            self.keeping = self.needs_pool.submit(self.check_needs, due)
+            self.keeping.add_done_callback(lambda _: self.kick.set())
+
+    def check_needs(self, due):
+        """Check `due`, mend what is unmet and keep the problems; a pass that fails itself is logged."""
+        daemon = self
+
+        class Here:
+            def unmet(self, names):
+                repositories = {repository: engine.loaded for repository, engine in daemon.looped_engines().items()}
+                found = machine_check_.unmet(daemon.loaded, repositories, daemon.state, names)
+                return {cause.key.partition(":")[2]: cause.text for cause in found}
+
+            def fix(self, need):
+                daemon.log(f"engine: mending the need {need.name}: {need.fix}")
+                return machine_check_.mend(need)
+
+            in_use = staticmethod(daemon.need_in_use)
+
+            def tried(self, name):
+                return machine_check_.tried(daemon.state, name)
+
+            def record(self, name, at, commit, output):
+                machine_check_.record(daemon.state, name, at, commit, output)
+
+            def hold(self, names):
+                machine_check_.hold(daemon.state, names)
+
+        before = set(self.keeper.unmet)
+        try:
+            known = {need.name for need in machine_check_.needs(self.loaded)}
+            self.mended += self.keeper.keep(due, known, Here(), problems.File(self.state), self.moment(), self.started_at or "")
+        except Exception as error:
+            machine_check_.hold(self.state, ())
+            self.log(f"engine: what the machine needs was not checked: {error}")
+            return
+        self.unmet_needs = [machine_check_.Cause(need_cases.key(name), why) for name, why in self.keeper.unmet.items()]
+        for name, why in self.keeper.unmet.items():
+            if name not in before:
+                self.log(f"engine: the need {name} is not met: {why}")
+        self.inbox_changed = self.inbox_changed or before != set(self.keeper.unmet)
+
+    def disk_full(self, reference, node, token, error):
+        """A step met a full disk (`ENOSPC`): it waits for the need of the disk, and nothing is counted."""
+        name = next((need.name for need in machine_check_.needs(self.loaded) if need.check == "disk"), "disk")
+        engine, known = self.engine_of_step(reference), self.known[reference]
+        try:
+            problems.wait(engine.state, need_cases.key(name), need_cases.KIND, name, str(error), reference, self.moment(), 0)
+            self.journal(engine, known.ref).append({"waiting": node, "waiting_for": "machine", "need": name, "reason": str(error),
+                                                    "source": "daemon", **({"token": token} if token else {})})
+        except OSError as failed:
+            self.log(f"{reference}: the wait for the disk was not kept: {failed}")
+        self.retry_later(known)
 
     def notice_machine(self, repository, engine):
         """One inbox notice per cause in the repository's journal 0 (token `machine:<key>`), opened once while the cause lasts and closed when it is gone."""
@@ -2419,6 +2494,9 @@ class Daemon:
         self.log(f"engine: {reference}: the step raised: {error!r}")
         if begun:
             node, token = getattr(error, "start", None) or begun[-1]
+            if getattr(error, "errno", None) == errno.ENOSPC:
+                self.disk_full(reference, node, token, error)
+                return
             found = service_wait(journal.read(), error, node, token, self.clock(), self.value("daemon.poll_interval"), self.stats.reset)
             if found:
                 self.wait_out(reference, *found, journal)
@@ -2477,9 +2555,10 @@ class Daemon:
         self.reload()
         self.migrate()
         self.connect_notifier()
-        if not self.needs_checked:
-            self.needs_checked = True
-            self.pool.submit(self.check_needs)      # a command may run for minutes: the loop goes on
+        self.keep_needs()
+        while self.mended:
+            reference = self.mended.pop()       # through the same door as an answer: a pulled task is told to its core
+            wake(self.state, reference, self.loaded_of(reference.rpartition("#")[0]))
         now = self.clock()
         asked = self.read_adapter_events()
         if self.last_poll is not None and now - self.last_poll > 2 * self.value("daemon.webhook_poll_interval"):
@@ -2800,6 +2879,7 @@ class Daemon:
         closing.start()
         closing.join(remaining())
         self.pool.shutdown(wait=False)
+        getattr(self.needs_pool, "shutdown", lambda **_: None)(wait=False)
         served.set()
 
 

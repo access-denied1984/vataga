@@ -7714,7 +7714,7 @@ instead = "\"$VATAGA_TEST_AFFECTED\" --range <target>...HEAD (<target>: the bran
 [machine]
 name = ""
 
-# What the machine needs (vataga/engine/machine_check.py; docs/engine-settings.md, "`machine.needs`"): checked when the daemon starts.
+# What the machine needs (vataga/engine/machine_check.py; docs/engine-settings.md, "`machine.needs`"): checked at the start and every `every` seconds.
 # `check` is a command (exit 0: met) or a check of the engine; `fix` is the command that mends ("": only told). Only this file and the
 # machine's own engine.toml write these keys.
 [machine.needs.skills]

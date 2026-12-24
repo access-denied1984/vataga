@@ -5,8 +5,10 @@ disk has room (free space, inodes, and a file can be written), and the repositor
 command and the interpreter of the agents' hooks exist). Each failure is a `Cause`; the daemon takes nothing for a repository that has
 one, tells the owner once per cause, and takes tasks again when the cause is gone at a later poll.
 
-Besides these, `machine.needs` of the settings lists what the machine needs; `unmet` checks the list when the daemon starts.
+Besides these, `machine.needs` of the settings lists what the machine needs: `unmet` checks it, `mend` runs the command of a need, and
+`<state>/needs.json` keeps when each was run and which needs are being mended (ADR 0025; the rules are `vataga/dispatch`).
 """
+import json
 import os
 import re
 import shlex
@@ -18,10 +20,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..common import deny_terms
-from . import agents, providers, settings, skills, test_runs
+from . import agents, cel, describe, providers, settings, skills, test_runs
 from .journal import state_root
 
 MIB = 2 ** 20
+OUTPUT_KEPT = 2000       # characters of the end of what a command that mends said
 TOKEN = "tracker"
 
 
@@ -175,6 +178,7 @@ def _missing_skills(loaded, repositories, state):
             if key in asked:
                 continue
             asked.add(key)
+            describe.forget(adapter, words)       # the listing kept may be older than a `fix`
             missing, failed = port.check(adapter, names, words)
             if missing:
                 found.append(f"the {adapter} agent lacks the skills {', '.join(missing)}" + (f" (listing failed: {failed})" if failed else ""))
@@ -210,32 +214,106 @@ ENGINE_CHECKS = {
 }
 
 
-def _failed(command, timeout):
-    """Why `command` did not exit 0 within `timeout` seconds; None when it did. Every process it started is killed at the timeout."""
-    try:
-        process = subprocess.Popen(["sh", "-c", command], env=test_runs.inherited(os.environ), stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError as error:
-        return f"`{command}` did not start: {error.strerror or error}"
-    try:
-        code = process.wait(timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        return f"`{command}` ran longer than {timeout} seconds"
-    return f"`{command}` exited {code}" if code else None
+def _run(command, timeout):
+    """`(why, output)`: why `command` did not exit 0 within `timeout` seconds (None when it did), and the end of what it said.
+    Every process it started is killed at the timeout."""
+    with tempfile.TemporaryFile() as said:
+        try:
+            process = subprocess.Popen(["sh", "-c", command], env=test_runs.inherited(os.environ), stdin=subprocess.DEVNULL,
+                                       stdout=said, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as error:
+            return f"`{command}` did not start: {error.strerror or error}", ""
+        try:
+            code = process.wait(timeout)
+            why = f"`{command}` exited {code}" if code else None
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            why = f"`{command}` ran longer than {timeout} seconds"
+        said.seek(max(0, said.seek(0, os.SEEK_END) - OUTPUT_KEPT))
+        return why, said.read().decode(errors="replace").strip()
 
 
-def unmet(loaded, repositories, state):
-    """A cause `need:<name>` for each need of `loaded` that its check finds unmet; `repositories` is `{name: its merge}` of those
-    served. Nothing is mended. A need with `inside` is not judged here: outside the isolation the answer would be another."""
+def unmet(loaded, repositories, state, names=None):
+    """A cause `need:<name>` for each need of `loaded` (of `names`, where given) that its check finds unmet; `repositories` is
+    `{name: its merge}` of those served. Nothing is mended. A need with `inside` is not judged here: outside the isolation the answer
+    would be another."""
     state = Path(state) if state is not None else state_root()
     found = []
     for need in needs(loaded):
-        if need.inside:
+        if need.inside or names is not None and need.name not in names:
             continue
         named = ENGINE_CHECKS.get(need.check)
-        why = named(loaded, repositories, state) if named else list(filter(None, [_failed(need.check, need.timeout)]))
+        why = named(loaded, repositories, state) if named else list(filter(None, [_run(need.check, need.timeout)[0]]))
         if why:
             found.append(Cause(f"need:{need.name}", "; ".join(why)))
     return found
+
+
+def mend(need):
+    """Run the `fix` of `need`; what it said, and why it failed when it did."""
+    why, output = _run(need.fix, need.timeout)
+    return "\n".join(filter(None, [why, output]))
+
+
+def told_without_a_need(need):
+    """Whether `causes` already tells of what `need` checks, and nothing mends it."""
+    return need.check in ("disk", "check program") and not need.fix
+
+
+class _Known:
+    """The `cel.evaluate` env of the names a run is known by; another name cannot be told."""
+
+    def __init__(self, known):
+        self.known = known
+
+    def name(self, parts):
+        if parts[0] not in self.known:
+            raise cel.CelError(f"{parts[0]} is not known", 0)
+        return self.known[parts[0]]
+
+
+def applies(need, env):
+    """Whether the run `env` (`repository`, `workflow`, `role`, `agent`; any may be left out) may need `need`: a condition that
+    cannot be told from what is given counts as true."""
+    if not need.condition:
+        return True
+    try:
+        return cel.evaluate(cel.parse(need.condition), _Known(env)) is True
+    except cel.CelError:
+        return True
+
+
+def _kept(state):
+    try:
+        return json.loads(((Path(state) if state is not None else state_root()) / "needs.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _keep(state, **changed):
+    folder = Path(state) if state is not None else state_root()
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=folder, prefix="needs.json.", delete=False) as temporary:
+        json.dump({**_kept(folder), **changed}, temporary)
+    os.replace(temporary.name, folder / "needs.json")
+
+
+def held(state):
+    """The needs that are being mended, or wait to be."""
+    return set(_kept(state).get("held", ()))
+
+
+def hold(state, names):
+    if set(names) != held(state):
+        _keep(state, held=sorted(names))
+
+
+def tried(state, name):
+    """`(at, commit, output)` of the last run of the need's `fix`, None when there was none."""
+    found = _kept(state).get("tried", {}).get(name)
+    return tuple(found) if found else None
+
+
+def record(state, name, at, commit, output):
+    _keep(state, tried={**_kept(state).get("tried", {}), name: [at, commit, output]})

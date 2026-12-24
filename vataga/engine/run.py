@@ -48,7 +48,7 @@ import types
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, replace, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
@@ -56,6 +56,7 @@ from ..adapters.github.git_tools import git as run_git
 from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures
 from ..questions import application as questions
+from . import machine_check, problems as problem_store
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
@@ -2515,7 +2516,7 @@ def role_ready(ctx, step):
     if isinstance(pick, providers.Wait):
         return model_wait(ctx, role, step, pick)
     ctx.model, ctx.rules, ctx.commits = pick.model, pick.rules, pick.commits
-    return skills_missing(ctx, step)
+    return need_unmet(ctx, step) or skills_missing(ctx, step)
 
 
 def resumes(ctx, step):
@@ -2586,8 +2587,37 @@ def model_wait(ctx, role, step, pick, hide=lambda value: value):
     return Pending(hide(reason), wait={"waiting_for": "pool", "tier_min": floor, "pools": pools})
 
 
+def waits_for_need(ctx, name, reason):
+    """The step waits for the need `name`: its task joins the need's problem, nothing is counted, and the daemon wakes it when the
+    check passes."""
+    state, now = ctx.engine.state, ctx.engine.now()
+    down = next((found for found in problem_store.open_problems(state) if found.key == f"need:{name}"), None)
+    reason = down.reason if down else reason        # the daemon's says what the command that mends said
+    problem_store.wait(state, f"need:{name}", "machine", name, reason, ctx.ref.text(), now.astimezone(timezone.utc), 0)
+    return Pending(f"{problem_store.LACKS}{name}: {reason}", wait={"waiting_for": "machine", "need": name}, retry=False)
+
+
+def need_unmet(ctx, step):
+    """A need of the role's run that is known to be unmet or is being mended (ADR 0025). The skills are asked for by `skills_missing`."""
+    state = ctx.engine.state
+    down = {found.name: found.reason for found in problem_store.open_problems(state) if found.kind == "machine"}
+    mending = machine_check.held(state)
+    if not down and not mending:
+        return None
+    env = {"repository": ctx.engine.repository, "workflow": ctx.ref.workflow, "role": ctx.flow.role_of_node(step),
+           "agent": agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])}
+    for need in machine_check.needs(ctx.loaded):
+        if need.check == "skills" or not machine_check.applies(need, env):
+            continue
+        if need.name in down:
+            return waits_for_need(ctx, need.name, down[need.name])
+        if need.name in mending:
+            return Pending(f"{problem_store.LACKS}{need.name}: it is being mended", wait={"waiting_for": "machine", "need": need.name})
+    return None
+
+
 def skills_missing(ctx, step):
-    """The role's skills that the agent adapter of its model has not installed: nothing starts, the owner is told which and how."""
+    """The role's skills that the agent adapter of its model has not installed: nothing starts, and the task waits for the need."""
     role = ctx.flow.role_of_node(step)
     port, names = skills.connect(ctx.loaded), role_skills(ctx.loaded, role)
     adapter = agents.adapter_name(ctx.loaded, ctx.model.partition(":")[0])
@@ -2598,10 +2628,8 @@ def skills_missing(ctx, step):
     how = port.install(adapter)
     reason = (f"{role} needs skills the {adapter} agent has not installed: {', '.join(missing)}." if not failed else
               f"{role} needs skills ({', '.join(missing)}) but the {adapter} agent's skill listing failed: {failed}") + (f" Install: {how}" if how else "")
-    if ctx.answers:         # the question it was to answer goes to the owner instead (`run_step`)
-        return Pending(reason)
-    question(ctx, f"{step}: missing skills", {}, source="skills", reason=reason)
-    return Pending(reason)
+    name = next((need.name for need in machine_check.needs(ctx.loaded) if need.check == "skills"), "skills")
+    return waits_for_need(ctx, name, reason)
 
 
 def replying(ctx):

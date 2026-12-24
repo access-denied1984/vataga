@@ -297,7 +297,12 @@ and the repository takes tasks again at that poll (up to one poll interval after
 
 ## `machine.needs`: what the machine needs
 
-`[machine.needs.<name>]` is one need. The daemon checks the list when it starts and logs what is unmet; it runs no `fix` yet.
+`[machine.needs.<name>]` is one need. The daemon checks it when it starts and every `every` seconds, and at once when a step
+reports it missing. An unmet need is mended by its `fix`, one at a time and only while no run uses it, once until `every` passes or the
+engine is on another commit. What stays unmet is one problem of the machine (`need:<name>`) with what the command said: only the tasks
+that need it wait, nothing is counted against them, and they go on when the check passes. A step that meets a full disk waits for the
+need whose check is `disk`. A need of the check `disk` or `check program` with no `fix` has a problem only once a step reported it: the
+check of the machine above tells of it already. A need with `inside` is not checked yet.
 
 | Key | Meaning | Left out |
 |---|---|---|
@@ -305,7 +310,7 @@ and the repository takes tasks again at that poll (up to one poll interval after
 | `fix` | the command that mends the need; `""`: only told | `""` |
 | `for` | a condition over `repository`, `workflow`, `role`, `agent` | every task |
 | `inside` | the check runs in the isolation of the runs it is for; such a need is not checked yet | `false` |
-| `every` | seconds between two checks (the daemon checks only at its start now) | 3600 |
+| `every` | seconds between two checks | 3600 |
 | `timeout` | seconds either command may run | 600 |
 | `show` | `{place: seconds}`, as `sources.<service>.show` | 0 everywhere |
 

@@ -536,7 +536,7 @@ def _problem_item(problem):
     else:
         repository = problem.waiting[0].rpartition("#")[0] if problem.waiting else ""
         waits = "1 task waits" if len(problem.waiting) == 1 else f"{len(problem.waiting)} tasks wait"
-        step = f"{problem.name}: {waits}"
+        step = f"{problem.name}: {waits if problem.waiting or problem.kind != 'machine' else 'the machine lacks it'}"
         output = "\n".join([f"{problem.reason} ({since})", *problem.waiting])
     return Item(f"{repository}#{NOTICES}", NOTICES, problem.name, step, [SEEN], None, output, None, kind="notice", qid=problem_qid(problem))
 

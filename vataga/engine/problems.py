@@ -10,6 +10,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from vataga.dispatch.application import needs as need_cases
 from vataga.dispatch.application import problems as cases
 from vataga.intake.application.budget import busy_text
 from vataga.intake.start import GIT, account_name
@@ -20,6 +21,7 @@ from .decisions import Wait
 from .journal import state_root
 
 PROBLEMS = "problems.json"
+LACKS = "the machine lacks "      # how the note of a step that waits for a need begins
 SETTINGS = "settings"      # the kind of the problem of a workflow that does not load
 AT_ONCE = {place: 0 for place in cases.PLACES}      # its places: no setting delays what the owner alone can mend
 
@@ -103,6 +105,8 @@ def show_by(state, loaded, now):
     def table_of(problem):
         if problem.kind == SETTINGS:
             return AT_ONCE
+        if problem.kind == need_cases.KIND:
+            return loaded.value(f"machine.needs.{problem.name}.show", AT_ONCE)
         return loaded.source_value(problem.name, "show_login" if problem.reason.startswith(cases.LOGIN) else "show")
 
     return show(state, table_of, now)
@@ -197,6 +201,8 @@ def stepped(engine, intake, ref, outcome, now):
     waits = decision.step if isinstance(decision, Wait) else ""
     if waits.startswith("source ") and intake is not None:
         busy_source(engine, intake, waits.split()[1], ref, now)
+    if (outcome.note or "").startswith(LACKS):
+        return      # it stays on the problem of the machine it waits for
     if waits in ("busy", "stopping") or waits.startswith(("write held:", "write refused:", "branch busy:")):
         return
     if not (waits.startswith(("source ", "waits for facts")) or waits.endswith(" does not answer")):

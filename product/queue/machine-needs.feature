@@ -3,7 +3,7 @@ Feature: What the machine needs
 
   Rule: What is missing is mended before a task fails on it
 
-    @target @task-1432
+    @task-1432
     Scenario: Missing skills are installed and the task is worked
       Given the skills of the worker are not installed
       And the settings hold a command that installs them
@@ -25,7 +25,7 @@ Feature: What the machine needs
 
   Rule: What cannot be mended is one problem of the machine
 
-    @target @task-1432
+    @task-1432
     Scenario: Five tasks that miss the same skills give one notice
       Given the skills of the worker are not installed and the command that installs them fails
       And 5 tasks need them
