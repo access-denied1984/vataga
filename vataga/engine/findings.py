@@ -242,6 +242,8 @@ def covering(engine, workflow, ref, place, text_target=None):
         if other.workflow != workflow:
             continue
         journal = Journal(repository, name, engine.state)
+        if journal.unreadable():
+            continue
         entries = journal.listed()
         try:
             record = record_of(entries)
@@ -328,7 +330,10 @@ def enter(engine, finding, source=SOURCE, issue=None, task=None, seen_at=None, p
         return found, target, {"place": found.key(), "digest": digest, **({"engine_test": True} if engine_test else {}),
                                **({"repair": repair} if repair else {})}
 
-    fresh = Journal(repository, ref.name(), engine.state).listed() == []
+    own = Journal(repository, ref.name(), engine.state)
+    if own.unreadable():        # it is there, and nothing is written to it
+        return ref, False
+    fresh = own.listed() == []
     keep = {}
     if fresh:
         found, target, keep = kept()
@@ -386,11 +391,13 @@ def split_repair(engine, source, parts, loaded):
 
 
 def repair_journals(engine):
-    """`(journal, entries)` of each finding of a repair of `engine`'s repository, by the name of the journal."""
+    """`(journal, entries)` of each finding of a repair of `engine`'s repository whose journal can be read, by the name of the journal."""
     for name_of, name in sorted(Journal.all(engine.state)):
         if name_of != engine.repository:
             continue
         journal = Journal(name_of, name, engine.state)
+        if journal.unreadable():
+            continue
         entries = journal.listed()
         if any("finding" in entry and "repair" in entry for entry in entries):
             yield journal, entries
@@ -429,8 +436,9 @@ def of_command(engine, workflow, since):
             ref = refs.of_name(engine.loaded, repository, name)
         except ValueError:
             continue
-        if ref.workflow == workflow:
-            found.append((ref, str(sum("finding" in entry for entry in Journal(repository, name, engine.state).listed()))))
+        journal = Journal(repository, name, engine.state)
+        if ref.workflow == workflow and not journal.unreadable():
+            found.append((ref, str(sum("finding" in entry for entry in journal.listed()))))
     return found
 
 

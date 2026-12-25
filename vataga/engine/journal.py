@@ -80,8 +80,17 @@ class Journal:
             known = _KNOWN[self.path] = (stamp, self.read())
         return list(known[1])
 
+    def unreadable(self):
+        """Why the journal cannot be read now, None when it can. This is the one place that decides it: what such a journal's task did is not
+        known, so whoever reads the journals of many tasks asks here and does nothing for that one."""
+        try:
+            self.listed()
+        except (OSError, ValueError) as error:
+            return str(error)
+        return None
+
     def read(self):
-        """Every entry, oldest first; [] before the first append."""
+        """Every entry, oldest first; [] before the first append. ValueError when a line that was written whole is no entry: none is skipped."""
         try:
             try:
                 text = self.path.read_text(encoding="utf-8")
@@ -97,11 +106,14 @@ class Journal:
             if not line.strip():
                 continue
             try:
-                entries.append(json.loads(line))
+                entry = json.loads(line)
             except json.JSONDecodeError:
                 if number == len(lines) - 1:      # a write cut short at the end
                     break
                 raise ValueError(f"{self.path}: line {number + 1} is not JSON")
+            if not isinstance(entry, dict):
+                raise ValueError(f"{self.path}: line {number + 1} is not an entry")
+            entries.append(entry)
         return entries
 
 
