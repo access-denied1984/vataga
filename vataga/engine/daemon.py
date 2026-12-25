@@ -48,7 +48,8 @@ from .adapters import github
 UNIT = "vataga-engine.service"
 CORE_UNIT = "vataga-core.service"
 GAVE_UP = "gave up"
-RATE_LIMITED = "GitHub rate limit"      # what a notice of a paused read an earlier release left begins with
+RATE_LIMITED = "GitHub rate limit"      # what a notice of a paused read begins with
+RATE_LIMITED_TOKEN = "rate limit"
 IDLE = "the queue stands still"
 RESTART_CODE = 75           # the exit when its code moved: `RestartForceExitStatus=75` of the unit starts it again
 NOT_UPDATED = "daemon: cannot update"

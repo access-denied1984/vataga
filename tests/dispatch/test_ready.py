@@ -1,10 +1,13 @@
 """An event makes a task ready once, and a step's outcome decides what comes next."""
+from types import SimpleNamespace
+
 import pytest
 
 from vataga.dispatch.application.ready import with_repairs
 from vataga.dispatch.adapters.store import Store
 from vataga.dispatch.application.leases import take_ready
 from vataga.dispatch.application.ready import found, hang, record_event, release, run_ended, settle
+from vataga.dispatch.application.ready import pause_notices, tell_again
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.domain.lease import Executor, Ready
 from vataga.dispatch.domain.ready import After, after, base_moved, blockers_moved, ended, order, unlisted_to_read, yields_to_a_read
@@ -264,3 +267,21 @@ def test_the_waiting_tasks_of_a_base_that_moved_are_named():
 
 def test_a_pass_reads_of_the_tasks_it_did_not_list_only_those_not_known_closed():
     assert unlisted_to_read(["app#1", "app#2", "app#3"], listed={"app#1"}, closed={"app#2"}) == ["app#3"]
+
+
+def test_one_repository_of_an_account_tells_of_its_paused_reads():
+    reserve = SimpleNamespace(reset=2000.0)
+    assert pause_notices([("a", ("acc", reserve)), ("b", ("acc", reserve)), ("c", ("other", reserve)), ("d", None)]) == {
+        "a": reserve, "b": None, "c": reserve, "d": None}
+
+
+@pytest.mark.parametrize("told, reset, again", [
+    ({}, None, True),                   # the first look: the notice an earlier daemon left is closed
+    ({"a": None}, None, False),
+    ({"a": None}, 2000.0, True),
+    ({"a": 2000.0}, 2000.0, False),
+    ({"a": 2000.0}, 5600.0, True),      # the reset moved
+    ({"a": 2000.0}, None, True),        # the reads go on
+])
+def test_a_pause_notice_is_asked_again_when_what_it_tells_has_changed(told, reset, again):
+    assert tell_again(told, "a", None if reset is None else SimpleNamespace(reset=reset)) is again

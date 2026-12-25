@@ -14,6 +14,7 @@ from tests.product.steps.update_steps import drive, last_handle, worker_runs
 from tests.product.update_world import UpdateWorld
 
 SLOW = 467          # the seconds the tracker took to answer on 16 December
+GONE = 3600         # the seconds no daemon ran: what an old one read of the sources is stale by then
 NAMES = {1: "alpha", 2: "beta", 3: "gamma", 4: "delta"}
 
 
@@ -82,13 +83,19 @@ def start_new_daemon(scene):
     if getattr(scene, "parallel", None):
         world.set_queue(parallel=scene.parallel)
     world.queue_reads.clear()
+    world.advance(GONE)
     world.restart()
 
 
 def first_read(scene):
-    """The world as it was at the first read of a queue after the new daemon started (the poll of its first tick)."""
+    """The world as it was at the first read of a queue after the new daemon started. A turn of the core waits for no step and no pass,
+    so turns are taken, each with what it put on the pool ended, until the queue is read."""
     world = scene.update
-    world.tick()
+    for _ in range(20):
+        world.tick()
+        world.settle()
+        if world.queue_reads:
+            break
     assert world.queue_reads, "the queue was not read"
     return world.queue_reads[0]
 
