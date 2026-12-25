@@ -95,19 +95,21 @@ def test_a_test_that_fails_on_the_target_is_proven(tmp_path):
     assert left_behind(ctx) == []
 
 
-@pytest.mark.parametrize("report, reason", [
-    (f"PASSED {PATH}::test_total\n", "it passes without the change"),
-    (f"FAILED {PATH}::test_total - boom\nPASSED {PATH}::test_other\n", "it passes without the change"),
-    ("PASSED tests/test_cart.py::test_total\n", "it was not reported when it was run on the target"),
-    (f"ERROR {PATH} - ImportError: no module\n", "it was not reported when it was run on the target"),
-    (f"ERROR {PATH}::test_total - fixture 'cart' not found\n", "it was not reported when it was run on the target"),
-    (f"FAILED {PATH}::test_total - boom\nSKIPPED [1] {PATH}:7: not here\n", "it was not reported when it was run on the target"),
-])
-def test_what_does_not_show_the_bug_is_unproven_with_its_reason(tmp_path, report, reason):
-    ctx = context(tmp_path, [item()])
-    found = prove(ctx, report)
-    assert found.result == "unproven" and found.data["problems"] == [f"{PATH}: {reason}"]
-    assert left_behind(ctx) == []
+def test_what_does_not_show_the_bug_is_unproven_with_its_reason(tmp_path):
+    cases = [                                                          # not parametrized: the plan names this test without an example
+        (f"PASSED {PATH}::test_total\n", "it passes without the change"),
+        (f"FAILED {PATH}::test_total - boom\nPASSED {PATH}::test_other\n", "it passes without the change"),
+        ("PASSED tests/test_cart.py::test_total\n", "it was not reported when it was run on the target"),
+        (f"ERROR {PATH} - ImportError: no module\n", "it was not reported when it was run on the target"),
+        (f"ERROR {PATH}::test_total - fixture 'cart' not found\n", "it was not reported when it was run on the target"),
+        (f"FAILED {PATH}::test_total - boom\nSKIPPED [1] {PATH}:7: not here\n", "it was not reported when it was run on the target"),
+    ]
+    for number, (report, reason) in enumerate(cases):
+        (case := tmp_path / str(number)).mkdir()
+        ctx = context(case, [item()])
+        found = prove(ctx, report)
+        assert found.result == "unproven" and found.data["problems"] == [f"{PATH}: {reason}"], report
+        assert left_behind(ctx) == [], report
 
 
 def test_a_run_that_was_killed_reports_no_test(tmp_path):
