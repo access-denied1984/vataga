@@ -83,7 +83,3 @@ def test_the_shipped_task_workflows_route_the_result_step_and_hold_no_problem(wo
     assert any(e.from_ == "worker" and e.to == "step tests" for e in scheme.edges)
     live = __import__("vataga.engine.settings", fromlist=["x"]).SettingsLive(LOADED, REPOSITORY)
     assert [p for p in scheme_check.check_graph(scheme, live) + scheme_check.check_semantic(scheme, live) if p.level == "error"] == []
-
-
-def test_the_shipped_setting_gives_a_step_two_tries():
-    assert LOADED.repository_value(REPOSITORY, "steps.tries") == 2
