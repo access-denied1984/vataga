@@ -107,6 +107,7 @@ class World:
     made: dict = field(default_factory=dict)        # {branch: the commit its worktree made since the last push}; without one the worktree holds the pushed head
     merges: dict = field(default_factory=dict)      # {merge commit `merge_base` made: the commit it was made on}
     task_bodies: dict = field(default_factory=dict)  # {number: the body the tracker shows}; "body" when absent
+    comments: list = field(default_factory=list)    # (number, text) of each comment written on a task
     task_labels: dict = field(default_factory=dict)  # {number: the labels the tracker shows}; none when absent
     target: str | None = None   # `TARGET` once `move_target` ran: merging it into a head that lacks it conflicts
     behind: set = field(default_factory=set)        # the heads made before the target moved: they lack it
@@ -171,6 +172,10 @@ class Tracker(Numbered):
         self.w.blockers.setdefault(number, []).append(blocker)
         self.w.states.setdefault(number, "open")
         return True
+
+    def comment(self, number, text):
+        self.w.comments.append((number, text))
+        return len(self.w.comments)
 
     def closing_reference(self, number): return f"Closes #{number}"
 
