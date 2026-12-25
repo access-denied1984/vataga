@@ -1,6 +1,5 @@
 """A discovery pass that lasts holds no task: what a step waits for is read, and the task made ready, while the pass runs.
 Through a `Core` that is never started; a pass is held in flight, or a turn is taken from inside it."""
-import threading
 from concurrent.futures import Future
 
 import pytest
@@ -121,7 +120,15 @@ class HeldPass(Inline):
         return self.passes[-1]
 
 
-def test_a_task_due_at_the_next_pass_is_stepped_once_while_a_pass_runs(core):
+def turn(core, seconds):
+    core.now[0] += seconds
+    core.harvest(core.clock())
+    core.run_passes(core.clock())
+    core.dispatch(core.clock())
+
+
+def waiting_during_a_pass(core):
+    """alpha#1 is ready while a pass is held in flight; each of its steps waits for what only the next read may end. Returns the steps."""
     core.cache["alpha"].state = core.state
     stepped = []
 
@@ -129,23 +136,36 @@ def test_a_task_due_at_the_next_pass_is_stepped_once_while_a_pass_runs(core):
         stepped.append(core.clock())
         return run.Outcome(Wait("merge"), None, "checks pending")
 
-    def turn(seconds):
-        core.now[0] += seconds
-        core.harvest(core.clock())
-        core.run_passes(core.clock())
-        core.dispatch(core.clock())
-
     core.pool, core.step, core.executor = HeldPass(), step, Executor(core.machine, 1)
     core.may_start = lambda repository: True        # its mode is not the rule here
     core.run_passes(core.clock())
     core.store.add_ready(Ready("alpha#1", "alpha", "changed", core.clock(), core.clock()))
+    return stepped
+
+
+def test_a_task_due_at_the_next_pass_is_stepped_once_while_a_pass_runs(core):
+    stepped = waiting_during_a_pass(core)
     for seconds in (0, 1, INTERVAL, 1, 1, 3 * INTERVAL, 1):
-        turn(seconds)
+        turn(core, seconds)
     assert len(stepped) == 1
     core.pool.passes[0].set_result((None, None, []))
     for seconds in (1, 1, 1):
-        turn(seconds)
+        turn(core, seconds)
     assert len(core.pool.passes) == 2 and len(stepped) == 2, "it is due when the next pass begins, once"
+
+
+def test_a_task_held_for_the_next_pass_is_due_when_a_restarted_core_begins_one(core, tmp_path):
+    waiting_during_a_pass(core)
+    for seconds in (0, 1):
+        turn(core, seconds)
+    assert not core.store.ready(core.clock()), "held while the pass runs"
+    restarted = core_of(tmp_path)
+    restarted.pool, restarted.now[0] = HeldPass(), core.clock()
+    try:
+        restarted.run_passes(restarted.clock())
+        assert [item.reference for item in restarted.store.ready(restarted.clock())] == ["alpha#1"]
+    finally:
+        restarted.shutdown()
 
 
 def test_a_key_one_read_is_at_is_not_read_by_another(core):
@@ -162,24 +182,14 @@ def test_a_key_one_read_is_at_is_not_read_by_another(core):
     assert core.calls == ["pr_for_branch"]
 
 
-def test_the_fetches_of_one_repository_do_not_overlap(core):
+def test_the_git_remote_is_fetched_under_the_lock_of_its_repository(core):
     """Two `git fetch` of one repository may fail on each other's ref locks."""
-    inside, second, leave = threading.Event(), threading.Event(), threading.Event()
+    locked = []
 
     class Git:
         def fetch(self, *specs):
-            if inside.is_set():
-                second.set()
-            inside.set()
-            leave.wait(5)
+            locked.append(core.intake.fetching["alpha"].locked())
 
     core.cache["alpha"].git = Git()
-    threads = [threading.Thread(target=core.intake.git_pass, args=(core.engine("alpha"),)) for _ in range(2)]
-    threads[0].start()
-    assert inside.wait(5)
-    threads[1].start()
-    overlapped = second.wait(0.05)      # a short bound: the second fetch must not start while the first is in
-    leave.set()
-    for thread in threads:
-        thread.join(5)
-    assert not overlapped
+    core.intake.git_pass(core.engine("alpha"))
+    assert locked and all(locked)

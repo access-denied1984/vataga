@@ -177,7 +177,7 @@ class Intake:
                     continue
                 try:
                     # after the claim: the reader that had the key before may have failed, or read it
-                    if now < self.failed.get(key, -poll) + poll or all(wanted != key for wanted, _ in self.store.wanted()):
+                    if now < self.failed.get(key, -poll) + poll or not self.store.is_wanted(key):
                         continue
                     try:
                         port.read_list(key.method, key.args)
