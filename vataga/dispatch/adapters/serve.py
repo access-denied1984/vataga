@@ -264,9 +264,8 @@ class Core:
         """After a dispatch: the records of the start are over when it left no step or read to wait for, or their time has passed."""
         if self.record_until is None:
             return
-        if now < self.record_until and (self.reading or any(not flight.hung for flight in self.flights.values())):
-            return
-        self.record_until = None
+        if events.records_over(now, self.record_until, bool(self.reading), any(not flight.hung for flight in self.flights.values())):
+            self.record_until = None
 
     def watch_all(self):
         """The runs of every task of the pulled repositories are watched: a core that starts finds the runs an earlier one left."""
@@ -1568,26 +1567,32 @@ class Core:
         again when the pause goes on."""
         if self.intake is None:
             return
-        told = set()        # the accounts that have their notice
+        def not_kept(repository, error):     # a notice that cannot be written must not stop the queue
+            self.log(f"core: {repository}: the notice of the paused reads was not kept: {error}")
+
+        paused = []
         for repository in sorted(self.pulled):
             engine = self.engine(repository)
             if engine is None:
                 continue
             try:
                 found = self.intake.paused_reads(engine)
-                if found is None:
-                    self.paused.discard(repository)
-                else:
-                    self.paused.add(repository)
-                shown = None if found is None or found[0] in told else found[1]
-                if found is not None:
-                    told.add(found[0])
-                until = shown.reset if shown is not None else None
-                if repository not in self.pause_shown or self.pause_shown[repository] != until:
-                    self.tell_pause(repository, shown)
-                    self.pause_shown[repository] = until
-            except Exception as error:      # a notice that cannot be written must not stop the queue
-                self.log(f"core: {repository}: the notice of the paused reads was not kept: {error}")
+            except Exception as error:
+                not_kept(repository, error)
+                continue
+            if found is None:
+                self.paused.discard(repository)
+            else:
+                self.paused.add(repository)
+            paused.append((repository, found))
+        for repository, reserve in events.pause_notices(paused).items():
+            if not events.tell_again(self.pause_shown, repository, reserve):
+                continue
+            try:
+                self.tell_pause(repository, reserve)
+                self.pause_shown[repository] = None if reserve is None else reserve.reset
+            except Exception as error:
+                not_kept(repository, error)
 
     def tell_pause(self, repository, reserve):
         """Close the notice of a paused read in journal 0 of the repository, and ask it anew for the `reserve` GitHub told (None: not)."""
