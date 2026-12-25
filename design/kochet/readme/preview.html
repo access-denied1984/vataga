@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>kochet: README</title><style>
+:root{--bg:#0d1117;--t:#e6edf3;--l:#30363d;--c:#161b22;--a:#4493f8}.day{--bg:#fff;--t:#1f2328;--l:#d1d9e0;--c:#f6f8fa;--a:#0969da}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.5 -apple-system,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}main{max-width:900px;margin:0 auto;padding:32px}
+img{max-width:100%;display:block;border-radius:6px}.day .n,body:not(.day) .dd{display:none}h1,h2{border-bottom:1px solid var(--l);padding-bottom:.3em;line-height:1.25;font-weight:600;margin:24px 0 16px}h1{font-size:2em}h2{font-size:1.5em}a{color:var(--a)}pre{background:var(--c);padding:16px;border-radius:6px;overflow:auto;font-size:13.6px;line-height:1.45}code{font-family:ui-monospace,"JetBrains Mono",monospace}:not(pre)>code{background:var(--c);padding:.2em .4em;border-radius:6px;font-size:85%}li{margin:.25em 0}
+#sw{position:fixed;right:20px;bottom:20px;font:600 15px sans-serif;padding:11px 16px;border:0;border-radius:10px;background:var(--t);color:var(--bg);cursor:pointer}</style></head><body><main><img class="n" src="readme-night.png"><img class="dd" src="readme-day.png"></themed-picture>
+<div class="markdown-heading"><h1 class="heading-element">kochet</h1><a id="user-content-kochet" class="anchor" aria-label="Permalink: kochet" href="#kochet"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p>kochet is an orchestrator for coding agents. It runs on your machine and takes a task from issue to merge: one agent writes the
+code, another reviews it, the checks run, and you are asked when a decision is yours.</p>
+<p>It uses <a href="#agents">the agents you already have</a> and runs no model itself.</p>
+<p><em>Kochet (ко́чет) is a Russian dialect word for a rooster. The picture shows the app we are building, with invented data; today's
+page has the same tasks and questions and looks plainer.</em></p>
+<div class="markdown-heading"><h2 class="heading-element">How a task goes</h2><a id="user-content-how-a-task-goes" class="anchor" aria-label="Permalink: How a task goes" href="#how-a-task-goes"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<ol>
+<li>
+<strong>You queue it.</strong> Put a label on an issue on GitHub or Forgejo.</li>
+<li>
+<strong>An agent writes it</strong> on its own branch, in its own worktree.</li>
+<li>
+<strong>Another agent reviews it.</strong> It can be the same agent in a fresh run or a different one. What it finds goes back to the writer, for a limited number of rounds.</li>
+<li>
+<strong>The checks run:</strong> your CI on the pushed branch, your own command, or both.</li>
+<li>
+<strong>You say yes,</strong> and it is merged. A repository can also be set to merge without asking.</li>
+</ol>
+<div class="markdown-heading"><h2 class="heading-element">Your rules</h2><a id="user-content-your-rules" class="anchor" aria-label="Permalink: Your rules" href="#your-rules"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p>You configure the process in TOML, for all repositories or for one:</p>
+<ul>
+<li>
+<strong>The steps</strong> and what leads from one to the next. A check on a running copy of your project can be one of them.</li>
+<li>
+<strong>Who does what:</strong> the instructions, the models and the effort of each role. When the first model is at its limit, the next
+one takes over.</li>
+<li>
+<strong>What waits for you:</strong> every merge, or only the decisions agents aren't allowed to make.</li>
+<li>
+<strong>How much runs at once,</strong> and at what hours.</li>
+</ul>
+<p>Every key is described in <a href="docs/engine-settings.md">the settings</a>.</p>
+<div class="markdown-heading"><h2 class="heading-element">What the agents can touch</h2><a id="user-content-what-the-agents-can-touch" class="anchor" aria-label="Permalink: What the agents can touch" href="#what-the-agents-can-touch"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p>Read this before the first run. By default the agent that writes code runs as your user with full access. A worktree keeps branches apart; it is not a sandbox. The client's mode is a
+setting (<code>agents.&lt;agent&gt;.client.write_mode</code>). The <a href="docs/engine-settings.md#isolation-the-boundary-a-role-runs-in">isolation</a> of
+whole runs is not ready for work in git yet. Until it is, use a machine or an account where that access is fine.</p>
+<div class="markdown-heading"><h2 class="heading-element">Start</h2><a id="user-content-start" class="anchor" aria-label="Permalink: Start" href="#start"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p>For now kochet runs on Linux only. You need systemd, Python 3.11 or newer, git and one agent, signed in. For a repository on GitHub, also the
+<a href="https://cli.github.com">GitHub CLI</a>, signed in.</p>
+<p><strong>1. Install kochet</strong></p>
+<div class="highlight highlight-source-shell"><pre>git clone https://github.com/kochet-dev/kochet
+python3 -m venv <span class="pl-k">~</span>/.venvs/kochet
+<span class="pl-k">~</span>/.venvs/kochet/bin/pip install ./kochet
+<span class="pl-k">export</span> PATH=<span class="pl-s"><span class="pl-pds">"</span><span class="pl-smi">$HOME</span>/.venvs/kochet/bin:<span class="pl-smi">$PATH</span><span class="pl-pds">"</span></span></pre></div>
+<p><strong>2. Add the skills.</strong> The writer's instructions use Superpowers: run the line of your agent from <a href="#agents">Agents</a>.</p>
+<p><strong>3. Name your repository</strong> in <code>~/.config/kochet/engine.toml</code>:</p>
+<div class="highlight highlight-source-toml"><pre>[<span class="pl-en">repositories</span>.<span class="pl-en">app</span>]
+<span class="pl-smi">path</span> = <span class="pl-s"><span class="pl-pds">"</span>~/code/app<span class="pl-pds">"</span></span>
+<span class="pl-smi">tracker</span> = <span class="pl-s"><span class="pl-pds">"</span>github:you/app<span class="pl-pds">"</span></span>
+<span class="pl-smi">engine</span> = <span class="pl-s"><span class="pl-pds">"</span>new<span class="pl-pds">"</span></span>              <span class="pl-c"><span class="pl-c">#</span> hands the repository over to kochet</span>
+
+[<span class="pl-en">repositories</span>.<span class="pl-en">app</span>.<span class="pl-en">statuses</span>]
+<span class="pl-smi">queue</span> = <span class="pl-s"><span class="pl-pds">"</span>ready<span class="pl-pds">"</span></span>             <span class="pl-c"><span class="pl-c">#</span> the label status/ready puts an issue into the queue</span>
+<span class="pl-smi">taken</span> = <span class="pl-s"><span class="pl-pds">"</span>in-progress<span class="pl-pds">"</span></span>       <span class="pl-c"><span class="pl-c">#</span> the label status/in-progress says it is being worked on</span></pre></div>
+<p>Create the labels <code>status/ready</code> and <code>status/in-progress</code> in the repository. kochet waits for your CI on the branches it pushes (<code>feat/**</code>). If none runs there, add
+<code>checks_from = "command"</code> and <code>check = "pytest -q"</code>, or whatever checks your project, under <code>[repositories.app]</code>.</p>
+<p><strong>4. Start it</strong></p>
+<div class="highlight highlight-source-shell"><pre>kochet engine providers     <span class="pl-c"><span class="pl-c">#</span> which models are available now</span>
+kochet engine install       <span class="pl-c"><span class="pl-c">#</span> writes the systemd unit</span>
+systemctl --user daemon-reload <span class="pl-k">&amp;&amp;</span> systemctl --user <span class="pl-c1">enable</span> --now kochet-core.service
+kochet engine open          <span class="pl-c"><span class="pl-c">#</span> the page with your tasks</span></pre></div>
+<p>Put <code>status/ready</code> on a small issue. It shows up on the page with its current step, and stops there when it needs you. Nothing is
+merged without your yes unless you change that setting.</p>
+<div class="markdown-heading"><h2 class="heading-element">Agents</h2><a id="user-content-agents" class="anchor" aria-label="Permalink: Agents" href="#agents"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p>An agent works through its adapter. These have one today:</p>
+<table>
+<thead>
+<tr>
+<th>Agent</th>
+<th>Its skills</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://claude.com/claude-code" rel="nofollow">Claude Code</a></td>
+<td><code>claude plugin install superpowers@claude-plugins-official</code></td>
+</tr>
+<tr>
+<td><a href="https://openai.com/codex" rel="nofollow">Codex</a></td>
+<td><code>codex plugin add superpowers@openai-curated-remote</code></td>
+</tr>
+<tr>
+<td><a href="https://hermes-agent.nousresearch.com/docs" rel="nofollow">Hermes Agent</a></td>
+<td><code>hermes plugins install obra/superpowers</code></td>
+</tr>
+</tbody>
+</table>
+<div class="markdown-heading"><h2 class="heading-element">Documentation</h2><a id="user-content-documentation" class="anchor" aria-label="Permalink: Documentation" href="#documentation"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p><a href="docs/engine-settings.md">Settings</a> · <a href="docs/engine-operations.md">Operating</a> · <a href="docs/engine-trackers.md">Tracker plugins</a> ·
+<a href="docs/adapters/protocol.md">Agent adapters</a> · <a href="product/glossary.md">Glossary</a> · <a href="docs/brand/README.md">Brand</a></p>
+<div class="markdown-heading"><h2 class="heading-element">License</h2><a id="user-content-license" class="anchor" aria-label="Permalink: License" href="#license"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
+<p><a href="LICENSE">MIT</a></p></main><button id="sw">Показать день</button><script>const b=document.getElementById('sw');b.onclick=()=>b.textContent=document.body.classList.toggle('day')?'Показать ночь':'Показать день';if(location.hash==='#day')b.click()</script></body></html>

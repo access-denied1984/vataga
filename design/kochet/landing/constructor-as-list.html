@@ -1,0 +1,988 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kochet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#F1F5FF;--ink2:#D3DDF2;--win:#0F1728;--win2:#0B1220;--line:#1F2A42;--t:#EEF3FF;--t2:#B3C0DC;--go:#E4ECFC;--got:#0F1A30;--sel:#18233A;--gap:#050912;
+--add:#12302f;--addt:#8fdcb4;--del:#2d2233;--delt:#d5a6bb;--run:#86B6FF;--ok:#74CBA0;--amb:#F0A93B;--ambbg:#2c2721;--ambl:#5b4526;
+--kw:#9DBEFF;--str:#B9D8B0;--edge:rgba(214,226,255,.42);--sh:0 40px 90px rgba(3,7,18,.62),0 10px 26px rgba(3,7,18,.4);--sky:#0B1326}
+.day{--ink:#0F1A30;--ink2:#1B2A47;--win:#FBFCFE;--win2:#F2F5FA;--line:#DFE5EF;--t:#131C2E;--t2:#465474;--go:#0F1A30;--got:#F6F9FF;--sel:#EDF2FA;--gap:#D3DCEA;
+--add:#E2F4EA;--addt:#14603c;--del:#F5E8EE;--delt:#7f3f59;--run:#2563C4;--ok:#1C7A4C;--ambbg:#FDF0D8;--ambl:#F0CF95;
+--kw:#2450A8;--str:#2F6B3A;--edge:#fff;--sh:0 40px 80px rgba(28,58,92,.34),0 8px 22px rgba(28,58,92,.2);--sky:#4E9FEA}
+*{box-sizing:border-box;margin:0}
+body{background:var(--sky);color:var(--ink);font:400 15px/1.45 Onest,sans-serif;-webkit-font-smoothing:antialiased}
+.hero{position:relative;height:100vh;min-height:860px;overflow:hidden}
+#land{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+.copy{position:absolute;left:140px;top:0;width:760px}
+.mark{position:absolute;top:36px;left:0;font-weight:700;font-size:28px;line-height:32px;letter-spacing:-.03em}
+.mark i{display:inline-block;width:.18em;height:.18em;background:#D8392B;margin-left:.1em}
+h1{position:absolute;top:96px;left:0;font-weight:600;font-size:62px;line-height:66px;letter-spacing:-.038em;white-space:nowrap}
+.sub{position:absolute;top:244px;left:0;width:430px;font-size:18px;line-height:27px;color:var(--ink2)}
+.get{position:absolute;top:320px;left:0;display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 18px 0 15px;border-radius:9px;color:var(--got);text-decoration:none;font-weight:600;font-size:16px;background:var(--go)}
+.get:focus-visible,.ask button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.get svg{width:16px;height:16px}
+#bird{position:absolute;image-rendering:pixelated;z-index:4}
+#ground{position:absolute;z-index:3;height:26px;pointer-events:none;--w:255,196,146;--k:5,8,16;background:linear-gradient(rgba(var(--k),var(--a,.6)) 0 0) calc(50% - var(--c)*2.5) 0/calc(var(--c)*3) 2px no-repeat,linear-gradient(rgba(var(--k),var(--a,.6)) 0 0) calc(50% + var(--c)*2.5) 0/calc(var(--c)*3) 2px no-repeat}
+.day #ground{--w:255,214,130;--k:38,52,84;--a:.3}
+.win{position:absolute;z-index:2;left:140px;right:140px;top:450px;height:620px;background:var(--win);color:var(--t);border-radius:12px 12px 0 0;box-shadow:var(--sh);overflow:hidden;font-size:14px}
+.win:after{content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid var(--line);border-top-color:var(--edge);pointer-events:none}
+.m{font-family:"JetBrains Mono",monospace;font-size:13px;font-variant-ligatures:none;letter-spacing:-.01em}
+.d{color:var(--t2)}
+.bar{height:44px;display:flex;align-items:center;gap:18px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--win2)}
+.bar b{font-weight:600}.bar .r{margin-left:auto;display:flex;gap:18px}
+.body{display:grid;grid-template-columns:344px 1fr;height:calc(100% - 44px)}
+.list{border-right:1px solid var(--line);background:var(--win2)}
+.row{display:grid;grid-template-columns:18px 40px 1fr auto;column-gap:8px;align-items:center;padding:9px 16px 9px 16px;border-bottom:1px solid var(--line);line-height:20px}
+.row svg{width:16px;height:16px}
+.row .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.row .s{grid-column:3;color:var(--t2)}.row .tm{grid-column:4;grid-row:1;color:var(--t2)}
+.row.done .n{font-weight:400;color:var(--t2)}
+.row.me{background:var(--ambbg);border-color:var(--ambl)}
+.row.me .s{color:var(--t);font-weight:500}.row.me .tm{color:var(--t)}
+.row .ask{display:none}
+.hd{display:flex;align-items:center;gap:12px;height:56px;padding:0 20px}
+.hd h2{font-size:18px;font-weight:600;letter-spacing:-.012em}
+.hd .r{margin-left:auto;display:flex;gap:14px}
+.ask{display:flex;align-items:center;gap:14px}
+.ask b{font-weight:600;font-size:17px;letter-spacing:-.01em}
+.ask button{margin-left:auto;font:600 15px/1 Onest;color:#17130F;background:var(--amb);border:0;border-radius:8px;height:38px;padding:0 18px}
+.main>.ask{margin:0 20px 16px;padding:9px 9px 9px 16px;border-radius:10px;background:var(--ambbg);border:1px solid var(--ambl)}
+.cols{display:grid;grid-template-columns:1fr 274px;gap:16px;padding:0 20px}
+.diff{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.fh{display:flex;gap:12px;padding:7px 12px;background:var(--win2);border-bottom:1px solid var(--line);line-height:19px}
+.fh span:last-child{margin-left:auto}
+.g+.fh{border-top:1px solid var(--line)}
+.g{padding:4px 0}
+.l{display:grid;grid-template-columns:32px 32px 20px 1fr;line-height:20px;white-space:pre}
+.l>span:nth-child(-n+2){text-align:right;padding-right:8px;color:var(--t2)}
+.a{background:var(--add)}.x{background:var(--del)}.a>:nth-child(3),.p{color:var(--addt)}.x>:nth-child(3),.q{color:var(--delt)}
+.k{color:var(--kw)}.z{color:var(--str)}
+.say{display:grid;grid-template-columns:18px 1fr auto;column-gap:9px;line-height:20px;padding-bottom:13px}
+.say svg{width:16px;height:16px;margin-top:2px}.say b{font-weight:600}.say p{grid-column:2/4;margin-top:2px}
+.chk{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:5px}
+.chk div{display:grid;grid-template-columns:18px 1fr auto;column-gap:9px;align-items:center;line-height:21px}
+.chk svg{width:16px;height:16px}.chk .tm{text-align:right}
+@media(min-width:761px) and (max-width:1180px){
+.copy{left:40px;width:640px}.win{left:40px;right:40px;height:auto}.hero{height:auto;padding:1096px 0 0}.win{height:646px}
+.body{grid-template-columns:264px 1fr}.row{grid-template-columns:18px auto 1fr;padding:9px 12px}.row .tm{display:none}.row .n{grid-column:2/4;grid-row:1}.row>.m{grid-column:2;grid-row:2}.row .s{grid-column:3;grid-row:2;white-space:nowrap}.t2f{display:none}
+.cols{display:flex;flex-direction:column;gap:12px}.say{padding-bottom:8px}.chk{display:flex;justify-content:space-between;padding-top:9px}.chk div{display:flex;gap:6px}.chk .tm,.chk .c{display:none}.main{min-width:0}.main>.ask{margin-bottom:12px}
+}
+@media(min-width:761px) and (max-width:900px){h1{font-size:50px;line-height:56px;top:104px}.sub{top:232px;width:345px}.main>.ask .d,.row .far2{display:none}.body{grid-template-columns:236px 1fr}.l{grid-template-columns:26px 26px 16px 1fr;font-size:12px}.cols,.hd{padding:0 14px}.main>.ask{margin:0 14px 12px}}
+@media(max-width:760px){
+.copy{left:24px;width:492px}
+.mark{top:26px}
+h1{top:82px;font-size:51px;line-height:54px;letter-spacing:-.042em}
+.sub{top:203px;width:440px;font-size:17px;line-height:25px}
+.get{top:22px;left:auto;right:0;height:40px;font-size:16px}
+.hero{height:auto;min-height:100vh;padding:462px 10px 28px}
+.win{position:relative;left:0;right:0;top:0;height:auto;border-radius:12px;font-size:15px}
+.bar{height:38px;padding:0 14px}
+.body{display:flex;flex-direction:column;height:auto}
+.list{display:contents}
+.row{order:3;background:var(--win2)}.row.me{order:1}.main{order:2;border-bottom:12px solid var(--gap)}.row:last-child{border:0}
+.bar .r{gap:14px}
+.row{grid-template-columns:18px 40px 1fr auto auto;padding:7px 14px}
+.row .s{grid-column:4;grid-row:1}.row .tm{grid-column:5;min-width:46px;text-align:right}
+.row.me{padding:9px 14px 11px}
+.row.me>.s{grid-column:4/6}
+.row.me .ask{display:flex;grid-column:1/6;margin-top:8px}
+.row.me .n{font-weight:600}
+.row .ask b{font-size:21px}
+.row .ask button{height:44px;font-size:17px;padding:0 22px}
+.far2{display:none}
+.row.far .s{grid-column:4/6}
+.main>.ask,.hd,.t2f{display:none!important}
+.cols{display:block;padding:0}
+.diff{border:0;border-radius:0;border-bottom:1px solid var(--line)}
+.fh{padding:7px 14px}.l{line-height:19px}
+.talk{padding:10px 14px}
+.say{padding-bottom:9px;line-height:21px}
+.chk{display:flex;justify-content:space-between}
+.chk div{display:flex;gap:7px}.chk .tm,.chk .c{display:none}
+}
+/* ---------- below the first screen: the descent ---------- */
+:root{--hair:rgba(179,192,220,.2);--cap:#B3C0DC;--codebg:rgba(5,10,22,.42);--capln:rgba(179,192,220,.5);--off:#8392B4}
+.day{--hair:rgba(28,62,66,.2);--cap:#E6F3EE;--codebg:rgba(255,255,255,.5);--capln:rgba(230,243,238,.55);--off:#5E6F88}
+body{background:#070E1D}.day body{background:#1F5148}
+.hero{overflow-x:clip;overflow-y:visible;z-index:1}
+.win{border-radius:12px}
+.below{position:relative;color:var(--t);font-size:16px;line-height:25px;--pad:140px}
+.air{position:absolute;inset:0;overflow:hidden;pointer-events:none;background:var(--sky)}
+.air canvas{position:absolute;left:0;image-rendering:pixelated}
+#deep{top:0}#soil{bottom:0}
+.below>*:not(.air){position:relative}
+.wrap{padding:0 var(--pad)}
+.cap{padding-top:calc(var(--over,170px) + 18px);height:calc(var(--over,170px) + 286px);color:var(--cap);font-size:15px;line-height:22px;display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
+
+.foot a:hover{text-decoration-color:currentColor}
+.below :focus-visible{outline:2px solid currentColor;outline-offset:4px;border-radius:4px}
+.below h2{font-weight:600;font-size:46px;line-height:52px;letter-spacing:-.034em;text-wrap:balance}
+.lead{margin-top:16px;font-size:18px;line-height:28px;color:var(--t2);max-width:700px}
+section.s{padding-bottom:128px;scroll-margin-top:64px}
+
+/* panels: the same window as above */
+.panel{position:relative;background:var(--win);color:var(--t);border-radius:12px;box-shadow:var(--sh);overflow:clip}
+.panel:after{content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid var(--line);border-top-color:var(--edge);pointer-events:none;z-index:3}
+.panel .bar{font-size:15px;padding:0 20px}.panel .bar .cp{margin-left:auto}
+.cd{box-shadow:0 14px 34px rgba(3,7,18,.34)}.day .cd{box-shadow:0 14px 34px rgba(28,58,92,.16)}
+
+pre{overflow-x:auto;white-space:pre;scrollbar-width:thin}
+.below code{font-family:"JetBrains Mono",monospace;font-size:.88em;font-variant-ligatures:none;letter-spacing:-.01em}
+.below pre{font-size:13px;line-height:22px}.below pre code{font-size:13px}
+.ln{display:block}.nb{display:inline-block;max-width:100%;text-indent:0;vertical-align:top}.cm{color:var(--t2)}
+.cp{font:500 15px/22px Onest,sans-serif;color:var(--t);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-decoration-color:var(--off);text-underline-offset:4px;white-space:nowrap}
+.cp:hover{text-decoration-color:currentColor}
+
+
+/* access, install */
+
+
+
+
+
+
+.step{display:grid;grid-template-columns:308px minmax(0,1fr);column-gap:36px}
+.step>div:first-child{position:relative;z-index:1}.cap{z-index:2}
+.steps{margin-top:36px;display:grid;gap:32px}
+.step h3{font-weight:600;font-size:18px;line-height:26px;letter-spacing:-.012em}
+.step h3+p{margin-top:6px}
+.step p{color:var(--t2);font-size:15px;line-height:23px}
+.step .after{margin-top:14px;max-width:640px}
+.cd>div:not(.bar){position:relative;padding:14px 20px}
+.cd>div+div:not(.bar){border-top:1px solid var(--line)}.cd>.bar+div{border-top:0!important}
+.cd pre{margin-right:112px}.cd .bar+div pre{margin-right:0}
+.cd>div:not(.bar)>.cp{position:absolute;right:20px;top:14px}
+.foot{height:600px;display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:52px;color:#EEF3FF}
+.foot .mark2{font-weight:700;font-size:28px;line-height:32px;letter-spacing:-.03em}
+.mark2 i{display:inline-block;width:.18em;height:.18em;background:#D8392B;margin-left:.1em}
+.foot nav{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 28px;margin-top:22px;font-size:15px;--capln:rgba(230,243,238,.55)}
+.foot a{color:inherit;font-weight:500;text-decoration:underline;text-decoration-color:var(--capln);text-underline-offset:4px}
+.foot nav .tm8{margin-left:auto}
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:1180px){
+.below{--pad:40px}
+.below h2{font-size:38px;line-height:44px}section.s{padding-bottom:116px}.cap{height:calc(var(--over,0px) + 290px)}
+.step{grid-template-columns:212px minmax(0,1fr);column-gap:28px}
+}
+@media(min-width:860px) and (max-width:900px){.l{font-size:13px}}
+@media(max-width:760px){
+.below{--pad:24px}.cap{padding-top:calc(var(--over,0px) + 2px);height:calc(var(--over,0px) + 236px);flex-direction:column;gap:6px;justify-content:flex-start}
+.below h2{font-size:34px;line-height:39px}.lead{font-size:17px;line-height:26px;margin-top:12px}
+section.s{padding-bottom:96px}
+
+
+
+
+
+
+
+
+
+
+.step{display:block}.steps{margin-top:26px;gap:30px}.step>div+div{margin-top:13px}
+.cd{margin:0 -14px}.cd>div:not(.bar){padding:12px 14px}.cd pre{margin-right:0}.cd>div:not(.bar)>.cp{position:static;display:block;margin:6px 0 0 auto}
+.below pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.ln{padding-left:2ch;text-indent:-2ch}.ln.w{display:flex;flex-direction:column-reverse}.ln.w>*{display:block}.ln+.ln.w{margin-top:5px}
+.panel .bar{height:44px;padding:0 14px}
+.foot{height:560px;padding-bottom:34px}.foot nav .tm8{margin-left:0}
+}
+@media(min-width:521px) and (max-width:760px){.cd>div:not(.bar):not(:only-child):not(.bar+div){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px}.cd>div:not(.bar):not(:only-child)>.cp{margin:0!important}}
+@media(max-width:520px){
+.copy{width:calc(100% - 48px)}h1{font-size:clamp(30px,9.44vw,49px);line-height:1.08}.sub{width:auto;right:0;font-size:16px;line-height:24px;top:180px}
+.bar{white-space:nowrap}.bar .r span:nth-child(n+3){display:none}
+.row.me .n{overflow:hidden}.row .ask{gap:10px}.row .ask b{font-size:18px;white-space:nowrap}.row .ask button{white-space:nowrap;font-size:16px;padding:0 14px}
+.g{overflow-x:auto;scrollbar-width:none}.l{min-width:100%;width:max-content}.chk div:first-child .m{display:none}
+.below h2{font-size:31px;line-height:36px}
+}
+@media(prefers-reduced-motion:reduce){}
+#install{padding-bottom:0}.lk{color:inherit;font-weight:500;text-underline-offset:4px;text-decoration-thickness:1px}#install .lead{margin-top:24px}#install .panel{max-width:860px}
+@media(max-width:760px){}
+/* one place for the bird, the light and the land: measured from the right edge of the window, so a resize moves them with it */
+:root{--gut:clamp(40px,round(40px + (100vw - 900px)*.1852,1px),140px);--bx:calc(var(--gut) + clamp(44px,round(44px + (100vw - 900px)*.27,1px),190px))}
+.sky{position:absolute;inset:0;overflow:hidden}#land{inset:auto;top:0;width:auto;height:auto;max-width:none}
+#bird{right:var(--bx)}
+.ctl{position:absolute;z-index:5;top:30px;right:calc(var(--gut) - 12px);display:flex;align-items:center}
+.ctl button{display:grid;place-items:center;min-width:44px;height:44px;padding:0;font:500 16px/20px Onest,sans-serif;color:var(--ink);background:none;border:0;border-radius:9px;cursor:pointer;opacity:.86}
+.ctl button:hover{opacity:1}.ctl button:focus-visible{outline:2px solid var(--ink);outline-offset:-4px;opacity:1}
+.ctl svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+:root{color-scheme:dark}.day{color-scheme:light}
+@media(min-width:761px){.copy,.win{left:var(--gut)!important}.win{right:var(--gut)!important}.below{--pad:var(--gut)!important}}
+@media(max-width:760px){:root{--gut:24px;--bx:92px}.ctl{top:20px}.get{top:268px;right:auto;left:0}}
+@media(max-width:520px){.get{top:270px}.row.me>.s{grid-column:3/6;grid-row:2;justify-self:start}.row.me .n{grid-column:3/6}.row.me .ask{grid-row:3}.g .l{white-space:break-spaces;word-break:break-all;width:auto!important;min-width:0!important}.g{overflow-x:hidden!important}}
+@media(min-width:1181px) and (max-width:1300px){.cols{display:flex;flex-direction:column;gap:12px}.t2f{display:none}.say{padding-bottom:8px}.chk{display:flex;justify-content:space-between;padding-top:9px}.chk div{display:flex;gap:6px}.chk .tm,.chk .c{display:none}}
+@media(max-width:900px){.wb{display:none}}@media(min-width:761px) and (max-width:830px){.sub{width:290px!important;font-size:17px;line-height:25px}}
+.sun{display:none}:root:not(.day) .moon{display:block}.day .sun{display:block}.day .moon{display:none}
+/* ---------- controls: menus, buttons, marks ---------- */
+.ctl{gap:4px}.mn{position:relative;display:inline-flex}
+.menu{position:absolute;z-index:20;top:calc(100% + 4px);min-width:208px;padding:6px;background:var(--win);color:var(--t);border-radius:12px;box-shadow:0 18px 44px rgba(3,7,18,.36),0 0 0 1px var(--line);list-style:none}
+.ctl .menu{right:0}.bar .menu{left:-12px}
+.menu[hidden]{display:none}
+.menu [role=menuitemradio]{display:grid;grid-template-columns:1fr 16px;gap:16px;align-items:center;min-height:40px;padding:0 10px 0 12px;border-radius:7px;font-size:16px;line-height:22px;cursor:pointer;white-space:nowrap;outline:0;color:var(--t2)}
+.menu [aria-checked=true]{color:var(--t);font-weight:500}.menu [role=menuitemradio]:focus,.menu [role=menuitemradio]:hover{background:var(--sel);color:var(--t)}
+.menu [role=menuitemradio]:focus-visible{outline:2px solid var(--off);outline-offset:-2px}
+.menu svg{width:16px;height:16px;visibility:hidden}.menu [aria-checked=true] svg{visibility:visible}
+.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.below button{font-family:Onest,sans-serif;cursor:pointer}
+.btn{font-weight:600;font-size:16px;line-height:20px;height:44px;padding:0 20px;border:0;border-radius:9px;background:var(--go);color:var(--got);white-space:nowrap}
+.btn:hover{opacity:.92}.btn.amb{background:var(--amb);color:#17130F}
+.btn.two{background:none;color:var(--t);box-shadow:inset 0 0 0 1.5px var(--off)}
+.lkb{display:inline-flex;align-items:center;gap:6px;font-weight:500;font-size:15px;line-height:20px;color:var(--t2);background:none;border:0;padding:6px 0;white-space:nowrap}
+.lkb:hover{color:var(--t)}.lkb[disabled],.ib[disabled]{opacity:.35;cursor:default}
+.ib{display:grid;place-items:center;width:34px;height:34px;padding:0;color:var(--t2);background:none;border:0;border-radius:7px}
+.ib:hover:not([disabled]){color:var(--t);background:var(--sel)}
+.mb{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0;background:none;border:0;color:var(--t2);font-family:"JetBrains Mono",monospace!important;font-size:15px}.mb:hover{color:var(--t)}.mb .i{width:14px;height:14px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:2px;margin-left:-11px}
+.seg button,.pick2{display:inline-flex;align-items:center;gap:7px;font-weight:500;font-size:15px;line-height:20px;min-height:34px;padding:0 11px;color:var(--t2);background:none;border:0;border-radius:8px;white-space:nowrap}
+.seg button:hover{color:var(--t)}
+.seg button[aria-pressed=true]{color:var(--t);background:var(--sel);box-shadow:inset 0 0 0 1px var(--off)}
+.tg button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font-weight:500;font-size:16px;line-height:24px;min-height:40px;color:var(--t);background:none;border:0;padding:4px 0}
+.sw{position:relative;flex:none;width:36px;height:22px;border-radius:11px;box-shadow:inset 0 0 0 1.5px var(--off)}
+.sw:after{content:"";position:absolute;left:4px;top:4px;width:14px;height:14px;border-radius:50%;background:var(--off)}
+[aria-pressed=true]>.sw{background:var(--go);box-shadow:none}[aria-pressed=true]>.sw:after{background:var(--got);transform:translateX(14px)}
+.num{display:inline-flex;align-items:center;gap:4px;margin-left:-8px}.num output{min-width:30px;text-align:center;font-weight:600;font-size:16px}
+.below h3{font-weight:600;font-size:17px;line-height:26px;letter-spacing:-.012em}
+
+/* ---------- the constructor ---------- */
+.ed{margin-top:36px;overflow:visible!important}
+.ed .bar{border-radius:12px 12px 0 0;height:48px}.hist{margin-left:auto;display:flex;gap:22px}
+.tabs{display:flex;flex-wrap:wrap;gap:0 28px;padding:0 20px;background:var(--win2);border-bottom:1px solid var(--line)}
+.tabs button{position:relative;height:50px;padding:0;font-weight:500;font-size:16px;color:var(--t2);background:none;border:0;white-space:nowrap}
+.tabs button:hover{color:var(--t)}.tabs button[aria-pressed=true]{color:var(--t);font-weight:600}
+.tabs button[aria-pressed=true]:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--t)}
+.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,492px)}
+.way{display:flex;flex-direction:column;background:var(--win2);border-radius:0 0 0 12px;min-width:0}
+.line{position:relative;padding:12px 0 6px}
+#rail{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#rail .r{stroke:var(--t2);stroke-width:2}#rail .by{stroke:var(--off);stroke-width:1.5;stroke-dasharray:2 5}
+#rail .lp{stroke:var(--off);stroke-width:1.5}#rail .lp.on{stroke:var(--t);stroke-width:2}
+#rail .dt{fill:var(--t);stroke:var(--win2);stroke-width:4}#rail .ho{fill:var(--win2);stroke:var(--t);stroke-width:2}#rail .rt{fill:var(--off);stroke:var(--win2);stroke-width:3}
+#rail .am{fill:var(--amb);stroke:var(--ambbg);stroke-width:4}#rail .tip{fill:var(--off);stroke:none}#rail .tip.on{fill:var(--t)}
+#path{list-style:none;padding:0}
+.stp{position:relative}
+.pk{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:center;width:100%;min-height:60px;padding:7px 58px 7px var(--x);text-align:left;color:var(--t);background:none;border:0;font-size:15px;line-height:21px}
+.pk .nm{display:block;font-weight:600;font-size:17px;line-height:23px;letter-spacing:-.012em}.pk .sb{display:block;color:var(--t2)}
+.pk .mt{color:var(--t2);white-space:nowrap;display:flex;align-items:center;gap:7px}.pk .mt svg{width:16px;height:16px}
+.k-ret .pk{min-height:42px}.k-ret .nm{display:inline;font-weight:500;font-size:15px;color:var(--t2)}.k-ret .sb{display:inline}
+.k-ask .pk{background:var(--ambbg)}.k-ask .sb{color:var(--t)}
+.pk:hover{background:color-mix(in srgb,var(--sel) 55%,transparent)}.k-ask .pk:hover{background:var(--ambbg)}
+.sel>.pk{background:var(--win)!important;box-shadow:inset 0 1px var(--line),inset 0 -1px var(--line)}.sel.k-ask>.pk{background:var(--ambbg)!important;box-shadow:inset 0 1px var(--ambl),inset 0 -1px var(--ambl)}
+.sel.k-ret .nm,.sel.k-ret .sb{color:var(--t)}
+.below .pk:focus-visible{outline-offset:-3px}
+.grip{position:absolute;right:10px;top:0;display:grid;place-items:center;width:40px;height:100%;max-height:60px;color:var(--off);cursor:grab;touch-action:none}.grip svg{width:16px;height:16px;fill:currentColor}
+.k-ret .grip{max-height:42px}.stp:hover .grip{color:var(--t)}
+.plus{position:absolute;z-index:4;left:calc(var(--x) - 34px);bottom:-12px;width:24px;height:24px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:var(--go);color:var(--got);opacity:0}
+.plus:hover,.plus:focus-visible{opacity:1}.plus svg{width:14px;height:14px;stroke-width:2}
+.drag{cursor:grabbing;user-select:none}.drag .stp{transition:transform .14s}.drag .plus,.drag .insp,.drag .pal{display:none}
+.drag .up{z-index:5;transition:none}.drag .up .pk{background:var(--sel)!important;box-shadow:0 10px 26px rgba(3,7,18,.3)}.drag #rail{z-index:6}
+.pal{position:relative;z-index:3;background:var(--win);border:solid var(--line);border-width:1px 0;padding:14px 20px 16px var(--x)}
+.pal p{font-weight:600}.pal div{display:flex;flex-wrap:wrap;gap:0 20px;margin-top:4px}
+.pal button{font-weight:500;font-size:16px;line-height:22px;min-height:36px;padding:0;color:var(--t);background:none;border:0;text-decoration:underline;text-decoration-color:var(--off);text-underline-offset:5px;white-space:nowrap}.pal button:hover{text-decoration-color:currentColor}
+.pal div+div{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
+.pal .lkb{text-decoration:none;color:var(--t2);font-size:15px;margin-left:auto}
+.end{padding-left:var(--x)}.end .lkb{color:var(--t);min-height:44px}
+.tch{display:none}.fst{margin-top:12px;color:var(--t2)}.keys{margin-top:auto;padding:10px 20px 14px var(--x);color:var(--t2);font-size:15px}
+kbd{font:500 13px/18px "JetBrains Mono",monospace;padding:1px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--off)}
+.go{position:sticky;bottom:0;z-index:7;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 20px;background:var(--win2);border-top:1px solid var(--line);border-radius:0 0 0 12px}
+.go p{font-weight:500;font-size:16px;line-height:22px;text-wrap:balance}.go .m{margin-right:6px;font-size:15px}
+.side{border-left:1px solid var(--line);min-width:0}
+.side .insp,.side .jr{position:sticky;top:0}
+.insp{padding:18px 24px 22px;position:relative;z-index:3;background:var(--win);border-radius:0 0 12px 0}
+.ih{display:flex;align-items:center;gap:2px;margin-bottom:10px}
+.ih input,.ih b{flex:1;min-width:0;font:600 20px/28px Onest,sans-serif;letter-spacing:-.015em;color:var(--t)}
+.ih input{background:none;border:0;border-bottom:1.5px solid transparent;padding:2px 0;border-radius:0}.ih input:hover{border-color:var(--line)}.ih input:focus{border-color:var(--off);outline:0}
+.f{display:grid;grid-template-columns:112px minmax(0,1fr);column-gap:16px;padding:9px 0;border-top:1px solid var(--line);align-items:start}
+.f>span:first-child,.f>label{color:var(--t2);font-size:15px;line-height:20px;padding-top:7px}
+.f p,.nt{color:var(--t2);font-size:15px;line-height:22px;padding:6px 0}
+.tx{display:block;width:100%;font:400 16px/24px Onest,sans-serif;color:var(--t);background:var(--win2);border:0;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line);padding:8px 12px;resize:vertical;field-sizing:content;min-height:40px}
+.tx:hover{box-shadow:inset 0 0 0 1px var(--off)}.below .tx:focus{outline:2px solid var(--off);outline-offset:0;border-radius:8px}
+.tx.mono{font:400 15px/22px "JetBrains Mono",monospace}
+.md{list-style:none;padding:0}.md li{display:flex;align-items:center;min-height:34px;gap:8px;font-size:15px}.md li b{font-weight:500;font-size:16px}.md li .d{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md .o{width:14px;color:var(--t2)}.md .off{color:var(--t2)}.md .ib{width:32px;height:32px}
+.after{display:flex;flex-wrap:wrap;gap:4px 22px;border-top:1px solid var(--line);padding-top:10px}.after .lkb{color:var(--t)}
+/* the run */
+.jr{padding:18px 0 20px;background:var(--win);border-radius:0 0 12px 0}
+.jh{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:0 24px 8px}.jh b{font-weight:600;font-size:20px;line-height:28px;letter-spacing:-.015em}
+.ev{list-style:none;padding:0}.ev li{display:grid;grid-template-columns:44px 16px minmax(0,1fr);column-gap:10px;padding:3px 24px;font-size:15px;line-height:22px}
+.ev time{color:var(--t2);line-height:22px}.ev svg{width:16px;height:16px;margin-top:3px}.ev b{font-weight:600}.ev i{font-style:normal;color:var(--t2)}
+.ev .y{background:var(--ambbg);box-shadow:inset 0 1px var(--ambl),inset 0 -1px var(--ambl);margin:6px 0;padding-top:10px;padding-bottom:12px}.ev .y div{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.res{margin:12px 24px 0;padding-top:14px;border-top:1px solid var(--line)}.res b{display:block;font-weight:600;font-size:18px;line-height:26px;letter-spacing:-.012em}.res p{margin-top:4px;color:var(--t2);font-size:16px;line-height:24px}.res p.w{color:var(--t)}
+
+/* ---------- roles ---------- */
+.rl{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:64px;align-items:start}
+.names{list-style:none;padding:0;margin-top:26px}
+.names button{display:flex;align-items:baseline;gap:12px;width:100%;padding:8px 0;font-weight:500;font-size:20px;line-height:28px;letter-spacing:-.015em;text-align:left;color:var(--t2);background:none;border:0;border-bottom:1px solid var(--hair)}
+.names span{margin-left:auto;font-weight:400;font-size:15px;letter-spacing:0}.names button:hover,.names [aria-pressed=true]{color:var(--t)}.names [aria-pressed=true]{font-weight:600;border-color:currentColor}
+.sheet{padding:26px 30px 24px;margin-top:6px}
+.sheet .ih{margin-bottom:12px}.sheet .ih input{font-size:24px;line-height:32px}
+.sheet .tx{font-size:18px;line-height:28px;padding:14px 16px}
+.facts{margin-top:14px;font-size:16px;line-height:25px;color:var(--t2)}
+.last{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);line-height:24px}.lk1{display:block;color:var(--t2);font-size:15px}.lk1 .m{margin-left:6px;font-size:15px;overflow-wrap:anywhere}
+.sheet .bt{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;margin-top:20px}
+
+/* ---------- subscriptions ---------- */
+.lim{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;margin-top:34px;align-items:start}
+.laws{list-style:none;padding:0}.laws button{display:grid;grid-template-columns:36px minmax(0,1fr);gap:18px;width:100%;padding:18px 0;text-align:left;background:none;border:0;border-top:1px solid var(--hair);color:var(--t);font-weight:400;font-size:20px;line-height:28px;letter-spacing:-.012em}
+.laws li:last-child button{border-bottom:1px solid var(--hair)}.laws .sw{margin-top:3px}.laws b{display:block;font-weight:600}.laws [aria-pressed=false] span{color:var(--t2)}
+.laws em{font-style:normal;color:var(--t2);font-size:15px;line-height:22px;display:block;letter-spacing:0}
+.now{padding:18px 24px 12px;background:var(--win2);border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:4px 16px}.now label{font-weight:500}.now output{font-size:16px}
+.now input{grid-column:1/3}.now .tg{grid-column:1/3;display:flex;gap:4px 28px;flex-wrap:wrap}.now .tg button{width:auto}
+input[type=range]{appearance:none;-webkit-appearance:none;width:100%;height:32px;background:none;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--t) var(--v,50%),var(--off) var(--v,50%))}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--t) var(--v,50%),var(--off) var(--v,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;border-radius:50%;background:var(--go);border:3px solid var(--win2);box-shadow:0 0 0 1.5px var(--t)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--go);border:3px solid var(--win2);box-shadow:0 0 0 1.5px var(--t)}
+.sr{list-style:none;padding:6px 0}.sr li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:12px;align-items:center;padding:9px 24px;line-height:22px}
+.sr svg{width:16px;height:16px}.sr b{font-weight:500}.sr .d{font-size:15px}.sr .mtr{grid-column:2/4;height:3px;border-radius:2px;margin-top:7px;background:linear-gradient(90deg,var(--t2) var(--v),var(--line) var(--v))}
+.sr .it{background:var(--sel)}.sr .it b{font-weight:600}.sr .it .mtr{background:linear-gradient(90deg,var(--run) var(--v),var(--off) var(--v))}
+.who{padding:14px 24px 18px;border-top:1px solid var(--line);font-size:16px;line-height:24px;min-height:81px}.who b{font-weight:600}
+
+/* ---------- machines ---------- */
+.mx{margin-top:34px}.below table{border-collapse:collapse;width:100%}.mx table{table-layout:fixed}
+.mx th,.mx td{text-align:left;font-weight:400;border-bottom:1px solid var(--line);padding:0 20px;height:48px}.mx th:first-child{width:25%}
+.mx thead th{background:var(--win2);padding:16px 20px 12px;vertical-align:top}.mx thead b{display:block;font:500 16px/24px "JetBrains Mono",monospace;color:var(--t)}.mx thead span{display:block;color:var(--t2);font-size:15px;line-height:22px}
+.mx tbody th{font-weight:500}.mx tbody th.m{font-size:15px}.mx .gr th{padding-top:16px;height:auto;color:var(--t2);font-size:15px;border:0;font-weight:400}
+.mx td{padding:0 8px}.ck{display:flex;align-items:center;width:100%;height:47px;padding:0 12px;background:none;border:0;border-radius:6px}.ck i{display:grid;place-items:center;width:22px;height:22px;border-radius:6px;box-shadow:inset 0 0 0 1.5px var(--off)}.ck:hover i{box-shadow:inset 0 0 0 1.5px var(--t)}
+.ck svg{width:16px;height:16px;visibility:hidden;stroke:var(--got);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.ck[aria-pressed=true] i{background:var(--go);box-shadow:none}.ck[aria-pressed=true] svg{visibility:visible}
+.mx .zz{color:var(--t2)}.mx .zz .ck{opacity:.45}
+.mx .nw td,.mx .nw th{height:86px;vertical-align:top;padding-top:14px;border:0;background:var(--sel)}.mx .nw td{padding-left:20px;font-size:15px;line-height:23px}.nw .m{font-size:15px}.nw p+p{margin-top:2px}
+.say2{padding:13px 20px 15px;border-top:1px solid var(--line);min-height:54px}
+
+/* ---------- control ---------- */
+.ct{display:grid;grid-template-columns:372px minmax(0,1fr);gap:84px;align-items:center}
+.ph{background:var(--win);border-radius:38px;box-shadow:var(--sh),inset 0 0 0 1px var(--line),0 0 0 7px var(--win2),0 0 0 8px var(--off);padding:16px 20px 24px;min-height:600px;display:flex;flex-direction:column;margin-left:8px}
+.ph .tm{display:flex;justify-content:space-between;padding:0 10px 18px;font-weight:600;font-size:15px}
+.ph h4{font-weight:600;font-size:21px;line-height:28px;letter-spacing:-.018em;margin-top:4px}.ph .qq{background:var(--ambbg);box-shadow:inset 0 0 0 1px var(--ambl);border-radius:16px;padding:16px}
+.ph .qq p{color:var(--t);font-size:15px;line-height:22px}.ph .qq p+p{margin-top:6px}.ph .qq div{display:grid;gap:8px;margin-top:14px}.ph .qq .btn{width:100%;height:46px}
+.ph .qq .btn.two{box-shadow:inset 0 0 0 1.5px var(--amb)}
+.ph .dn{border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);padding:16px}.ph .dn p{color:var(--t2);font-size:15px;line-height:22px}
+.ph .mo{padding:20px 4px 4px;color:var(--t2);font-size:15px}.ph ul{list-style:none;padding:0 4px}.ph li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 10px;padding:9px 0;border-top:1px solid var(--line);font-size:15px;line-height:21px}.ph li svg{width:16px;height:16px;margin-top:3px}.ph li b{font-weight:500;font-size:16px}.ph li span{grid-column:2;color:var(--t2)}
+.ct2 h3{margin-top:26px}.ct2 .tg{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;margin-top:4px;max-width:560px}
+.hrs{max-width:560px;margin-top:4px}.hrs>div:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:4px 26px}.hrs .num output{min-width:52px}.hrs label,.hrs .hl{display:flex;align-items:center;gap:14px}
+.day24{position:relative;height:4px;border-radius:2px;background:var(--hair);margin-top:14px}.day24 i{position:absolute;top:0;bottom:0;background:var(--t);border-radius:2px}
+.tk{display:flex;justify-content:space-between;color:var(--t2);font-size:15px;margin-top:6px}
+.own{margin-top:28px!important}.ct2 .own{font-size:16px;line-height:25px}
+.rep{margin-top:72px}.reph{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 24px;padding-bottom:12px}
+.rep td,.rep th{border-top:1px solid var(--hair);height:52px;text-align:left;font-weight:500;padding:0}.rep tr:last-child>*{border-bottom:1px solid var(--hair)}.rep th{width:300px}.rep .n{width:64px;font-weight:600;font-size:17px}.rep .o{width:150px;text-align:right;color:var(--t2);font-weight:400;font-size:15px}
+.rep .mtr{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--t) var(--v),var(--hair) var(--v))}
+.rep .wy{margin-top:14px;color:var(--t2)}
+
+@media(max-width:1180px){
+.desk{grid-template-columns:minmax(0,1fr) minmax(0,416px)}.insp{padding:16px 18px 20px}.f{grid-template-columns:92px minmax(0,1fr);column-gap:12px}.pk .mt .m{display:none}.ev li{padding-left:18px;padding-right:18px}.jh{padding:0 18px 8px}.res{margin:12px 18px 0}
+.rl{gap:36px}.lim{gap:32px}.laws button{font-size:18px;line-height:26px}.ct{gap:48px;grid-template-columns:340px minmax(0,1fr)}.ct2 .tg{grid-template-columns:1fr}.rep th{width:220px}
+}
+@media(max-width:900px){.lim{grid-template-columns:minmax(0,1fr);gap:28px}.desk{grid-template-columns:minmax(0,1fr) minmax(0,392px)}.keys .kb{display:block}}
+@media(hover:none){.plus{display:none}}
+@media(max-width:760px){
+h1{font-size:clamp(28px,8.5vw,45px)!important;line-height:1.12!important}
+.menu [role=menuitemradio],.ib,.md .ib,.seg button,.lkb,.pal button,.mb,.tg button{min-height:44px}.ib,.md .ib{width:44px}
+.ed{margin:24px -14px 0}.ed .bar{height:52px;padding:0 14px;gap:12px}.hist{gap:16px}.bar>b{display:none}
+.tabs{padding:0 14px;gap:0 22px}.tabs button{height:46px}
+.desk{display:block}.way{border-radius:0 0 12px 12px}.go{padding:12px 14px;border-radius:0 0 12px 12px}
+.pk{padding-right:52px;column-gap:8px}.grip{right:2px;width:48px}.plus,.keys .kb{display:none}.keys .tch{display:inline}.seg{margin-left:0}.ct2 .tg{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.side{border:0;border-top:12px solid var(--gap)}.side:empty{display:none}.side .jr{position:static;border-radius:0 0 12px 12px}.jh,.ev li{padding-left:14px;padding-right:14px}.res{margin:12px 14px 0}
+.stp .insp{padding:12px 14px 16px;border-bottom:1px solid var(--line);border-radius:0}.sel>.pk{box-shadow:inset 0 1px var(--line)}
+.f{display:block;padding:10px 0}.f>span:first-child,.f>label{display:block;padding:0 0 4px}.md li{min-height:44px}
+.pal{padding:12px 14px 12px}.pal div{gap:0 22px}.tch{display:none}.fst{margin-top:12px;color:var(--t2)}.keys{padding:4px 14px 14px var(--x)}
+.rl,.ct{display:block}.names{margin-top:16px}.names button{font-size:18px;padding:9px 0}.sheet{margin:24px -14px 0;padding:18px 18px 20px}.sheet .tx{font-size:17px;line-height:26px}
+.lim{margin-top:22px}.laws button{padding:14px 0;gap:14px}.src{margin:0 -14px}.now,.sr li,.who{padding-left:16px;padding-right:16px}
+.mx{margin:24px -14px 0}.mx th,.mx thead th{padding-left:8px;padding-right:4px}.mx th:first-child{width:29%;padding-left:14px}.mx td{padding:0}.ck{padding:0 8px}.mx .nw td{padding-left:8px;padding-right:4px}.mx thead span{line-height:20px}.mx tbody th{font-size:15px}.say2{padding:13px 14px 15px}.mx .lkb{white-space:normal;text-align:left}.mx tbody th.m{letter-spacing:-.04em}
+.ph{max-width:372px;margin:0 auto 44px;min-height:0}.ct{display:flex;flex-direction:column-reverse;align-items:stretch;gap:36px}.ph{width:100%;margin-bottom:0}
+.rep{margin-top:48px}.rep table,.rep tbody{display:block}.rep tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:14px;align-items:baseline;border-top:1px solid var(--hair);padding:11px 0 13px}.rep th,.rep td{display:block;border:0!important;height:auto;width:auto!important}.rep .bx{grid-column:1/4;grid-row:2;margin-top:8px}
+}
+@media(prefers-reduced-motion:reduce){.drag .stp{transition:none}}
+.sel>.pk{width:calc(100% + 1px);z-index:1;position:relative}.sel>.grip{z-index:2}
+@media(max-width:760px){.sel>.pk{width:100%}}
+.below .m,.below .ev time,.below pre,.below pre code,.below kbd{font-size:15px}.below pre{line-height:25px}.ev li{grid-template-columns:48px 16px minmax(0,1fr)}.ev .y .btn{height:44px}
+.sr b{white-space:nowrap}.sr .d{text-align:right}
+@media(max-width:900px){.f{display:block;padding:10px 0}.f>span:first-child,.f>label{display:block;padding:0 0 4px}}
+@media(max-width:760px){.k-ret .pk{min-height:46px}.k-ret .grip{max-height:46px}}
+@media(max-width:520px){.sr li{grid-template-columns:16px minmax(0,1fr)}.sr .d{grid-column:2;text-align:left}.sr .mtr{grid-column:2}}
+@media(min-width:761px) and (max-width:900px){.get{top:334px}.sub{width:350px!important}}
+@media(max-width:760px){h1{font-size:min(calc((100vw - 48px)/13.35),44px)!important;line-height:1.2!important;letter-spacing:-.045em!important;font-weight:700}.sub{top:calc(82px + (100vw - 48px)/13.35*2.4 + 12px)}.get{top:calc(82px + (100vw - 48px)/13.35*2.4 + 104px)}}
+@media(max-width:520px){.below h2{font-size:27px;line-height:32px;letter-spacing:-.03em}.sub{width:auto}}
+.drag .up.k-ask .pk{background:var(--ambbg)!important}
+.ph .qq h4+p{margin-top:6px}.ed.panel:after{z-index:8}
+.line{overflow-anchor:none}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="ok" viewBox="0 0 16 16"><path d="M3.2 8.6l3 3 6.6-7" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="run" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="var(--run)" stroke-opacity=".28" stroke-width="1.8"/><path d="M8 2.4a5.6 5.6 0 0 1 5.6 5.6" fill="none" stroke="var(--run)" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="me" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="var(--amb)"/><path d="M6 5.6v4.8M10 5.6v4.8" stroke="#17130F" stroke-width="1.8"/></symbol>
+<symbol id="q" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="var(--t2)" stroke-width="1.6" stroke-dasharray="2 2.4"/></symbol>
+<symbol id="say" viewBox="0 0 16 16"><path d="M2.5 3.2h11v7.4H7.4L4.4 13v-2.4H2.5z" fill="none" stroke="var(--t2)" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+</defs></svg>
+<section class="hero">
+<div class="sky"><canvas id="land"></canvas></div>
+<div class="ctl"><span class="mn"><button id="lang" type="button" aria-label="Язык"></button></span><span class="mn"><button id="theme" type="button" aria-label="Тема"><svg viewBox="0 0 20 20" aria-hidden="true"><g class="sun"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2M10 16.200v2M1.8 10h2M16.200 10h2M4.200 4.200l1.400 1.400M14.400 14.400l1.400 1.400M4.200 15.800l1.400-1.400M14.400 5.600l1.400-1.400"/></g><path class="moon" d="M16.600 12.100A7.200 7.200 0 0 1 7.900 3.400a7.200 7.200 0 1 0 8.700 8.700z"/></svg></button></span></div>
+<div class="copy"><div class="mark">kochet<i></i></div>
+<h1>Workflow – это конструктор.<br>Собираешь его ты.</h1>
+<p class="sub">Роли, шаги и правила задаёшь ты. kochet ведёт по ним задачи на всех твоих машинах.</p>
+<a class="get" href="#install"><svg viewBox="0 0 16 16"><path d="M8 2v8M4.6 7L8 10.4 11.4 7M2.6 13.6h10.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Установить</a></div>
+<canvas id="bird" role="img" aria-label="Кочет на посту"></canvas>
+<div id="ground" aria-hidden="true"></div>
+<div class="win">
+<div class="bar"><b>Задачи</b><span class="d m">billing-api</span><span class="r d"><span>1 ждёт</span><span>3 в работе</span><span>1 в очереди</span><span>2 слито</span></span></div>
+<div class="body">
+<div class="list">
+<div class="row me"><svg><use href="#me"/></svg><span class="m">#128</span><span class="n">Экспорт отчёта в CSV</span><span class="s">Ждёт тебя 4 мин</span><div class="ask"><b>Нужен ты: сливаем?</b><button>Да, сливать</button></div></div>
+<div class="row"><svg><use href="#run"/></svg><span class="m d">#131</span><span class="n">Вход по ссылке из письма</span><span class="s">Автор<span class="far2"> пишет код</span></span><span class="tm m">7 мин</span></div>
+<div class="row"><svg><use href="#run"/></svg><span class="m d">#130</span><span class="n">Поиск по архиву</span><span class="s">Ревьюер<span class="far2"> проверяет код</span></span><span class="tm m">2 мин</span></div>
+<div class="row"><svg><use href="#run"/></svg><span class="m d">#129</span><span class="n">Лимит попыток входа</span><span class="s">CI<span class="far2">, проверки 2 из 4</span></span><span class="tm m">51 с</span></div>
+<div class="row far"><svg><use href="#q"/></svg><span class="m d">#132</span><span class="n">Повтор упавших вебхуков</span><span class="s">В очереди</span></div>
+<div class="row far done"><svg><use href="#ok"/></svg><span class="m d">#127</span><span class="n">Часовой пояс в счетах</span><span class="s">Слито за 18 мин</span></div>
+<div class="row far done"><svg><use href="#ok"/></svg><span class="m d">#126</span><span class="n">Округление НДС</span><span class="s">Слито за 11 мин</span></div>
+</div>
+<div class="main">
+<div class="hd"><span class="m d">#128</span><h2>Экспорт отчёта в CSV</h2><span class="r m"><span class="d">2 файла</span><span><span class="p">+11</span> <span class="q">−1</span></span></span></div>
+<div class="ask"><b>Нужен ты: сливаем?</b><span class="d">Ревью и проверки пройдены</span><button>Да, сливать</button></div>
+<div class="cols">
+<div class="diff m">
+<div class="fh"><span>src/reports/export.ts</span><span><span class="p">+5</span> <span class="q">−1</span></span></div>
+<div class="g"><div class="l"><span>12</span><span>12</span><span></span><span><span class="k">export async function</span> exportReport(id: <span class="k">string</span>) {</span></div>
+<div class="l"><span>13</span><span>13</span><span></span><span>  <span class="k">const</span> rows = <span class="k">await</span> loadRows(id)</span></div>
+<div class="l x"><span>14</span><span></span><span>−</span><span>  <span class="k">return</span> JSON.stringify(rows)</span></div>
+<div class="l a"><span></span><span>14</span><span>+</span><span>  <span class="k">const</span> cell = (v: <span class="k">unknown</span>) =></span></div>
+<div class="l a"><span></span><span>15</span><span>+</span><span>    <span class="z">`"</span>${String(v ?? <span class="z">""</span>).replaceAll(<span class="z">'"'</span>, <span class="z">'""'</span>)}<span class="z">"`</span></span></div>
+<div class="l a"><span></span><span>16</span><span>+</span><span>  <span class="k">const</span> lines = rows.map(r =></span></div>
+<div class="l a"><span></span><span>17</span><span>+</span><span>    Object.values(r).map(cell).join(<span class="z">";"</span>))</span></div>
+<div class="l a"><span></span><span>18</span><span>+</span><span>  <span class="k">return</span> <span class="z">"\uFEFF"</span> + lines.join(<span class="z">"\r\n"</span>)</span></div>
+<div class="l"><span>15</span><span>19</span><span></span><span>}</span></div></div>
+<div class="fh t2f"><span>src/reports/export.test.ts</span><span><span class="p">+6</span> <span class="q">−0</span></span></div>
+<div class="g t2f"><div class="l"><span>8</span><span>8</span><span></span><span>})</span></div>
+<div class="l a"><span></span><span>9</span><span>+</span><span></span></div>
+<div class="l a"><span></span><span>10</span><span>+</span><span>test(<span class="z">"кавычки в названии"</span>, <span class="k">async</span> () => {</span></div>
+<div class="l a"><span></span><span>11</span><span>+</span><span>  seed([{ name: <span class="z">'ООО "Лён"'</span> }])</span></div>
+<div class="l a"><span></span><span>12</span><span>+</span><span>  <span class="k">const</span> csv = <span class="k">await</span> exportReport(<span class="z">"r1"</span>)</span></div>
+<div class="l a"><span></span><span>13</span><span>+</span><span>  expect(csv).toContain(<span class="z">'"ООО ""Лён"""'</span>)</span></div>
+<div class="l a"><span></span><span>14</span><span>+</span><span>})</span></div></div>
+</div>
+<div class="talk">
+<div class="say"><svg><use href="#say"/></svg><b>Ревьюер</b><p>Строка 15: кавычки ломают столбцы, их надо удваивать.</p></div>
+<div class="say"><svg><use href="#ok"/></svg><b>Автор исправил</b><p>Удвоил кавычки, добавил тест. <span class="m d">4e1c9a2</span></p></div>
+<div class="chk">
+<div><svg><use href="#ok"/></svg><span>Тесты</span><span class="m">214 из 214</span></div>
+<div><svg><use href="#ok"/></svg><span>Типы</span><span class="m c">0 ошибок</span></div>
+<div><svg><use href="#ok"/></svg><span>Линтер</span><span class="m c">0 ошибок</span></div>
+<div><svg><use href="#ok"/></svg><span>Сборка</span><span class="m c">готова</span></div>
+</div></div>
+</div></div></div></div>
+</section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.6" fill="var(--t2)"/></symbol><symbol id="back" viewBox="0 0 16 16"><path d="M6.200 3.200L3 6.400l3.200 3.200M3.400 6.400h6.400a3 3 0 0 1 0 6H7.400" fill="none" stroke="var(--t2)" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"/></symbol></svg>
+<main class="below">
+<div class="air" aria-hidden="true"><canvas id="deep"></canvas><canvas id="soil"></canvas></div>
+<div class="cap wrap" aria-hidden="true"></div>
+
+<section class="s wrap" id="process">
+<h2>Собери процесс под проект</h2>
+<p class="lead">Начни с готового: добавь шаг, перетащи, поменяй роль. Потом запусти на нём задачу и посмотри, что выйдет.</p>
+<div class="panel ed" id="ed">
+<div class="bar"><b>Процесс</b><span class="mn"><button class="mb m" id="proj" type="button"></button></span><span class="hist"><button class="lkb" id="undo" type="button">Отменить</button><button class="lkb" id="reset" type="button">Вернуть готовый</button></span></div>
+<div class="tabs" id="tabs" role="group" aria-label="Готовые процессы"></div>
+<div class="desk">
+<div class="way"><div class="line" id="line"><svg id="rail" aria-hidden="true"></svg><ol id="path" aria-label="Шаги процесса"></ol></div>
+<p class="keys"><span class="kb">Шаг можно перетащить или сдвинуть: <kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span><span class="tch">Чтобы сдвинуть шаг, потяни за точки справа.</span></p>
+<div class="go"><p><span class="m d">#124</span> <span id="title"></span></p><button class="btn" id="runb" type="button">Запустить</button></div></div>
+<div class="side" id="side"></div>
+</div></div>
+</section>
+
+<section class="s wrap" id="roles">
+<div class="rl"><div class="rl1"><h2>Роли пишешь ты</h2>
+<p class="lead">Поправь готовую под свой проект или заведи новую. Роль одна на все процессы: изменил здесь, изменилась везде.</p>
+<ul class="names" id="names"></ul></div>
+<div class="panel sheet" id="sheet"></div></div>
+</section>
+
+<section class="s wrap" id="limits">
+<h2>Подписки тратятся по твоим правилам</h2>
+<p class="lead">Подписки, ключи API и локальные модели работают вместе. Кончилась одна, задачу берёт следующая.</p>
+<div class="lim"><div><ol class="laws" id="laws"></ol><p class="fst">Если подходят несколько, работает верхнее.</p></div><div class="panel src" id="src">
+<div class="now"><label for="week">Команда потратила за неделю</label><output class="m" id="weekv" for="week"></output><input type="range" id="week" min="0" max="100" step="1" value="64"><div class="tg" id="now"></div></div>
+<ul class="sr" id="sr"></ul><p class="who" id="who" role="status"></p></div></div>
+</section>
+
+<section class="s wrap" id="machines">
+<h2>Работают все твои машины</h2>
+<p class="lead">Одна раздаёт задачи, остальные берут. Отметь, кому какой проект и какая роль, или усыпи одну и посмотри, куда уйдёт её задача.</p>
+<div class="panel mx"><table id="mx"></table><p class="say2" id="mxs" role="status"></p></div>
+</section>
+
+<section class="s wrap" id="control">
+<div class="ct"><div class="ph" id="ph"></div>
+<div class="ct2"><h2>Последнее слово за тобой</h2>
+<p class="lead">Реши, что ждёт твоего «да» и когда тебе можно писать. На вопрос ответишь с телефона одним касанием.</p>
+<h3 id="yesh">Ждёт моего «да»</h3><div class="tg" id="yes" role="group" aria-labelledby="yesh"></div>
+<h3>Писать мне можно</h3><div class="hrs" id="hrs"></div>
+<p class="lead own">Агенты работают на твоих машинах с твоими правами: читают файлы, меняют их, запускают команды. По умолчанию без твоего «да» ничего не сливается.</p></div></div>
+<div class="rep"><div class="reph"><h3>Чью работу ревью возвращает чаще</h3><div class="seg" id="repk" role="group" aria-label="Разрез отчёта"></div></div><table id="rep"></table></div>
+</section>
+
+<section class="s wrap" id="install">
+<h2>Установка</h2>
+<div class="steps"><div class="cd panel"><div><pre tabindex="0"><code>git clone https://github.com/kochet-dev/kochet
+python3 -m venv ~/.venvs/kochet
+~/.venvs/kochet/bin/pip install ./kochet</code></pre><button class="cp" type="button">Копировать</button></div></div></div>
+<p class="lead">Дальше <a class="lk" href="https://github.com/kochet-dev/kochet#start">инструкция</a> проведёт до первой задачи. Нужны репозиторий на GitHub или Forgejo и агент, которым ты уже пользуешься: <a class="lk" href="https://github.com/kochet-dev/kochet#agents">какие подходят</a>.</p>
+</section>
+
+<footer class="foot wrap">
+<div class="mark2">kochet<i></i></div>
+<nav aria-label="Ссылки"><a href="https://github.com/kochet-dev/kochet">GitHub</a><a href="https://github.com/kochet-dev/kochet/blob/main/LICENSE">Лицензия MIT</a></nav>
+</footer>
+<div class="vh" role="status" id="said"></div>
+</main>
+<script>
+const GRID=[".......AAAA..............", "......AAAAA.AAA..........", ".......AAAA.AAAA.........", "........AAAAAAAAAA.......", ".....AAAAXXXXXXXXXXX.....", ".....AAAAXXXXXXXWWWXX....", ".XXXX..AAXXWWXXWWWWWX....", ".XXXXX..AXWWWWXWWPPWX....", ".XXXXXX..XWPPWXWWPPWXBBB.", "....XXXX.XWPPWXXWWWXXBBBB", "....XXXXXXXWWXXXXXXXXBB..", "XXXXXXXXXXXXXXXXXXXXAA...", "XXXXXXXXXXXXXXXXXXXXAA...", "XXXXXXXXXXXXXXXXXXX......", "...XXXXXXXXXXXXXXXXX.....", "...XXXXXXXXXXXXXXXXX.....", "....XXXXXXXXXXXXXXXX.....", ".....XXXXXXXXXXXXXX......", ".......XXXXXXXXXX........", ".........L....L..........", ".........L....L..........", ".........LL...LL........."];
+const BC={X:'#17130F',P:'#17130F',W:'#fff',A:'#D8392B',B:'#E39A2D',L:'#E39A2D'};
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+const cl=(v,a=0,b=1)=>v<a?a:v>b?b:v, ss=(a,b,v)=>{v=cl((v-a)/(b-a));return v*v*(3-2*v)};
+const ramp=(s,v)=>{for(let i=1;i<s.length;i++)if(v<=s[i][0])return mix(s[i-1][1],s[i][1],cl((v-s[i-1][0])/(s[i][0]-s[i-1][0])));return s[s.length-1][1]};
+const R=a=>a.map(([p,c])=>[p,hex(c)]);
+let sd=7;const rnd=()=>{sd=(sd*1664525+1013904223)>>>0;return sd/4294967296};
+const P=new Float32Array(65536);for(let i=0;i<65536;i++)P[i]=rnd();
+const n2=(x,y)=>{const X=Math.floor(x),Y=Math.floor(y);let u=x-X,v=y-Y;u=u*u*(3-2*u);v=v*v*(3-2*v);
+ const a=P[((Y&255)<<8)|(X&255)],b=P[((Y&255)<<8)|(X+1&255)],c=P[((Y+1&255)<<8)|(X&255)],d=P[((Y+1&255)<<8)|(X+1&255)];return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v};
+const fbm=(x,y,o)=>{let s=0,a=.5,t=0;for(let i=0;i<o;i++){s+=a*n2(x,y);t+=a;a*=.5;x=x*2.03+17.1;y=y*2.03+9.7}return s/t};
+const NIGHT={sky:R([[0,'#0A1122'],[.3,'#101E3C'],[.6,'#1D3763'],[.85,'#335588'],[1,'#476C9C']]),
+ warm:R([[0,'#0C142A'],[.3,'#1B2A52'],[.5,'#2F3F78'],[.68,'#69598F'],[.82,'#C0738C'],[.93,'#EF9C86'],[1,'#FBBE97']]),
+ core:hex('#FFE9CB'),cd:hex('#22375F'),cl:hex('#D77F8C'),far:hex('#3A5484'),farD:hex('#263C68'),farL:hex('#D9929A'),
+ mist:hex('#5877A4'),mistL:hex('#F2B49C'),r2:hex('#2A4470'),r3:hex('#1A2E52'),r4:hex('#0F1C36'),fg:hex('#070D1B'),fgb:hex('#28426F'),rim:hex('#C98A8E'),night:1,halo:R([[0,'#FFF0D2'],[.3,'#FFE0B8'],[.52,'#FBBE97'],[.78,'#EE9488'],[1.08,'#B96C8C'],[1.6,'#5A4A86']])};
+const DAY={sky:R([[0,'#4A9CE9'],[.35,'#69B2F2'],[.7,'#9BD0F8'],[1,'#CFE9FA']]),
+ warm:R([[0,'#4FA0EB'],[.35,'#78BBF4'],[.6,'#A9D7F6'],[.8,'#DDEBE6'],[1,'#FFEBC2']]),
+ core:hex('#FFFDF2'),cd:hex('#C4E1F8'),cl:hex('#FFFFFF'),far:hex('#6795C6'),farD:hex('#4877AE'),farL:hex('#F4F3EA'),
+ mist:hex('#A9CFEC'),mistL:hex('#FFEFC9'),r2:hex('#4C8C90'),r3:hex('#2C7065'),r4:hex('#1B5449'),fg:hex('#1A4F4A'),fgb:hex('#3B8072'),rim:hex('#D6E39A'),night:0,halo:R([[0,'#FFE9B4'],[.5,'#FFE7B0'],[.8,'#FCEBC6'],[1.15,'#D5E8EC'],[1.6,'#8FC8F5']])};
+// [composition, where the light stands in it, its width]: the same picture for every width of its range
+function place(){const v=innerWidth;if(v<=760)return['ph',620,800];if(v<=1180)return['mid',1080,1420];const n=Math.max(1,Math.ceil((v-1920)/1200)+1);return['desk',300+1200*n,760+1200*n]}
+const tall=hero=>Math.ceil(hero.clientHeight/240)*240;
+function paint(){
+ const day=isDay();document.documentElement.classList.toggle('day',day);
+ const T=day?DAY:NIGHT,cv=document.getElementById('land'),hero=cv.closest('.hero'),[kind,gx0,W]=place(),H=cv.height=tall(hero);cv.width=W;
+ const ph=kind==='ph',mid=kind==='mid',win=document.querySelector('.win'),yW=win.offsetTop,cell=ph?6:8;
+ const bw=25*cell,bh=22*cell,hk=ph?1.5:mid?1.3:1.95,bx=gx0-bw/2;
+ const b=document.getElementById('bird');b.width=bw;b.height=bh;cv.style.left=`calc(100% - var(--bx) - ${bw/2+gx0}px)`;b.style.top=(yW-bh)+'px';
+ const gd=document.getElementById('ground').style;gd.setProperty('--c',cell+'px');gd.width=bw*2.6+'px';gd.left='auto';gd.right=`calc(var(--bx) - ${bw*.8}px)`;gd.top=yW+'px';
+ const q=b.getContext('2d');GRID.forEach((r,y)=>[...r].forEach((c,x)=>{if(BC[c]){q.fillStyle=BC[c];q.fillRect(x*cell,y*cell,cell,cell)}}));
+ const gx=bx+bw*.5,gy=yW-bh*.5,U=ph?.8:1,S=ph?300:mid?380:640,hy=yW-14;
+ const F=new Float32Array(W*H*3);
+ const K=new Uint8Array(W*H);let solid=0;
+ const put=(x,y,c)=>{if(x<0||y<0||x>=W||y>=H)return;const i=(y*W+x)*3;if(solid)K[y*W+x]=1;F[i]=c[0];F[i+1]=c[1];F[i+2]=c[2]};
+ const get=(x,y)=>{const i=(y*W+x)*3;return[F[i],F[i+1],F[i+2]]};
+ const gl=x=>Math.exp(-Math.pow((x-gx)/(S*.62),2));
+ // sky
+ for(let y=0;y<Math.min(H,yW+30);y++)for(let x=0;x<W;x++){
+  const v=y/hy,dx=x-gx,wob=(fbm(x/210,y/60+4,3)-.5)*.16,vv=cl(v+wob*ss(.2,.8,v));
+  let c=mix(ramp(T.sky,vv),ramp(T.warm,vv),Math.exp(-Math.pow(dx/(S*(.6+.75*v*v*v)),2)));
+  const up=y<gy,r=Math.hypot(dx/(bw*hk),(y-gy-bh*.12)/(bh*(up?1.16:1.6)))+(fbm(x/120+9,y/34,3)-.5)*.22;
+  if(r<1.6){const h=ramp(T.halo,r);c=mix(c,h,1-ss(.34,1.55,r))}
+  const qx=x-x%3,qy=y-y%3,w=fbm(qx/170+3,qy/70,2)*1.6,n=fbm(qx/(230*U)+w,qy/(20*U)+w*1.5+30,5),nb=fbm(qx/(230*U)+w,(qy+5)/(20*U)+w*1.5+30,5);
+  const k=ss(.54,.72,n)*ss(.22,.6,v)*(1-.55*Math.exp(-r*r*3))*(1-ss(.93,1.02,v))*ss(.36,.56,fbm(qx/(110*U)+50,qy/(50*U)+7,3))*(ph?ss(.52,.6,v):1-.85*(1-ss(gx-320,gx-205,x))),g=gl(x)*ss(.35,.85,v);
+  const ks=Math.round(k*4)/4;c=mix(c,mix(T.cd,T.cl,g),ks*(T.night?.55:.45));
+  const e=Math.round(cl((n-nb)*9)*k*3)/3;c=mix(c,mix(T.cl,T.core,g),e*g*.55);
+  put(x,y,c)}
+ if(T.night){const hr=hero.getBoundingClientRect(),cl0=cv.getBoundingClientRect().left,bad=[...document.querySelectorAll('.mark,h1,.sub,.get,.ctl')].map(e=>{const q=e.getBoundingClientRect();return{left:q.left-cl0,right:q.right-cl0,top:q.top,bottom:q.bottom}});
+  for(let i=0;i<(ph?64:W/11);i++){const x=rnd()*W|0,y=Math.pow(rnd(),1.3)*yW*.66|0,s=rnd();
+   if(bad.some(r=>x>r.left-10&&x<r.right+10&&y>r.top-hr.top-8&&y<r.bottom-hr.top+8))continue;
+   const a=(.25+.75*s*s)*(1-gl(x)*ss(.3,.6,y/hy)),c=mix(get(x,y),[226,236,255],a);put(x,y,c);if(s>.8){put(x+1,y,c);put(x,y+1,c);put(x+1,y+1,c)}}}
+ else{ // a defined pale sun, then crisp flat-based clouds
+  const sr=ph?92:122,sy=gy-(ph?16:22);
+  for(let y=sy-sr|0;y<=sy+sr;y++)for(let x=gx-sr|0;x<=gx+sr;x++){const d=Math.hypot((x&~1)-gx,(y&~1)-sy);if(d<sr&&x>=0&&y>=0&&x<W&&y<H)put(x,y,mix(get(x,y),hex('#FFFDEE'),.96*(1-ss(.3,1,d/sr+(fbm(x/60,y/26+3,3)-.5)*.16))))}
+  const cloud=(cx,cy,w,h,sdv)=>{const N=9,bl=[];for(let i=0;i<N;i++){const t=i/(N-1)*2-1,e=1-t*t*.85;bl.push([cx+t*w*.42,cy-h*.18*e,h*(.22+.5*e*(.55+n2(sdv+i*1.7,3)*.8))])}
+   for(let y=cy-h*1.25|0;y<=cy+4;y++)for(let x=cx-w*.62|0;x<=cx+w*.62;x++){const X=x&~1,Y=y&~1;let m=-1,ty=1;
+    const wx=(fbm(X/26+sdv,Y/20,4)-.5)*h*.5,wy=(fbm(X/26+sdv+40,Y/20,4)-.5)*h*.45;
+    for(const[a,b2,rr]of bl){const q=1-Math.hypot((X+wx-a)*.8,Y+wy-b2)/rr;if(q>m){m=q;ty=(Y+wy-b2)/rr}}
+    if(m<0||Y>cy-1+(fbm(X/34+sdv,9,2)-.5)*5)continue;
+    const sh=cl((Y-cy+h*.75)/(h*.75))*.75+ty*.3+(fbm(X/18+sdv,Y/9,3)-.5)*.7,g=gl(x);
+    put(x,y,mix(mix([255,255,255],[255,250,232],g),mix(hex('#A9CDEE'),hex('#F2DCC0'),g),sh>.78?1:sh>.52?.55:sh>.3?.2:0))}};
+  for(const c of(ph?[[gx-289,304,150,26,2],[gx-137,284,84,13,5],[gx+135,318,110,22,11]]:mid?[[gx+94,166,190,44,2],[gx-66,120,110,20,11]]:[[gx-204,150,210,50,2],[gx+312,206,250,62,5],[gx+140,122,130,24,11],[gx-988,322,150,28,17],[gx-105,232,110,18,23]]))cloud(...c)}
+ solid=1;sd=4242;
+ // alpine range: concave peaks, gullies, light on the faces that look at the glow
+ const peaks=(L,x)=>{let m=0;for(const[p,h,w]of L){const d=Math.abs((x-gx)/S-p)/w;m=Math.max(m,h*(Math.exp(-d)*.8+.2*Math.exp(-d*d*4)))}return m*U};
+ const px=3;
+ const range=(L,base,amp,seed,cD,cM,cL,fade,lit)=>{for(let x=0;x<W;x+=px){
+   const pk=peaks(L,x),cr=yW-base*U-pk-(fbm(x/(46*U),seed,5)-.5)*amp*U*(.35+pk/(110*U)),dir=x<gx?1:-1,g=gl(x);
+   for(let y=Math.max(0,Math.round(cr/px)*px);y<Math.min(H,yW+60);y+=px){const d=Math.max(0,y-cr);
+    const wx=(fbm(x/60,y/60+seed,3)-.5)*46,u=(x+wx-dir*d*.55)/(34*U),vv=d/(95*U)+seed;
+    const e=.22,nn=fbm(u+e,vv,4)-fbm(u-e,vv,4),sh=nn*dir*5+.5-(d/(260*U));
+    let c=mix(cD,cM,ss(.28,.42,sh));c=mix(c,mix(cM,cL,.35+.65*g),ss(.6,.72,sh)*lit);
+    c=mix(c,mix(T.mist,T.mistL,g),Math.round(cl(ss(0,fade*U,d+(fbm(x/120,y/26+seed,3)-.5)*70*U)*(T.night?.94:.8)+g*(T.night?.22:.1))*8)/8);for(let j=0;j<px;j++)for(let i=0;i<px;i++)put(x+i,y+j,c)}}};
+ range(ph?[[-1.08,150,.42],[-.62,84,.2],[.62,96,.3],[1.0,150,.4]]:mid?[[-1.8,40,.4],[-.56,118,.27],[-.27,48,.17],[.6,84,.2],[1.04,150,.3]]:[[-1.75,54,.4],[-1.05,14,.3],[-.535,176,.25],[-.27,58,.15],[.5,84,.2],[.86,176,.3],[-2.4,120,.4]],34,46,11.3,mix(T.farD,T.mist,.3),mix(T.far,T.mist,.25),T.farL,150,.85);
+ const bank=(y0,h,a,seed)=>{for(let y=Math.max(0,y0-h|0);y<Math.min(H,y0+h);y++)for(let x=0;x<W;x++){const X=x-x%3,Y=y-y%3,t=cl(1-Math.abs(Y-y0)/h),k=Math.round(ss(.36,.72,fbm(X/(190*U)+seed,Y/(24*U)+seed,4))*t*a*7)/7;if(k>.01)put(x,y,mix(get(x,y),mix(T.mist,T.mistL,gl(x)),k))}};
+ bank(yW-46*U,46*U,.75,3.1);
+ // conifers
+ let h0big=false;
+ const tree=(X,B,h,col,rim,ms,mc)=>{const big=h0big,kind=rnd(),dir=X<gx?1:-1,ti=Math.max(3,h/(big?5.5+rnd()*8:7)),ph0=rnd(),lean=(rnd()-.5)*h*(big?.09:.03),wd=h*(big?(kind<.3?.085+rnd()*.03:kind<.75?.14+rnd()*.06:.21+rnd()*.06):.15+rnd()*.07),pw=big?.62+rnd()*.6:.8;
+  for(let j=0;j<h;j++){const t=j/h,f=(t*ti*(1+.25*t)+ph0)%1,y=B-h+j|0;const k=wd*Math.pow(t,pw)*(.42+.62*f)+.5;
+   const jt=h>30?.12:.5,sl=h>30?.45+n2(X*3.7,j/(big?4.2:h*.045))*(big?.75:.85):.7,sr=h>30?.45+n2(X*5.3+40,j/(big?4.2:h*.045))*(big?.75:.85):.7,l=k*(sl+rnd()*jt),r=k*(sr+rnd()*jt),cx=X+lean*(1-t);
+   for(let x=Math.round(cx-l);x<=Math.round(cx+r);x++){const s=(x-cx)*dir/(k+.01);
+    let c=mix(col,rim,ss(.25,1,s)*(1-f*.6)*.5*(h>14?1:.5));if(h>30&&n2(x/3,y/2.2)>.62)c=mix(c,rim,.10);
+    if(h>30)c=mix(c,rim,.16*(1-f)*ss(.05,.3,t));if(ms)c=mix(c,mc,h>30?ms*1.5*t*t:ms*t);if(big&&t>.72)c=mix(c,get(x,y),ss(.72,1,t));put(x,y,c)}}};
+ const forest=(crest,col,col2,h0,h1,rows,gap,ms,rimA)=>{h0big=h0>30;
+  for(let x=0;x<W;x++){const c0=crest(x);for(let y=Math.max(0,c0+h0*(h0>30?.3:.2)|0);y<H;y++){const k=ss(0,rows*gap,y-c0);put(x,y,h0>30?mix(mix(T.fgb,T.fg,k*.6),get(x,y),1-ss(0,46,y-c0-h0*.3)):mix(mix(col,col2,k),mix(T.mist,T.mistL,gl(x)),ms*(1-k*.3)))}}
+  for(let r=0;r<rows;r++){const k=r/Math.max(1,rows-1);for(let x=-10;x<W+10;){const h=(h0big?h0*.55+(h1*1.15-h0*.55)*Math.pow(rnd(),1.9):h0+(h1-h0)*Math.pow(rnd(),1.6))*(1+k*.35),g=gl(x),mc=h0>30?mix(T.fgb,T.fg,k*.55):mix(T.mist,T.mistL,g);
+    const cl0=n2(x/(h0*3.4)+r*7,r*3.3);
+    if(cl0>.24)tree(x,crest(x)+r*gap+h*.45+rnd()*gap*(h0big?1.3:.5),h*(.6+cl0*.7),mix(mix(col,col2,k),mc,ms*(.35+g*.4)),mix(col,T.rim,rimA*g+.12),ms,mc);x+=h0big?h0*(.12+Math.pow(rnd(),2.2)*1.5):h*(.1+rnd()*.24)+1}}};
+ const cr=(L,base,amp,seed,sc)=>x=>yW-base*U-peaks(L,x)-(fbm(x/(sc*U),seed,4)-.5)*amp*U;
+ forest(cr([[-1.5,ph?86:40,.6],[-.75,ph?48:34,.3],[1.0,64,.4],[1.8,80,.5]],14,34,21.7,120),T.r2,mix(T.r2,T.mist,.3),4*U,9*U,ph?5:6,11*U,.42,.6);
+ bank(yW-22*U,40*U,.8,8.4);
+ // distant lights, one per running task
+ if(T.night)for(const[p,o]of(ph?[[-.60,40],[-.50,31],[.52,30]]:[[-.60,40],[-.52,31],[.47,33]])){const x=gx+p*S|0,y=yW-o*U|0;
+  for(let j=-7;j<=7;j++)for(let i=-7;i<=7;i++){const a=Math.exp(-(i*i+j*j)/9)*.55;put(x+i,y+j,mix(get(x+i,y+j),[255,214,170],a))}
+  for(let j=0;j<2;j++)for(let i=0;i<2;i++)put(x+i,y+j,[255,240,214])}
+ forest(cr([[-1.7,ph?92:60,.36],[-1.0,ph?34:16,.25],[1.15,40,.22],[1.75,96,.32]],-6,26,33.1,90),T.r3,T.r4,10*U,24*U,4,16*U,.2,.7);
+ bank(yW+4*U,34*U,.55,15.4);
+ forest(cr(ph?[[-1.05,150,.2],[.56,104,.1]]:mid?[[-2.6,200,.17],[.74,120,.13]]:[[-1.66,innerWidth>1500?0:250,.17],[.74,150,.13]],-60,30,41.9,70),mix(T.fg,T.r4,.45),T.fg,ph?34:80,ph?84:190,ph?6:9,ph?30:56,.42,.4);
+ // a few near firs stand between the window and the valley
+ h0big=true;for(const[x,h,s]of(ph?[[gx+143,74,20],[gx+121,46,16],[gx-203,40,16]]:mid?[[gx-146,58,20],[gx-124,88,26],[gx+138,60,20]]:[[gx-268,58,20],[gx-246,92,26],[gx-216,50,18],[gx+166,46,16],[gx+188,82,24],[gx+252,60,20]]))tree(x,yW+s,h+s,mix(mix(T.fg,T.r4,.45),T.r3,.25),mix(T.fg,T.rim,.5),.2,T.fgb);
+ // the wood sinks into darkness, and all land sits on one 2 px grid
+ const deep=T.night?hex('#040812'):hex('#1D5650');
+ for(let y=yW-20;y<H;y++){const k=ss(yW-20,yW+(ph?300:360),y)*(T.night?.96:.7);for(let x=0;x<W;x++)put(x,y,mix(get(x,y),deep,k))}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(K[y*W+x]&&(x&1||y&1)&&K[(y&~1)*W+(x&~1)])put(x,y,get(x&~1,y&~1));
+ // quantise to tonal steps with a 2 px ordered dither
+ const M=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5],im=new ImageData(W,H),D=im.data,st=6;
+ for(let y=0,i=0,j=0;y<H;y++)for(let x=0;x<W;x++,i+=3,j+=4){const t=(M[((y>>1)&3)*4+((x>>1)&3)]+.5)/16;
+  for(let k=0;k<3;k++)D[j+k]=Math.floor(F[i+k]/st+t)*st;D[j+3]=255}
+ cv.getContext('2d').putImageData(im,0,0)}
+</script>
+<script>
+// ---------- the descent: one wood from the crowns down to the ground, on the same 2 px grid ----------
+const AIR={n:R([[0,'#1A2F57'],[.2,'#11203E'],[.55,'#0B162C'],[.8,'#0D1932'],[1,'#172747']]),d:R([[0,'#CDE3E0'],[.2,'#E0EDE9'],[.55,'#EAF2EC'],[.8,'#F0F2E4'],[1,'#F3EED6']])};
+const dither=(F,w,h,cv)=>{const M=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5],im=new ImageData(w,h),D=im.data,st=6;
+ for(let y=0,i=0,j=0;y<h;y++)for(let x=0;x<w;x++,i+=3,j+=4){const t=(M[(y&3)*4+(x&3)]+.5)/16;for(let k=0;k<3;k++)D[j+k]=Math.floor(F[i+k]/st+t)*st;D[j+3]=255}
+ cv.width=w;cv.height=h;cv.style.width=w*2+'px';cv.style.height=h*2+'px';cv.getContext('2d').putImageData(im,0,0)};
+function descend(){
+ const day=isDay(),T=day?DAY:NIGHT,A=day?AIR.d:AIR.n,box=document.querySelector('.below'),W=box.clientWidth,ph=W<=760,mid=!ph&&W<=1180;
+ const HH=box.clientHeight,foot=document.querySelector('.foot').offsetHeight,w=Math.ceil(W/2),h=Math.ceil((HH-foot+500)/2),hs=foot/2,end=(HH-foot)/2;
+ const over=(parseFloat(box.style.getPropertyValue('--over'))||0)/2,pad=parseFloat(getComputedStyle(document.querySelector('.cap')).paddingLeft)/2;
+ const dark=hex(day?'#1D5650':'#050A17'),inkT=day?hex('#2A5E54'):hex('#060C1A'),rimT=day?hex('#8FB98F'):hex('#2C466F'),ghost=day?hex('#8FB9B2'):hex('#060D1D'),lit=day?hex('#FFFFFF'):hex('#2A4470');
+ let F,cw,ch;const put=(x,y,c,a=1)=>{x|=0;y|=0;if(x<0||y<0||x>=cw||y>=ch||a<=0)return;const i=(y*cw+x)*3;for(let k=0;k<3;k++)F[i+k]+=(c[k]-F[i+k])*a};
+ // the same near trunks stand at the sides all the way down
+ const near=ph?[[1,7],[w-2,8]]:mid?[[2,13],[w-3,15]]:[[17,21],[47,7],[w-20,25],[w-52,6]];
+ const trunk=(cx,tw,y0,y1,seed,lift,flare,ev)=>{const dir=cx<w/2?1:-1;for(let y=Math.max(0,y0|0);y<Math.min(ch,y1);y++){
+   const fl=flare?Math.pow(cl((y-(flare-46))/46),3)*tw*.9:0,b=tw/2+fl+(n2(seed,y/5)-.5)*1.6;
+   for(let x=Math.round(cx-b);x<=cx+b;x++){const s=(x-cx)/b*dir,bark=n2(x/1.6+seed*9,y/11+seed);let c=mix(inkT,rimT,ss(.35,1,s)*(.35+lift*.5));c=mix(c,rimT,bark>.66?.2+lift*.12:0);if(bark<.25)c=mix(c,dark,.35);put(x,y,c,Math.min(lift?1:ss(y0,y0+110,y),lift?1-ss(y1-9-n2(x/2,seed)*8,y1,y):1)*(ev?ev(y):1))}}};
+ const bough=(x0,y0,dir,L,col,rim,sd2,a=1)=>{for(let i=0;i<L;i++){const t=i/L,yc=y0+L*(-.06*t+.42*t*t),j=n2(i/1.5+sd2*7,sd2),jj=n2(i/6+sd2*3,sd2+9),up=.6+(1-t)*1.6*j,dn=(2+L*.26*Math.pow(t+.02,.45)*Math.pow(1-t,.5))*(.12+.55*j+.75*jj*jj);
+   for(let y=Math.round(yc-up);y<=yc+dn;y++)put(x0+dir*i,y,y<yc-up+1&&j>.45?mix(col,rim,.4):col,a)}};
+ // --- air
+ cw=w;ch=h;F=new Float32Array(w*h*3);sd=77;
+ const hc=document.getElementById('land'),off=Math.round(-hc.offsetLeft),row=hc.getContext('2d').getImageData(0,Math.min(hc.height,hc.closest('.hero').clientHeight)-1,hc.width,1).data;
+ const gaps=[...document.querySelectorAll('section.s')].map(s=>[(s.offsetTop+s.offsetHeight-parseFloat(getComputedStyle(s).paddingBottom))/2,(s.offsetTop+s.offsetHeight)/2]);
+ const gap=y=>{let g=0;for(const[a,b]of gaps)g=Math.max(g,ss(a,a+44,y)*(1-ss(b-44,b,y)));return g};
+ // headlines keep clear air behind and above them
+ const box0=box.getBoundingClientRect(),heads=[...box.querySelectorAll('h2')].map(e=>{const g=document.createRange();g.selectNodeContents(e);const q=g.getBoundingClientRect();return[(q.left-box0.left)/2,(q.right-box0.left)/2,(q.top-box0.top)/2,(q.bottom-box0.top)/2]});
+ const calm=(x,y)=>{let k=1;for(const[l,r,t,b]of heads){const dx=Math.max(l-16-x,x-r-16,0),dy=Math.max(t-(ph?26:58)-y,y-b-30,0);k=Math.min(k,ss(0,24,Math.hypot(dx,dy)))}return k};
+ // the wood is dense at the entrance and at the end; beside the text it stands back in the mist
+ const env=y=>Math.max(1-ss(cy+70,cy+(ph?170:230),y),ss(end-190,end-30,y),day?.045:.07);
+ const cy=over+(ph?20:36);
+ const gh=[];for(let x=-4;x<w;){const z=rnd();gh.push([x,2+z*z*(ph?7:11),.25+.75*rnd(),rnd()*50]);x+=(ph?9:13)+rnd()*(ph?20:34)}
+ for(let y=0;y<h;y++){const g=gap(y),base=mix(ramp(A,y/end),lit,g*(day?.25:.3));for(let x=0;x<w;x++){const i=(y*w+x)*3,m=(fbm(x/150,y/34,2)-.5)*(day?7:6)*(.35+.65*g);F[i]=base[0]+m;F[i+1]=base[1]+m;F[i+2]=base[2]+m}
+  for(const[gx,gw,k,s]of gh){const e=Math.max(1-ss(pad*.75,pad*1.25,Math.min(gx,w-gx)),.09),a=k*e*.5*(.12+.88*env(y))*(1-ss(end-130,end-10,y))*(.55+.45*n2(s,y/70));for(let x=Math.round(gx-gw/2);x<=gx+gw/2;x++)put(x,y,ghost,a)}}
+ // the wood of the first screen goes under the fog: rows of firs, each one further down and lighter
+ const fogEnd=cy+(ph?96:118),bg=y=>mix(dark,ramp(A,Math.max(0,y)/end),ss(cy-6,fogEnd,y));
+ for(let y=0;y<fogEnd;y++)for(let x=0;x<w;x++){const sg=Math.pow(Math.abs(x/w-.5)*2,3)*(ph?14:34),i=(y*w+x)*3,o=[F[i],F[i+1],F[i+2]];put(x,y,mix(bg(y-sg+(fbm(x/70,y/16,3)-.5)*34),o,ss(fogEnd-14,fogEnd,y)))}
+ for(const[by,h0,h1,k,stp]of(ph?[[40,16,38,.10,5],[62,16,44,.36,7],[82,14,40,.62,9]]:[[52,20,46,.10,6],[80,22,62,.36,9],[108,20,58,.62,12]]))for(let x=-6;x<w+6;){
+  const sg=Math.pow(Math.abs(x/w-.5)*2,3)*(ph?16:40),cl0=n2(x/26+k*40,k*9),H=(h0+(h1-h0)*Math.pow(rnd(),1.7))*(.65+cl0*.7),B=cy+by+sg+rnd()*8,wd=H*(.13+rnd()*.08),p=rnd()*9,top=mix(dark,mix(ramp(A,0),ghost,.75),k);
+  if(cl0>.2&&calm(x,B-H*.3)>.5)for(let j=0;j<H;j++){const t=j/H,f=(t*(4+H/14)+p)%1,q=wd*Math.pow(t,.85)*(.38+.68*f)+.5,al=1-ss(.42,1,t);for(let xx=Math.round(x-q*(.6+rnd()*.55));xx<=x+q*(.6+rnd()*.55);xx++)put(xx,B-H+j,n2(xx/1.7,j/1.4)>.68?mix(top,rimT,.14):top,al)}
+  x+=stp*(.35+rnd()*1.5)}
+ // between the sections the fog opens on more firs, nearer each time
+ [].forEach(([a,b],n)=>{for(const[o,k,hh]of[[-22,.3,.62],[-4,.55,1]])for(let x=-8;x<w+8;){const c0=n2(x/30+n*50+k*20,k*9),H=(ph?22:30)*(1+n*.35)*hh*(.7+1.5*Math.pow(rnd(),1.8))*(.6+c0*.7),B=b+o-(ph?6:8)+rnd()*6,wd=H*(.14+rnd()*.07),p=rnd()*9;
+  if(c0>.34&&B-H>a+12&&calm(x,B)>.9&&!ph&&x>w*(.56+.1*n2(k*9,n)))for(let j=0;j<H;j++){const t=j/H,f=(t*(4+H/14)+p)%1,q=wd*Math.pow(t,.85)*(.38+.68*f)+.5,al=(day?.62:.8)*k*(1-ss(.35,1,t));for(let xx=Math.round(x-q*(.6+rnd()*.55));xx<=x+q*(.6+rnd()*.55);xx++)put(xx,B-H+j,day?mix(ghost,inkT,.3):ghost,al)}
+  x+=(7+n*3)*(.4+rnd()*1.6)}});
+ for(let y=0;y<90;y++)for(let x=0;x<w;x++){const j=Math.max(0,Math.min(hc.width-1,x*2+off))*4;put(x,y,[row[j],row[j+1],row[j+2]],1-ss(0,90,y))}
+ near.forEach(([x,tw],i)=>trunk(x,tw,cy-4,h,i*3.7+1,0,0,env));
+ near.forEach(([x,tw],n)=>{const dir=x<w/2?1:-1;for(let y=cy+60+n*31;y<end-60;){const d=y/end,g=gap(y+8),room=Math.max(0,(x<w/2?pad-x:x-(w-pad))-10),L=room*(.7+.3*rnd()),E=env(y+10);
+   if(d<.94&&L>9&&tw>6)bough(x+dir*tw*.35,y,dir,L*(d>.6&&g<.5?.55:1),mix(inkT,ghost,.08),rimT,rnd()*40,E*ss(.2,.7,E));if(tw>12)bough(x-dir*tw*.35,y+14,-dir,18,inkT,rimT,rnd()*40,E*ss(.2,.7,E));y+=(g>.5?16:24)+rnd()*rnd()*(130+d*170)}});
+ dither(F,w,h,document.getElementById('deep'));
+ // --- the ground, and the same light low behind the trunks
+ cw=w;ch=hs;F=new Float32Array(cw*ch*3);sd=31;
+ const yH=hs-(ph?116:122),gx=w*(ph?.62:.655),S=ph?120:230,b0=ramp(A,1),gl=x=>Math.exp(-Math.pow((x-gx)/(S*.75),2));
+ for(let y=0;y<ch;y++)for(let x=0;x<w;x++){const v=y/yH;let c=mix(b0,mix(T.mist,b0,day?.35:.25),ss(.25,1,v)*.8);
+  const r=Math.hypot((x-gx)/S,(y-yH+10)/(yH*.5))+(fbm(x/60,y/17,3)-.5)*.24;c=mix(c,ramp(T.halo,r*1.15),(1-ss(.25,1.35,r))*ss(0,.4,v));put(x,y,c)}
+ const fir=(X,B,H,col,rim)=>{const wd=H*(.13+rnd()*.07),p=rnd()*9,dir=X<gx?1:-1;for(let j=0;j<H;j++){const t=j/H,f=(t*(4+H/16)+p)%1,k=wd*Math.pow(t,.8)*(.4+.65*f)+.4;for(let x=Math.round(X-k*(.6+rnd()*.5));x<=X+k*(.6+rnd()*.5);x++)put(x,B-H+j,mix(col,rim,ss(.2,1,(x-X)*dir/(k+.01))*.5))}};
+ const gy=x=>yH+(fbm(x/46,5.5,3)-.5)*18+Math.pow(Math.abs(x-gx)/w,2)*-14;
+ const layer=(col,h0,h1,n,off)=>{for(let i=0;i<n;i++){const x=rnd()*w,g=gl(x);fir(x,gy(x)+off,(h0+(h1-h0)*rnd()*rnd())*(1-.45*g),mix(col,T.mistL,g*.3),mix(col,T.mistL,.35+g*.4))}};
+ for(let x=0;x<w;x++)for(let y=(yH-14-fbm(x/30,2,3)*16)|0;y<ch;y++)put(x,y,mix(mix(T.r2,T.mist,.6),T.mistL,gl(x)*.7));
+ layer(mix(T.r2,T.mist,.5),14,40,w/5,-4);
+ layer(mix(T.r2,T.mist,.12),22,66,w/11,0);
+ // whole firs, the far ones paler and the near ones darker; the light keeps a clearing
+ for(const[n,h0,h1,k,off]of(ph?[[9,44,80,.42,2],[6,66,118,.16,7]]:[[20,56,104,.42,2],[13,84,158,.16,7]]))for(let i=0;i<n;i++){const x=(i+.15+rnd()*.7)*w/n,g=gl(x),H=(h0+(h1-h0)*Math.pow(rnd(),1.4))*(1-.62*g),c=mix(mix(T.r3,T.mist,k),T.mistL,g*.18);
+  fir(x,gy(x)+off,H,c,mix(c,mix(T.rim,T.mistL,g),.3+g*.4))}
+ const soil=day?hex('#1F5148'):hex('#070E1D'),moss=mix(T.r3,T.r4,.4);
+ for(let x=0;x<w;x++){const t=gy(x),g=gl(x),bl=n2(x/1.3,3)*(n2(x/14,8)>.45?7:3);for(let y=(t-bl)|0;y<ch;y++){const d=y-t,k=ss(0,42,d);let c=mix(mix(moss,T.rim,g*.55),soil,k);
+   const st=fbm(x/26,y/3.2,3);c=mix(c,mix(T.rim,T.mistL,.4),(st>.56?.5:0)*g*(1-ss(2,46,d)));if(st<.4)c=mix(c,soil,.4);if(n2(x/1.4,y/1.8)>.78)c=mix(c,moss,.4*(1-k*.75));put(x,y,c)}}
+ near.forEach(([x,tw],i)=>trunk(x,tw,0,yH+(tw>12?34:16),i*3.7+1,.25,yH+(tw>12?34:16)));
+ for(const[X,H]of(ph?[[24,34],[w-30,26]]:[[86,58],[104,34],[w-96,46],[w*.42,28]]))fir(X,gy(X)+12,H,mix(T.r4,soil,.4),mix(T.r4,T.rim,.45));
+ dither(F,cw,ch,document.getElementById('soil'))}
+
+// ---------- night and day: the visitor's clock, the address, the text control ----------
+const keep={get:k=>{try{return localStorage.getItem('kochet-'+k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem('kochet-'+k,v)}catch(e){}}};
+let mode=keep.get('theme')||'time',shown='',painted='';if(!['time','system','day','night'].includes(mode))mode='time';
+const byHash=()=>{if(location.hash==='#day'||location.hash==='#night')mode=location.hash.slice(1)};
+const byClock=()=>{const h=new Date().getHours();return h>=7&&h<21};
+const dark=matchMedia('(prefers-color-scheme: dark)');
+function isDay(){return mode==='time'?byClock():mode==='system'?!dark.matches:mode==='day'}
+function lay(){const v=document.querySelector('.win'),hero=v.parentNode;document.querySelector('.below').style.setProperty('--over',Math.max(0,v.offsetTop+v.offsetHeight-hero.offsetHeight)+'px')}
+function sky(force){const k=[isDay(),place(),innerWidth>1500,tall(document.querySelector('.hero'))].join();if(force||painted!==k){sd=99;paint();painted=k;return true}}
+function all(force){lay();const b=document.querySelector('.below'),k=[isDay(),b.clientWidth,b.clientHeight,document.querySelector('.hero').offsetHeight].join();
+ if(sky(force)||shown!==k)descend();shown=k}
+// ---------- two languages: the page is written in Russian, EN holds the same page in English ----------
+const EN={"Кочет на посту": "Kochet on watch", "Ссылки": "Links", "Агенты работают": "Agents follow", "по твоим правилам": "your rules", "Установить": "Install", "Задачи": "Tasks", "1 ждёт": "1 waiting", "3 в работе": "3 running", "1 в очереди": "1 queued", "2 слито": "2 merged", "Экспорт отчёта в CSV": "Export reports to CSV", "Ждёт тебя 4 мин": "Waiting for you, 4 min", "Нужен ты: сливаем?": "Your call: merge?", "Да, сливать": "Yes, merge", "Вход по ссылке из письма": "Sign in with an email link", "Автор": "Writer", "пишет код": "has the task", "7 мин": "7 min", "Поиск по архиву": "Search the archive", "Ревьюер": "Reviewer", "проверяет код": "has the code", "2 мин": "2 min", "Лимит попыток входа": "Limit sign-in attempts", ", проверки 2 из 4": ", checks 2 of 4", "51 с": "51 s", "Повтор упавших вебхуков": "Retry failed webhooks", "В очереди": "Queued", "Часовой пояс в счетах": "Time zones in invoices", "Слито за 18 мин": "Merged in 18 min", "Округление НДС": "VAT rounding", "Слито за 11 мин": "Merged in 11 min", "2 файла": "2 files", "Ревью и проверки пройдены": "Review and checks passed", "\"кавычки в названии\"": "\"quotes in a name\"", "'ООО \"Лён\"'": "'Flax \"Co\"'", "'\"ООО \"\"Лён\"\"\"'": "'\"Flax \"\"Co\"\"\"'", "Строка 15: кавычки ломают столбцы, их надо удваивать.": "Line 15: quotes break the columns. Escape them.", "Автор исправил": "Writer fixed it", "Тесты": "Tests", "214 из 214": "214 of 214", "Типы": "Types", "0 ошибок": "0 errors", "Линтер": "Linter", "Сборка": "Build", "готова": "ready", "Выгрузка счетов в CSV": "Export invoices to CSV", "Проверки": "Checks", "Копировать": "Copy", "Установка": "Install", "и": "and", "Лицензия MIT": "MIT license", "Нужен ты: ": "Your call: ", "Ты": "You", "замечаний нет": "no comments", "сливаем?": "merge?", "ответил: да, сливать": "answered: yes, merge", "слил ветку": "merged the branch", "Слито в ": "Merged at ", "Тебя спросили ": "You were asked ", "Тебя не спрашивали": "You were not asked", "Скопировано": "Copied", "Выделено": "Selected", "Текст выделен, скопируй его сам": "The text is selected, copy it yourself", "Удвоил кавычки, добавил тест.": "Doubled the quotes, added a test.", "В CI": "In CI", "инструкция": "the guide", "Дальше": "Next,", "проведёт до первой задачи. Нужны репозиторий на GitHub или Forgejo и агент, которым ты уже пользуешься:": "takes you to your first task. You need a repository on GitHub or Forgejo and an agent you already use:", "какие подходят": "see which ones work", "Недавняя работа": "Recent work", "Чтобы сдвинуть шаг, потяни за точки справа.": "To move a step, drag it by the dots on the right.", "Если подходят несколько, работает верхнее.": "If several apply, the top one wins.", "Workflow – это конструктор.": "The workflow is a kit.", "Собираешь его ты.": "You put it together.", "Роли, шаги и правила задаёшь ты. kochet ведёт по ним задачи на всех твоих машинах.": "You set the roles, the steps and the rules. kochet runs your tasks through them on all your machines.", "Язык": "Language", "Тема": "Theme", "По времени суток": "By time of day", "Как в системе": "Same as system", "День": "Day", "Ночь": "Night", "Слито за 24 мин": "Merged in 24 min", "Слито": "Merged", "Ты ответил: да, сливать": "You answered: yes, merge", "Никто не ждёт": "0 waiting", "3 слито": "3 merged", "Собери процесс под проект": "Build a process for your project", "Начни с готового: добавь шаг, перетащи, поменяй роль. Потом запусти на нём задачу и посмотри, что выйдет.": "Start from a ready one: add a step, drag it, change a role. Then run a task through it and see what comes out.", "Процесс": "Process", "Отменить": "Undo", "Вернуть готовый": "Reset", "Готовые процессы": "Ready processes", "Шаги процесса": "Steps of the process", "Шаг можно перетащить или сдвинуть:": "Drag a step or move it with", "Запустить": "Run", "Ещё раз": "Run again", "Роли пишешь ты": "You write the roles", "Поправь готовую под свой проект или заведи новую. Роль одна на все процессы: изменил здесь, изменилась везде.": "Adjust a ready one to your project or add a new one. All processes share a role: change it here and it changes everywhere.", "Подписки тратятся по твоим правилам": "Subscriptions are spent by your rules", "Подписки, ключи API и локальные модели работают вместе. Кончилась одна, задачу берёт следующая.": "Subscriptions, API keys and local models work together. When one runs out, the next takes the task.", "Команда потратила за неделю": "Team usage this week", "Работают все твои машины": "All your machines work", "Одна раздаёт задачи, остальные берут. Отметь, кому какой проект и какая роль, или усыпи одну и посмотри, куда уйдёт её задача.": "One hands out tasks, the others take them. Choose which project and role goes where, or put one to sleep and see where its task goes.", "Последнее слово за тобой": "You have the last word", "Реши, что ждёт твоего «да» и когда тебе можно писать. На вопрос ответишь с телефона одним касанием.": "Decide what waits for your yes and when kochet may message you. Answer a question from your phone with one tap.", "Ждёт моего «да»": "Waits for my yes", "Писать мне можно": "Message me", "Агенты работают на твоих машинах с твоими правами: читают файлы, меняют их, запускают команды. По умолчанию без твоего «да» ничего не сливается.": "Agents work on your machines with your permissions: they read files, change them and run commands. By default nothing is merged without your yes.", "Чью работу ревью возвращает чаще": "Whose work review sends back most", "Разрез отчёта": "Report view", ". Нужны": ". You need", "Меньше": "Less", "Больше": "More", "Название": "Name", "Проект": "Project", "Планировщик": "Planner", "Безопасность": "Security", "Дизайн-ревью": "Design review", "Разбор бага": "Bug finder", "Своя роль": "Custom role", "Новая роль": "New role", "Сильная": "Strong", "Быстрая": "Fast", "Локальная": "Local", "Подписка 1": "Subscription 1", "Рабочая подписка": "Work subscription", "Низкое": "Low", "Среднее": "Medium", "Высокое": "High", "Код": "Code", "Терминал": "Terminal", "Браузер": "Browser", "Сеть": "Network", "Любая": "Any", ", потом ": ", then ", "Прочитай задачу и код вокруг неё. Сделай самое простое, что её решает, и добавь тест. Чего не знаешь, спроси.": "Read the task and the code around it. Do the simplest thing that solves it and add a test. If you don’t know something, ask.", "Читай правку как чужую. Ищи, где она сломается: пустые значения, гонки, старые данные. Вкус и стиль не трогай.": "Read the change as a stranger’s. Look for where it breaks: empty values, races, old data. Leave taste and style alone.", "Проверь, кто может вызвать этот код и что он получит в ответ. Смотри права, чужие id, секреты в логах. Сомневаешься, покажи запрос, которым это ломается.": "Check who can call this code and what they get back. Look at permissions, other users’ ids, secrets in logs. If in doubt, show the request that breaks it.", "Открой экран в браузере на 390 и 1440. Сравни с макетом: отступы, состояния, длинные имена. Приложи снимок к каждому замечанию.": "Open the screen in a browser at 390 and 1440. Compare it with the design: spacing, states, long names. Attach a screenshot to every note.", "Разбей эпик на задачи, которые можно слить по одной. У каждой напиши, как понять, что она готова.": "Split the epic into tasks that can be merged one by one. For each, write how to tell it is done.", "Повтори баг у себя. Напиши тест, который из-за него падает. Код пока не чини.": "Reproduce the bug. Write a test that fails because of it. Don’t fix the code yet.", "Напиши, что она делает и на что смотрит.": "Write what it does and what it looks at.", "Счета теперь считаются в часовом поясе клиента. Добавил тест на полночь.": "Invoices now use the customer’s time zone. Added a test for midnight.", "Кавычки ломают столбцы, их надо удваивать.": "Quotes break the columns. Escape them.", "По чужому id отдаётся чужой счёт. Запрос для проверки приложен.": "Another user’s id returns their invoice. The request is attached.", "На 390 кнопка «Найти» уезжает за край. Снимок приложен.": "At 390 the Search button runs off the edge. Screenshot attached.", "Пять задач. Вторая и третья могут идти одновременно.": "Five tasks. The second and third can run at the same time.", "Повторил: при НДС 20% теряется копейка. Тест падает.": "Reproduced: a cent is lost at 20% VAT. The test fails.", "Задача": "Task", "Эпик": "Epic", "Чужой PR": "Someone’s PR", "Замечания к PR": "PR comments", "Баг": "Bug", "Отчёты для бухгалтерии": "Reports for accounting", "Чужой PR: выгрузка счетов в CSV": "Someone’s PR: export invoices to CSV", "Замечания к выгрузке счетов": "Comments on the invoice export", "В выгрузке съезжают столбцы": "Columns shift in the export", "Да": "Yes", "Нет": "No", "Сливаем?": "Merge?", "Такой план подходит?": "Does this plan work?", "Да, начинай": "Yes, start", "Нет, переделай": "No, redo it", "Отправить замечания?": "Send the comments?", "Да, отправить": "Yes, send", "Отправить замечания в PR": "Send comments to the PR", "Отправить правки и ответы?": "Send the changes and replies?", "Отправить в PR": "Push to the PR", "Выложить на стенд": "Deploy to staging", "Продолжаем?": "Continue?", "если проверки упали": "if checks failed", "если есть замечания": "if there are comments", "если ты ответил «нет»": "if you said no", "если что-то не так": "if anything is wrong", "Правка больше 50 строк": "Change is over 50 lines", "в правке 64 строки": "the change has 64 lines", "Задето всё, что про деньги": "Money code is touched", "правка трогает счета": "the change touches invoices", "Меняется экран": "A screen changes", "экраны не менялись": "no screens changed", "Есть метка «срочно»": "Labelled urgent", "метки «срочно» нет": "there is no urgent label", "Вопрос тебе: ": "Ask you: ", "Если: ": "If: ", "Назад к шагу ": "Back to ", "Слияние": "Merge", "На твоей машине": "On your machine", "Ответы: ": "Answers: ", "тогда ": "then ", ", иначе мимо": ", otherwise skip", "После твоего «да»": "After your yes", "Сразу, без вопроса к тебе": "Right away, without asking you", "мимо": "skipped", "Что поставить сюда?": "What goes here?", "Команда": "Command", "Вопрос тебе": "Question to you", "Условие": "Condition", "Возврат": "Return", "Закрыть": "Close", "Добавить шаг сюда": "Add a step here", "Добавить шаг": "Add a step", "Выше": "Up", "Ниже": "Down", "Инструкция": "Instruction", "Модели по порядку": "Models in order", "Поставить раньше": "Move earlier", "Убрать": "Remove", "Усилие": "Effort", "Инструменты": "Tools", "Кругов": "Rounds", "Машина": "Machine", "Где": "Where", "Что": "What", "Вопрос": "Question", "Ответ «да»": "“Yes” answer", "Ответ «нет»": "“No” answer", "Ответишь «нет», и задача вернётся по следующему шагу.": "Say no and the task goes back by the next step.", "Ответишь «нет», и задача остановится. Чтобы она вернулась, поставь после вопроса возврат.": "Say no and the task stops. To send it back, add a return after the question.", "Когда": "When", "Шагов внутри": "Steps inside", "К кому": "To", "Выше нет ни одной роли, возвращать некому.": "There is no role above to return to.", "Столько раз роль переделывает работу. Потом kochet зовёт тебя.": "The role redoes the work this many times. Then kochet asks you.", "Как": "How", "Одним коммитом": "One commit", "Со всей историей": "Full history", "Ветку потом": "Then branch", "Удалить": "Delete", "Оставить": "Keep", "Перед слиянием тебя никто не спросит: выше нет вопроса.": "Nobody will ask you before the merge: there is no question above.", "Спрашивать меня": "Ask me", "Добавить шаг после": "Add a step after", "Убрать шаг": "Remove step", "Шаг теперь на месте ": "The step is now number ", "пустая сумма сдвигает столбцы": "an empty amount shifts the columns", "падает тест на кавычки": "the quotes test fails", "разобрал три замечания и поправил код": "went through three comments and fixed the code", "написал код": "wrote the code", "исправил ": "fixed ", "столбцы при пустой сумме": "the columns for empty amounts", "тест на кавычки": "the quotes test", "переделал": "redid the work", "переделал план: четыре задачи": "redid the plan: four tasks", "разбил эпик на пять задач": "split the epic into five tasks", "повторил баг, написал тест, который падает": "reproduced the bug and wrote a failing test", "читать нечего: кода ещё нет": "has nothing to read: no code yet", "нашёл ошибку: ": "found a bug: ", "дыр не нашла": "found no holes", "экран не менялся, замечаний нет": "no screens changed, no comments", "закончила, замечаний нет": "finished, no comments", "запускать не на чем: кода ещё нет": "have nothing to run on: no code yet", "пусто: ни одна не выбрана": "are empty: none selected", "не прошли: ": "failed: ", "прошли": "passed", "правки ещё нет": "no change yet", "идём внутрь": "go inside", "идём мимо": "skip", "ответил: ": "answered: ", "Круги кончились. Дать ещё один?": "No rounds left. Allow one more?", "Да, ещё круг": "Yes, one more", "Нет, остановить": "No, stop", "остановил задачу": "stopped the task", "вернул задачу: ": "sent the task back: ", "сливать нечего: кода нет": "nothing to merge: no code", "слил ветку в main": "merged the branch into main", "Прогон": "Run", "К настройкам": "To settings", "Осталось неисправленным: ": "Still not fixed: ", "Остановлена: ты ответил «нет», возврата после вопроса нет.": "Stopped: you said no and there is no return after the question.", "Остановлена: круги кончились.": "Stopped: no rounds left.", ", но с ошибкой.": ", but with a bug.", "Замечания отправлены.": "Comments sent.", "Процесс пройден.": "The process is complete.", " Код остался в ветке: слияния в процессе нет.": " The code stays on its branch: the process has no merge.", "Работа возвращалась ": "Work went back ", "Возвратов не было.": "Nothing went back.", "Нашли: ": "Found: ", "Нашли, но не исправили: ": "Found but not fixed: ", "После находки нет возврата к автору.": "There is no return to the writer after that.", "Никто не заметил: ": "Nobody noticed: ", "Код никто не читал.": "Nobody read the code.", "Тесты никто не запускал.": "Nobody ran the tests.", "твоя": "yours", "готовая": "ready", "готовая, с правками": "ready, edited", "никаких": "none", "Поставить в процесс": "Add to the process", "Вернуть готовую": "Restore the ready one", "Метка «срочно»": "Labelled urgent", "Сильная модель, сколько бы ни потратили": "Strong model, whatever the usage", "Команда потратила больше 80% недели": "Team used over 80% of the week", "Без дорогой модели": "No expensive model", "Ночью, с 23:00 до 8:00": "At night, 23:00 to 8:00", "Сначала локальная модель": "Local model first", "Сейчас ночь": "It is night", "Ни одно правило не сработало, модель берётся по роли.": "No rule applies, so the role picks the model.", "Сработало правило: ": "Rule applied: ", "кончилась, вернётся в четверг": "used up, back on Thursday", "кончилась, вернётся в понедельник": "used up, back on Monday", "$12 из $40 за месяц": "$12 of $40 this month", "Локальная модель": "Local model", "на server, без лимита": "on server, no limit", "Задачу #133 возьмёт ": "Task #133 goes to the ", "сильная модель": "strong model", "быстрая модель": "fast model", "локальная модель": "local model", "вернулась, её взял ": "came back and went to ", "дождалась, её взял ": "waited and went to ", "ждёт в очереди: взять её некому.": "waits in the queue: no machine can take it.", "Усыпить": "Put to sleep", "Спит. Разбудить": "Asleep. Wake", "раздаёт задачи": "hands out tasks", "Сейчас": "Now", "свободен": "free", "спит": "asleep", "Все задачи разобраны.": "Every task has a machine.", "проснулся.": "woke up.", "уснул.": "fell asleep.", "План эпика": "Epic plan", "Новая библиотека": "New library", "Миграция базы": "Database migration", "Выкладка": "Deploy", "с": "from", "до": "to", "Писать с": "Message from", "Писать до": "Message until", "15 минут": "15 minutes", "Час": "An hour", "Сутки": "A day", "Тихие часы": "Quiet hours", "Автор спросил про #131. Вопрос придёт в ": "The writer has a question on #131. It will come at ", ", а пока kochet берёт другие задачи.": ". Until then kochet takes other tasks.", "Автор спрашивает": "The writer asks", "Сколько живёт ссылка для входа?": "How long should a sign-in link last?", "Сейчас в коде 15 минут, в задаче не сказано.": "The code says 15 minutes, the task doesn’t say.", "Ответ ушёл: ": "Answer sent: ", "Автор продолжил": "The writer went on with", "Изменить ответ": "Change the answer", "Другие решения сегодня": "Other decisions today", "Сделано без вопроса": "Done without asking", "Ждёт твоего «да»": "Waiting for your yes", "Спросит в ": "Will ask at ", "Автор, локальная": "Writer, local", "Автор, быстрая": "Writer, fast", "Автор, сильная": "Writer, strong", "11 из 25": "11 of 25", "14 из 45": "14 of 45", "7 из 58": "7 of 58", "20 из 59": "20 of 59", "12 из 69": "12 of 69", "По моделям": "By model", "По проектам": "By project"};
+const asked0=new URLSearchParams(location.search).get('lang'),saved=keep.get('lang');
+let lang=['ru','en'].includes(asked0)?asked0:['ru','en'].includes(saved)?saved:/^ru/i.test(navigator.language)?'ru':'en';
+const T=x=>lang==='en'&&EN[x]!==undefined?EN[x]:x,nodes=[],attrs=[];
+{const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){const n=w.currentNode;if(/[А-Яа-яё]/.test(n.data)&&!n.parentNode.closest('script,style,.steps pre'))nodes.push([n,n.data])}
+ document.querySelectorAll('[aria-label]').forEach(e=>attrs.push([e,e.getAttribute('aria-label')]))}
+function speak(){document.documentElement.lang=lang;for(const[n,x]of nodes){const c=x.replace(/\s+/g,' ').trim(),p=x.match(/^\s*/)[0],q=x.match(/\s*$/)[0];n.data=lang==='en'?p+T(c)+q:x}
+ for(const[e,x]of attrs)e.setAttribute('aria-label',T(x));
+ const b=$('lang');b.textContent=lang.toUpperCase();b.setAttribute('aria-label',T('Язык')+': '+(lang==='en'?'English':'Русский'));
+ document.querySelectorAll('.steps pre code').forEach(c=>{c.raw=c.raw||c.textContent;c.innerHTML=hl(T(c.raw))});pieces()}
+
+// ---------- code: strings, table names and comments; every line wraps on its own ----------
+const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const hl=txt=>{const a=txt.split('\n');return a.map((l,i)=>{const nl=i<a.length-1?'\n':'',m=l.match(/^(.*?\S\s+)(# .*)$/),c=m?m[1]:l,
+ h=/^\[.*\]$/.test(c)?`<span class="k">${esc(c)}</span>`:esc(c).replace(/"[^"]*"/g,'<span class="z">$&</span>').replace(/(^|\s)([^\s"<>]{24,})(?=\s|$)/g,'$1<span class="nb">$2</span>');
+ return m?`<span class="ln w"><span>${h}</span><span class="cm">${esc(m[2])}${nl}</span></span>`:`<span class="ln">${h}${nl}</span>`}).join('')};
+
+// ---------- small parts ----------
+const $=i=>document.getElementById(i),at=x=>esc(x).replace(/"/g,'&quot;');
+const I={up:'<path d="M9 14.500V3.800M4.800 8L9 3.800 13.200 8"/>',down:'<path d="M9 3.500v10.700M4.800 10L9 14.200 13.200 10"/>',x:'<path d="M4.800 4.800l8.400 8.400M13.200 4.800l-8.400 8.400"/>',plus:'<path d="M9 4v10M4 9h10"/>',minus:'<path d="M4 9h10"/>',chev:'<path d="M4.500 7L9 11.500 13.500 7"/>',ok:'<path d="M3.800 9.600l3.400 3.400 7-7.600"/>'};
+const ic=n=>`<svg class="i" viewBox="0 0 18 18" aria-hidden="true">${I[n]}</svg>`,use=n=>`<svg aria-hidden="true"><use href="#${n}"/></svg>`;
+const clock=t=>String(Math.floor(t/60)%24).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+const times=n=>lang==='en'?(n===1?'once':n===2?'twice':n+' times'):n+(n%10>1&&n%10<5&&(n%100<10||n%100>20)?' раза':' раз');
+const low=x=>x.charAt(0).toLowerCase()+x.slice(1);
+const seg=(a,opts,val)=>`<div class="seg">${opts.map((o,i)=>{const v=Array.isArray(o)?o[0]:o,n=Array.isArray(o)?o[1]:o,on=Array.isArray(val)?val.includes(v):v===val;return`<button type="button" data-a="${a}" data-v="${at(String(v))}" aria-pressed="${on}">${esc(T(n))}</button>`}).join('')}</div>`;
+const num=(a,v,lab)=>`<div class="num" role="group" aria-label="${at(T(lab))}"><button class="ib" type="button" data-a="${a}" data-v="-1" aria-label="${T('Меньше')}">${ic('minus')}</button><output>${v}</output><button class="ib" type="button" data-a="${a}" data-v="1" aria-label="${T('Больше')}">${ic('plus')}</button></div>`;
+const tg=(a,on,n)=>`<button type="button" data-a="${a}" aria-pressed="${on}"><i class="sw"></i>${T(n)}</button>`;
+// draw a piece again and leave the focus where it was
+function fill(box,html){const f=box.contains(document.activeElement)?document.activeElement:null,k=f&&f.dataset.a?`[data-a="${f.dataset.a}"]`+(f.dataset.v!==undefined?`[data-v="${CSS.escape(f.dataset.v)}"]`:''):null;box.innerHTML=html;if(k){const n=box.querySelector(k);if(n)n.focus({preventScroll:true})}}
+const onact=(box,fn)=>box.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled&&b.tagName==='BUTTON')fn(b.dataset.a,b.dataset.v,b)});
+
+// ---------- menus: a button and a list with a mark at the chosen line ----------
+function menu(btn,items,get,set){const m=document.createElement('ul');m.className='menu';m.hidden=true;m.setAttribute('role','menu');btn.after(m);btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');
+ const shut=f=>{if(m.hidden)return;m.hidden=true;btn.setAttribute('aria-expanded','false');if(f)btn.focus()};
+ const open=()=>{m.setAttribute('aria-label',btn.getAttribute('aria-label')||'');m.innerHTML=items().map(([v,n,l])=>`<li role="menuitemradio" tabindex="-1" data-v="${v}" aria-checked="${v===get()}"${l?` lang="${l}"`:''}>${esc(n)}${ic('ok')}</li>`).join('');m.hidden=false;btn.setAttribute('aria-expanded','true');(m.querySelector('[aria-checked=true]')||m.firstChild).focus({preventScroll:true})};
+ btn.onclick=()=>m.hidden?open():shut(true);btn.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open()}};
+ const go=li=>{if(li){shut(true);set(li.dataset.v)}};m.onclick=e=>go(e.target.closest('li'));
+ m.onkeydown=e=>{const a=[...m.children],i=a.indexOf(document.activeElement),k={ArrowDown:i+1,ArrowUp:i-1+a.length,Home:0,End:a.length-1}[e.key];
+  if(k!==undefined){e.preventDefault();a[k%a.length].focus()}else if(e.key==='Enter'||e.key===' '){e.preventDefault();go(document.activeElement)}else if(e.key==='Escape'){e.stopPropagation();shut(true)}else if(e.key==='Tab')shut(true)};
+ document.addEventListener('pointerdown',e=>{if(!m.contains(e.target)&&!btn.contains(e.target))shut()})}
+menu($('lang'),()=>[['ru','Русский','ru'],['en','English','en']],()=>lang,v=>{lang=v;keep.set('lang',v);speak();all()});
+menu($('theme'),()=>[['time',T('По времени суток')],['system',T('Как в системе')],['day',T('День')],['night',T('Ночь')]],()=>mode,v=>{mode=v;keep.set('theme',v);if(/^#(day|night)$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);all()});
+
+// ---------- the first screen: the answer works ----------
+let said=false;function hero(){const r=document.querySelector('.win .row.me')||document.querySelector('.win .row.was');if(!said)return;
+ r.className='row was done';r.querySelector('use').setAttribute('href','#ok');r.querySelector('.s').textContent=T('Слито за 24 мин');r.querySelector('.ask').style.display='none';
+ const a=document.querySelector('.main>.ask');a.style.cssText='background:none;border-color:var(--line)';a.innerHTML=`<b>${T('Слито')}</b><span class="d">${T('Ты ответил: да, сливать')}</span>`;
+ const n=document.querySelectorAll('.win>.bar .r span');n[0].textContent=T('Никто не ждёт');n[3].textContent=T('3 слито')}
+document.querySelectorAll('.win .ask button').forEach(b=>b.onclick=()=>{said=true;hero()});
+
+// ---------- roles ----------
+const MOD={s:['Сильная','Подписка 1'],f:['Быстрая','Рабочая подписка'],l:['Локальная','server']},EFF=['Низкое','Среднее','Высокое'],TOOL=['Код','Терминал','Браузер','Сеть'],MACH=['Любая','desk','server','laptop'];
+const role=(n,k,i,m,e,t,r,w,own,last)=>({n,k,i,m,e,t,r,w,own,last});
+let ROLES={
+ writer:role('Автор','make','Прочитай задачу и код вокруг неё. Сделай самое простое, что её решает, и добавь тест. Чего не знаешь, спроси.',['s','f'],1,['Код','Терминал'],3,'Любая',0,['billing-api #127','Счета теперь считаются в часовом поясе клиента. Добавил тест на полночь.']),
+ reviewer:role('Ревьюер','read','Читай правку как чужую. Ищи, где она сломается: пустые значения, гонки, старые данные. Вкус и стиль не трогай.',['s','f'],2,['Код','Терминал'],2,'Любая',0,['src/reports/export.ts:15','Кавычки ломают столбцы, их надо удваивать.']),
+ security:role('Безопасность','sec','Проверь, кто может вызвать этот код и что он получит в ответ. Смотри права, чужие id, секреты в логах. Сомневаешься, покажи запрос, которым это ломается.',['s'],2,['Код','Терминал','Сеть'],2,'server',1,['src/invoices/get.ts:41','По чужому id отдаётся чужой счёт. Запрос для проверки приложен.']),
+ design:role('Дизайн-ревью','look','Открой экран в браузере на 390 и 1440. Сравни с макетом: отступы, состояния, длинные имена. Приложи снимок к каждому замечанию.',['s','f'],1,['Код','Браузер'],2,'desk',1,['web-app #130','На 390 кнопка «Найти» уезжает за край. Снимок приложен.']),
+ planner:role('Планировщик','plan','Разбей эпик на задачи, которые можно слить по одной. У каждой напиши, как понять, что она готова.',['s'],2,['Код'],2,'Любая',0,['billing-api #119','Пять задач. Вторая и третья могут идти одновременно.']),
+ finder:role('Разбор бага','find','Повтори баг у себя. Напиши тест, который из-за него падает. Код пока не чини.',['f','s'],1,['Код','Терминал'],2,'Любая',0,['billing-api #126','Повторил: при НДС 20% теряется копейка. Тест падает.'])};
+const RAW=JSON.parse(JSON.stringify(ROLES));
+const models=r=>r.m.map((m,i)=>i?low(T(MOD[m][0])):T(MOD[m][0])).join(T(', потом '));
+
+// ---------- the ready processes ----------
+let uid=0;const st=(t,o={})=>({id:'s'+(++uid),t,...o});
+const R_=(role)=>st('role',{role}),chk=()=>st('check',{where:'ci',what:['Тесты','Типы','Линтер']}),ret=(to,when)=>st('ret',{to:to.id,when}),ask=(q,yes='Да',no='Нет')=>st('ask',{q,yes,no}),mrg=()=>st('merge',{how:'squash',del:true}),cmd=(n,c)=>st('cmd',{n,c,w:'server'});
+const merge_=()=>ask('Сливаем?','Да, сливать','Нет');
+const READY={
+ task:p=>{const w=R_('writer');return p==='web-app'?[w,chk(),ret(w,'fail'),R_('reviewer'),st('cond',{c:'ui',n:1}),R_('design'),ret(w,'notes'),merge_(),mrg()]:[w,chk(),ret(w,'fail'),R_('reviewer'),ret(w,'notes'),merge_(),mrg()]},
+ epic:()=>{const a=R_('planner'),w=R_('writer');return[a,ask('Такой план подходит?','Да, начинай','Нет, переделай'),ret(a,'no'),w,chk(),R_('reviewer'),ret(w,'any'),merge_(),mrg()]},
+ pr:p=>[chk(),R_('reviewer'),st('cond',p==='web-app'?{c:'ui',n:1}:{c:'pay',n:1}),R_(p==='web-app'?'design':'security'),ask('Отправить замечания?','Да, отправить','Нет'),cmd('Отправить замечания в PR','./tools/send-review.sh')],
+ notes:()=>{const w=R_('writer');return[w,chk(),ret(w,'fail'),ask('Отправить правки и ответы?','Да, отправить','Нет, переделай'),ret(w,'no'),cmd('Отправить в PR','git push')]},
+ bug:()=>{const w=R_('writer');return[R_('finder'),w,chk(),ret(w,'fail'),st('cond',{c:'big',n:2}),R_('reviewer'),ret(w,'notes'),merge_(),mrg(),cmd('Выложить на стенд','./deploy.sh stage')]}};
+const KIND=[['task','Задача'],['epic','Эпик'],['pr','Чужой PR'],['notes','Замечания к PR'],['bug','Баг']];
+const TITLE={task:'Выгрузка счетов в CSV',epic:'Отчёты для бухгалтерии',pr:'Чужой PR: выгрузка счетов в CSV',notes:'Замечания к выгрузке счетов',bug:'В выгрузке съезжают столбцы'};
+const WHEN={fail:'если проверки упали',notes:'если есть замечания',no:'если ты ответил «нет»',any:'если что-то не так'};
+const COND={big:['Правка больше 50 строк',true,'в правке 64 строки'],pay:['Задето всё, что про деньги',true,'правка трогает счета'],ui:['Меняется экран',false,'экраны не менялись'],urgent:['Есть метка «срочно»',false,'метки «срочно» нет']};
+let PR={},proj='billing-api',proc='task',sel=null,adding=null,run=null,past=[];
+const key=()=>proj+'/'+proc,list=()=>PR[key()]||(PR[key()]=READY[proc](proj)),by=id=>list().find(s=>s.id===id),small=()=>innerWidth<=760;
+const name=s=>s.t==='role'?T(ROLES[s.role].n):s.t==='check'?T('Проверки'):s.t==='cmd'?T(s.n):s.t==='ask'?T('Вопрос тебе: ')+T(s.q):s.t==='cond'?T('Если: ')+low(T(COND[s.c][0])):s.t==='ret'?T('Назад к шагу ')+(by(s.to)?'«'.replace('«',lang==='en'?'“':'«')+name(by(s.to))+(lang==='en'?'”':'»'):'…'):T('Слияние');
+const steps=n=>lang==='en'?(n===1?'the next step':'the next '+n+' steps'):n===1?'следующий шаг':n<5?`следующие ${n} шага`:`следующие ${n} шагов`;
+const asked=i=>list().slice(0,i).some(s=>s.t==='ask');
+function sub(s,i){if(s.t==='role')return models(ROLES[s.role]);if(s.t==='check')return(s.where==='ci'?T('В CI'):T('На твоей машине'))+(s.what.length?': '+s.what.map(x=>low(T(x))).join(', '):'');
+ if(s.t==='cmd')return`<span class="m">${esc(s.c)}</span>`;if(s.t==='ask')return T('Ответы: ')+esc([s.yes,s.no].map(x=>T(x)).join(' / '));if(s.t==='cond')return T('тогда ')+steps(s.n)+T(', иначе мимо');
+ if(s.t==='ret')return by(s.to)?', '+T(WHEN[s.when]):'';return asked(i)?T('После твоего «да»'):T('Сразу, без вопроса к тебе')}
+const where=s=>s.t==='role'?(ROLES[s.role].w==='Любая'?'':ROLES[s.role].w):s.t==='cmd'?s.w==='Любая'?'':s.w:'';
+// a return needs a role above it; a condition cannot cover more than there is
+function mend(){const a=list();a.forEach((s,i)=>{if(s.t==='ret'){const t=a.findIndex(x=>x.id===s.to);if(t<0||t>i){const u=a.slice(0,i).filter(x=>x.t==='role'),w=u.filter(x=>ROLES[x.role].k==='make').pop()||u.pop();s.to=w?w.id:null}}})}
+function change(fn,then){past.push(JSON.stringify([key(),list(),ROLES]));if(past.length>60)past.shift();fn();mend();run=null;then?then():paintAll()}
+const paintAll=()=>{editor();roles()};
+
+// ---------- the path ----------
+const inside=a=>{const d=a.map(()=>0);a.forEach((s,i)=>{if(s.t==='cond')for(let k=1;k<=s.n&&i+k<a.length;k++)d[i+k]=1});return d};
+const lanes=a=>{const L=a.map((s,i)=>s.t==='ret'&&by(s.to)?{id:s.id,to:s.to,a:a.findIndex(x=>x.id===s.to),b:i}:null).filter(l=>l&&l.a<l.b).sort((x,y)=>x.b-x.a-(y.b-y.a)),put=[];L.forEach(l=>{let n=0;while(put.some(p=>p.n===n&&p.a<l.b&&l.a<p.b))n++;l.n=n;put.push(l)});return put};
+let G=48;const BR=20;
+function rail(a,ys){const d=inside(a),L=lanes(a),x=i=>G+d[i]*BR,o=[],r=8,hh=i=>a[i].t==='ret'?21:30;
+ for(let i=0;i<a.length-1;i++){const x0=x(i),x1=x(i+1),y0=ys[i],y1=ys[i+1];o.push(x0===x1?`<path class="r" d="M${x0} ${y0}V${y1}"/>`:x1>x0?`<path class="r" d="M${x0} ${y0}V${y1-hh(i+1)-r}q0 ${r} ${r} ${r}h${x1-x0-2*r}q${r} 0 ${r} ${r}V${y1}"/>`:`<path class="r" d="M${x0} ${y0}V${y1-hh(i+1)-r}q0 ${r} ${-r} ${r}h${x1-x0+2*r}q${-r} 0 ${-r} ${r}V${y1}"/>`)}
+ a.forEach((s,i)=>{if(s.t==='cond'){let e=i+1;while(e<a.length&&d[e])e++;const y=ys[Math.min(e,a.length-1)];if(e<a.length)o.push(`<path class="by" d="M${G} ${ys[i]+12}V${y-16}"/>`)}});
+ const on=l=>sel===l.id||sel===l.to;L.sort((p,q)=>on(p)-on(q));
+ for(const l of L){const X=G-17-l.n*11,y0=ys[l.b],y1=ys[l.a],c=on(l)?' on':'';o.push(`<path class="lp${c}" d="M${x(l.b)-3} ${y0}H${X+r}q${-r} 0 ${-r} ${-r}V${y1+r}q0 ${-r} ${r} ${-r}H${x(l.a)-12}"/><path class="tip${c}" d="M${x(l.a)-8} ${y1}l-7 -4v8z"/>`)}
+ a.forEach((s,i)=>{const X=x(i),Y=ys[i];o.push(s.t==='role'?`<circle class="dt" cx="${X}" cy="${Y}" r="7.500"/>`:s.t==='ask'?`<circle class="am" cx="${X}" cy="${Y}" r="8.500"/>`:s.t==='ret'?`<circle class="rt" cx="${X}" cy="${Y}" r="5"/>`:s.t==='cond'?`<path class="ho" d="M${X} ${Y-7}l7 7-7 7-7-7z"/>`:s.t==='merge'?`<circle class="ho" cx="${X}" cy="${Y}" r="6.500"/><circle cx="${X}" cy="${Y}" r="2.500" fill="var(--t)"/>`:`<circle class="ho" cx="${X}" cy="${Y}" r="5"/>`)});
+ $('rail').innerHTML=o.join('')}
+const mids=()=>[...$('path').querySelectorAll('.pk')].map(p=>p.closest('.stp').offsetTop+p.offsetHeight/2);
+const draw=()=>{if(!$('line').classList.contains('drag'))rail(list(),mids())};
+function mark(s){if(!run)return'';const n=run.seen[s.id]||0;if(s.t==='ret')return n?`<span>${times(n)}</span>`:'';return n?(n>1?`<span>${times(n)}</span>`:'')+use('ok'):run.skip[s.id]?`<span>${T('мимо')}</span>`:''}
+const palette=()=>`<div class="pal"><p id="palh">${T('Что поставить сюда?')}</p><div role="group" aria-labelledby="palh">${Object.entries(ROLES).map(([k,r])=>`<button type="button" data-a="put" data-v="role:${k}">${esc(T(r.n))}</button>`).join('')}<button type="button" data-a="put" data-v="new">${T('Своя роль')}</button></div><div>${[['check','Проверки'],['cmd','Команда'],['ask','Вопрос тебе'],['cond','Условие'],['ret','Возврат'],['merge','Слияние']].map(([k,n])=>`<button type="button" data-a="put" data-v="${k}">${T(n)}</button>`).join('')}<button class="lkb" type="button" data-a="noadd">${T('Закрыть')}</button></div></div>`;
+function editor(foc){const a=list(),d=inside(a),n=Math.max(1,...lanes(a).map(l=>l.n+1));if(sel&&!by(sel))sel=null;if(!sel&&!small()&&!run)sel=a.length?a[Math.min(a.length-1,a.findIndex(s=>s.t==='role')<0?0:a.findIndex((s,i)=>s.t==='role'&&(i>0||a.length<2||proc!=='task')))]?.id||a[0].id:null;
+ G=30+n*11;$('ed').style.setProperty('--x',G+24+'px');
+ fill($('tabs'),KIND.map(([k,t])=>`<button type="button" data-a="proc" data-v="${k}" aria-pressed="${k===proc}">${T(t)}</button>`).join(''));
+ $('proj').innerHTML=proj+ic('chev');$('proj').setAttribute('aria-label',T('Проект')+': '+proj);$('undo').disabled=!past.length;$('reset').disabled=!PR[key()]||same();
+ $('title').textContent=T(TITLE[proc]);$('runb').textContent=run?T('Ещё раз'):T('Запустить');$('runb').disabled=!a.length;
+ fill($('path'),a.map((s,i)=>`<li class="stp k-${s.t}${s.id===sel?' sel':''}" data-id="${s.id}"><button class="pk" type="button" data-a="pick" data-v="${s.id}" aria-pressed="false" aria-expanded="${s.id===sel}"${d[i]?` style="padding-left:calc(var(--x) + ${BR}px)"`:''}><span><span class="nm">${esc(name(s))}</span><span class="sb">${sub(s,i)}</span></span><span class="mt">${run?mark(s):`<span class="m">${where(s)}</span>`}</span></button><span class="grip" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="5.500" cy="3.500" r="1.300"/><circle cx="10.500" cy="3.500" r="1.300"/><circle cx="5.500" cy="8" r="1.300"/><circle cx="10.500" cy="8" r="1.300"/><circle cx="5.500" cy="12.500" r="1.300"/><circle cx="10.500" cy="12.500" r="1.300"/></svg></span><button class="plus" type="button" tabindex="-1" data-a="add" data-v="${i+1}" aria-label="${T('Добавить шаг сюда')}">${ic('plus')}</button>${adding===i+1?palette():''}</li>`).join('')+(adding===0?`<li>${palette()}</li>`:'')+`<li class="end"><button class="lkb" type="button" data-a="add" data-v="${a.length}">${ic('plus')}${T('Добавить шаг')}</button></li>`);
+ $('path').querySelectorAll('.pk').forEach(b=>b.removeAttribute('aria-pressed'));
+ side();draw();if(foc){const f=$('ed').querySelector(foc);if(f)f.focus({preventScroll:true})}}
+const same=()=>{const f=x=>JSON.stringify(x.map(s=>({...s,id:0,to:s.to?x.findIndex(y=>y.id===s.to):0})));return f(list())===f(READY[proc](proj))};
+function side(){const box=$('side'),s=by(sel),old=$('path').querySelector('.insp');if(old)old.remove();
+ const h=s?`<div class="insp" role="group" aria-label="${at(name(s))}">${inspector(s)}</div>`:'';
+ if(run){fill(box,journal());if(s&&small())$('path').querySelector('.sel').insertAdjacentHTML('beforeend',h);return}
+ if(small()){box.innerHTML='';if(s){const li=$('path').querySelector('.sel .pk');li.insertAdjacentHTML('afterend',h)}}else fill(box,h)}
+const f=(l,h)=>`<div class="f"><span>${T(l)}</span><div>${h}</div></div>`,txt=(k,l,v,o='')=>`<div class="f"><label for="i-${k}">${T(l)}</label><div>${o==='area'?`<textarea class="tx" id="i-${k}" data-k="${k}" rows="3">${esc(T(v))}</textarea>`:`<input class="tx ${o}" id="i-${k}" data-k="${k}" value="${at(T(v))}">`}</div></div>`;
+function inspector(s){const a=list(),i=a.indexOf(s),r=s.t==='role'?ROLES[s.role]:null;let h=`<div class="ih">${r||s.t==='cmd'?`<input data-k="n" aria-label="${T('Название')}" value="${at(name(s))}">`:`<b>${esc(s.t==='ask'?T('Вопрос тебе'):s.t==='ret'?T('Возврат'):s.t==='cond'?T('Условие'):name(s))}</b>`}<button class="ib" type="button" data-a="mv" data-v="-1" aria-label="${T('Выше')}"${i?'':' disabled'}>${ic('up')}</button><button class="ib" type="button" data-a="mv" data-v="1" aria-label="${T('Ниже')}"${i<a.length-1?'':' disabled'}>${ic('down')}</button></div>`;
+ if(r)h+=txt('i','Инструкция',r.i,'area')+f('Модели по порядку',`<ol class="md">${r.m.map((m,k)=>`<li><span class="o m">${k+1}</span><b>${T(MOD[m][0])}</b><span class="d">${T(MOD[m][1])}</span><button class="ib" type="button" data-a="mup" data-v="${m}" aria-label="${T('Поставить раньше')}: ${T(MOD[m][0])}"${k?'':' disabled'}>${ic('up')}</button><button class="ib" type="button" data-a="mdel" data-v="${m}" aria-label="${T('Убрать')}: ${T(MOD[m][0])}"${r.m.length>1?'':' disabled'}>${ic('x')}</button></li>`).join('')}</ol>${Object.keys(MOD).filter(m=>!r.m.includes(m)).map(m=>`<button class="lkb" style="margin-right:20px" type="button" data-a="madd" data-v="${m}">${ic('plus')}${T(MOD[m][0])}</button>`).join('')}`)
+  +f('Усилие',seg('eff',EFF.map((x,k)=>[k,x]),r.e))+f('Инструменты',seg('tool',TOOL,r.t))+f('Кругов',num('rounds',r.r,'Кругов'))+f('Машина',seg('mach',MACH,r.w));
+ if(s.t==='check')h+=f('Где',seg('where',[['ci','В CI'],['me','На твоей машине']],s.where))+f('Что',seg('what',['Тесты','Типы','Линтер','Сборка'],s.what));
+ if(s.t==='cmd')h+=txt('c','Команда',s.c,'mono')+f('Машина',seg('cmach',MACH,s.w));
+ if(s.t==='ask')h+=txt('q','Вопрос',s.q)+txt('yes','Ответ «да»',s.yes)+txt('no','Ответ «нет»',s.no)+`<div class="f" style="display:block"><p>${T(a[i+1]&&a[i+1].t==='ret'&&/no|any/.test(a[i+1].when)?'Ответишь «нет», и задача вернётся по следующему шагу.':'Ответишь «нет», и задача остановится. Чтобы она вернулась, поставь после вопроса возврат.')}</p></div>`;
+ if(s.t==='cond')h+=f('Когда',seg('cond',Object.entries(COND).map(([k,v])=>[k,v[0]]),s.c))+f('Шагов внутри',num('span',s.n,'Шагов внутри'));
+ if(s.t==='ret'){const u=a.slice(0,i).filter(x=>x.t==='role');h+=f('К кому',u.length?seg('to',u.map(x=>[x.id,ROLES[x.role].n]),s.to):`<p>${T('Выше нет ни одной роли, возвращать некому.')}</p>`)+f('Когда',seg('when',Object.entries(WHEN),s.when));const t=by(s.to);if(t)h+=f('Кругов',num('trounds',ROLES[t.role].r,'Кругов')+`<p>${T('Столько раз роль переделывает работу. Потом kochet зовёт тебя.')}</p>`)}
+ if(s.t==='merge')h+=f('Как',seg('how',[['squash','Одним коммитом'],['merge','Со всей историей']],s.how))+f('Ветку потом',seg('del',[[true,'Удалить'],[false,'Оставить']],s.del))+(asked(i)?'':`<div class="f" style="display:block"><p>${T('Перед слиянием тебя никто не спросит: выше нет вопроса.')}</p><button class="lkb" style="color:var(--t)" type="button" data-a="askme">${ic('plus')}${T('Спрашивать меня')}</button></div>`);
+ return h+`<div class="after"><button class="lkb" type="button" data-a="add" data-v="${i+1}">${ic('plus')}${T('Добавить шаг после')}</button><button class="lkb" type="button" data-a="del">${ic('x')}${T('Убрать шаг')}</button></div>`}
+function move(id,to){const a=list(),i=a.findIndex(s=>s.id===id);to=cl(to,0,a.length-1);if(i===to)return;change(()=>a.splice(to,0,a.splice(i,1)[0]));$('said').textContent=T('Шаг теперь на месте ')+(to+1)}
+function drop(id){const a=list(),i=a.findIndex(s=>s.id===id);change(()=>{a.splice(i,1);sel=(a[i]||a[i-1]||{}).id||null;if(small())sel=null});const f=$('path').querySelector(sel?`[data-v="${sel}"]`:'.end button');f&&f.focus({preventScroll:true})}
+const flip=(a,v)=>a.includes(v)?a.filter(x=>x!==v):[...a,v];
+function put(v){const a=list(),i=adding;let s;change(()=>{adding=null;if(v==='new'){const k='x'+Date.now();ROLES[k]=role('Своя роль','own','Напиши, что она делает и на что смотрит.',['s'],1,['Код'],2,'Любая',1);s=R_(k)}else if(v.startsWith('role:'))s=R_(v.slice(5));
+  else s={check:chk,cmd:()=>cmd('Команда','npm run build'),ask:()=>ask('Продолжаем?','Да','Нет'),cond:()=>st('cond',{c:'urgent',n:1}),ret:()=>st('ret',{to:null,when:'any'}),merge:mrg}[v]();a.splice(i,0,s);sel=s.id},()=>{paintAll();const b=$('path').querySelector(`[data-v="${s.id}"]`);b.focus({preventScroll:true});seen(b)})}
+const seen=e=>{const r=e.getBoundingClientRect();if(r.top<8||r.bottom>innerHeight-76)scrollBy(0,r.top-Math.min(140,innerHeight*.2))};
+function act(a,v,b){const s=by(sel),r=s&&s.t==='role'?ROLES[s.role]:null,L=list();
+ if(a==='proc'){proc=v;sel=run=adding=null;return editor()}
+ if(a==='pick'){if(moved)return;const was=sel===v&&(small()||run);sel=was&&small()?null:v;adding=null;if(!small())run=null;editor();return}
+ if(a==='add'){adding=adding===+v?null:+v;editor();const p=$('path').querySelector('.pal button');if(p){p.focus({preventScroll:true});seen(p)}return}
+ if(a==='noadd'){adding=null;return editor('.end button')}
+ if(a==='put')return put(v);if(a==='mv'){const i=L.indexOf(s);move(sel,i+ +v);const q=$('ed').querySelector(`[data-a=mv][data-v="${v}"]`);if(q)(q.disabled?$('ed').querySelector(`[data-a=mv][data-v="${-v}"]`):q).focus({preventScroll:true});return}if(a==='del')return drop(sel);
+ if(a==='yn')return answer(v);
+ change(()=>{({mup:()=>{const i=r.m.indexOf(v);r.m.splice(i-1,0,r.m.splice(i,1)[0])},mdel:()=>r.m=r.m.filter(x=>x!==v),madd:()=>r.m.push(v),eff:()=>r.e=+v,tool:()=>r.t=flip(r.t,v),rounds:()=>r.r=cl(r.r+ +v,0,9),mach:()=>r.w=v,where:()=>s.where=v,what:()=>s.what=flip(s.what,v),cmach:()=>s.w=v,cond:()=>s.c=v,span:()=>s.n=cl(s.n+ +v,1,Math.max(1,L.length-1-L.indexOf(s))),to:()=>s.to=v,when:()=>s.when=v,trounds:()=>{const q=ROLES[by(s.to).role];q.r=cl(q.r+ +v,0,9)},how:()=>s.how=v,del:0,askme:()=>L.splice(L.indexOf(s),0,merge_())}[a]||(()=>{}))()})}
+onact($('ed'),(a,v,b)=>{if(a==='del'&&v!==undefined)return change(()=>{by(sel).del=v==='true'});act(a,v,b)});
+// typing changes the step and the path beside it, the field keeps the focus
+let typed=null;$('ed').addEventListener('focusin',()=>typed=null);
+$('ed').addEventListener('input',e=>{const k=e.target.dataset.k,s=by(sel);if(!k||!s)return;if(!typed){typed=1;past.push(JSON.stringify([key(),list(),ROLES]));$('undo').disabled=false}
+ (s.t==='role'?ROLES[s.role]:s)[k]=e.target.value;run=null;$('reset').disabled=same();$('runb').textContent=T('Запустить');list().forEach((x,i)=>{const li=$('path').querySelector(`[data-id="${x.id}"]`);li.querySelector('.nm').textContent=name(x);li.querySelector('.sb').innerHTML=sub(x,i)});draw();roles()});
+$('ed').addEventListener('keydown',e=>{const p=e.target.closest('.pk');if(e.key==='Escape'&&adding!==null){adding=null;return editor(`[data-v="${sel}"]`)}if(!p)return;const id=p.dataset.v,a=list(),i=a.findIndex(s=>s.id===id),d=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0;
+ if(d){e.preventDefault();if(e.altKey){move(id,i+d);$('path').querySelector(`[data-v="${id}"]`).focus()}else{const n=a[i+d];if(n)$('path').querySelector(`[data-v="${n.id}"]`).focus()}}
+ else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();drop(id)}});
+$('undo').onclick=()=>{const p=past.pop();if(!p)return;const[k,l,r]=JSON.parse(p);[proj,proc]=k.split('/');PR[k]=l;ROLES=r;run=adding=null;paintAll()};
+$('reset').onclick=()=>{change(()=>{PR[key()]=READY[proc](proj);sel=null})};
+menu($('proj'),()=>[['billing-api','billing-api'],['web-app','web-app']],()=>proj,v=>{proj=v;sel=run=adding=null;editor()});
+
+// ---------- dragging: the others make room, the line redraws itself ----------
+let moved=false;$('path').addEventListener('pointerdown',e=>{moved=false;const li=e.target.closest('.stp'),g=e.target.closest('.grip');if(!li||e.button||!(g||(e.pointerType==='mouse'&&e.target.closest('.pk'))))return;
+ const id=li.dataset.id,a=list(),from=a.findIndex(s=>s.id===id),top0=()=>li.getBoundingClientRect().top;const y0=e.pageY,grab=e.clientY-top0();let base=0,on=false,to=from,rows,H,T0;if(g)e.preventDefault();
+ const mv=ev=>{if(!on){if(Math.abs(ev.pageY-y0)<5)return;if(small())sel=null;on=moved=true;adding=null;const was=top0();$('path').classList.add('drag');$('line').classList.add('drag');li.classList.add('up');rows=[...$('path').querySelectorAll('.stp')];H=rows.map(r=>r.querySelector('.pk').offsetHeight);T0=rows.map(r=>r.offsetTop);scrollBy(0,top0()-was);base=$('line').getBoundingClientRect().top+scrollY+T0[from]}
+  if(ev.clientY<70)scrollBy(0,-9);else if(ev.clientY>innerHeight-110)scrollBy(0,9);
+  let dy=ev.clientY+scrollY-grab-base;dy=cl(dy,-T0[from],T0[T0.length-1]+H[H.length-1]-T0[from]-H[from]);const c=T0[from]+dy+H[from]/2;to=0;rows.forEach((r,i)=>{if(i!==from&&T0[i]+H[i]/2<c-(i>from?-H[from]/2:H[from]/2)*1)to++});
+  const ord=a.slice();ord.splice(to,0,ord.splice(from,1)[0]);let y=T0[0];const ys=ord.map(s=>{const i=a.indexOf(s),t=y;y+=H[i];const top=i===from?T0[from]+dy:t;rows[i].style.transform=`translateY(${top-T0[i]}px)`;return(i===from?top:t)+H[i]/2});rail(ord,ys)};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',up);$('path').classList.remove('drag');$('line').classList.remove('drag');if(on){if(to!==from)move(id,to);else editor();setTimeout(()=>moved=false)}};
+ addEventListener('pointermove',mv);addEventListener('pointerup',up);addEventListener('pointercancel',up)});
+
+// ---------- the run: the task goes through exactly these steps ----------
+const FIX={d1:'столбцы при пустой сумме',d2:'тест на кавычки'},BUG={d1:'пустая сумма сдвигает столбцы',d2:'падает тест на кавычки'};
+function*trip(R){const a=list(),say=(i,h,y)=>{R.log.push({t:R.t,i,h,y});R.t+=2};let i=0,code=proc==='pr'||proc==='notes',first=true,no=false;const bugs=new Set(proc==='pr'?['d1','d2']:proc==='notes'?['d2']:[]),known=new Set(),used={};R.bugs=bugs;R.known=known;
+ while(i<a.length){const s=a[i];if(s.t!=='ret')R.seen[s.id]=(R.seen[s.id]||0)+1;
+  if(s.t==='role'){const r=ROLES[s.role],w=`<b>${esc(T(r.n))}</b> `,by_=` <i>${T(MOD[r.m[0]][0])}, ${r.w==='Любая'?'desk':r.w}</i>`;R.t+=r.k==='make'?6:3;
+   if(r.k==='make'){if(first){first=false;say('dot',w+(proc==='notes'?T('разобрал три замечания и поправил код'):T('написал код'))+by_);if(!code){bugs.add('d1');bugs.add('d2')}code=true;R.code=true}else{const k=[...known];k.forEach(x=>{bugs.delete(x);known.delete(x)});say('dot',w+(k.length?T('исправил ')+k.map(x=>T(FIX[x])).join(', '):T('переделал'))+by_)}}
+   else if(r.k==='plan')say('dot',w+(R.seen[s.id]>1?T('переделал план: четыре задачи'):T('разбил эпик на пять задач'))+by_);
+   else if(r.k==='find')say('dot',w+T('повторил баг, написал тест, который падает')+by_);
+   else if(!code)say('q',w+T('читать нечего: кода ещё нет'));
+   else if(r.k==='read'&&bugs.has('d1')){known.add('d1');R.notes=1;say('say',w+T('нашёл ошибку: ')+T(BUG.d1)+by_)}
+   else say('ok',w+T(r.k==='sec'?'дыр не нашла':r.k==='look'?'экран не менялся, замечаний нет':r.k==='own'?'закончила, замечаний нет':'замечаний нет')+by_)}
+  else if(s.t==='check'){R.t+=3;const w=`<b>${T('Проверки')}</b> `;if(!code)say('q',w+T('запускать не на чем: кода ещё нет'));else if(!s.what.length)say('q',w+T('пусто: ни одна не выбрана'));else if(bugs.has('d2')&&s.what.includes('Тесты')){known.add('d2');R.fail=1;say('say',w+T('не прошли: ')+T(BUG.d2))}else say('ok',w+T('прошли'))}
+  else if(s.t==='cmd'){say('ok',`<b>${esc(T(s.n))}</b> <i>${esc(s.c)}</i>`);if(proc==='pr'&&/review/.test(s.c))R.sent=1}
+  else if(s.t==='cond'){const c=COND[s.c],y=c[1]&&(code||s.c==='urgent');say('dot',`<b>${esc(T('Условие'))}</b> ${T(!code&&c[1]?'правки ещё нет':c[2])}, ${y?T('идём внутрь'):T('идём мимо')}`);if(!y){a.slice(i+1,i+1+s.n).forEach(x=>R.skip[x.id]=1);i+=s.n}}
+  else if(s.t==='ask'){R.asked++;const v=yield{s,q:T(s.q),yes:T(s.yes),no:T(s.no),known:[...known]};R.t+=4;say(v?'ok':'say',`<b>${T('Ты')}</b> ${T('ответил: ')}${esc(low(T(v?s.yes:s.no)))}`);no=!v;R.no=no;
+   if(no&&!(a[i+1]&&a[i+1].t==='ret'&&/no|any/.test(a[i+1].when)&&by(a[i+1].to))){R.stop='no';return}}
+  else if(s.t==='ret'){const hit={fail:known.has('d2'),notes:known.has('d1'),no,any:no||known.size>0}[s.when],t=a.findIndex(x=>x.id===s.to);
+   if(hit&&t>=0&&t<i){const r=ROLES[a[t].role];used[s.to]=used[s.to]||0;if(used[s.to]>=r.r){R.asked++;const v=yield{s,q:T('Круги кончились. Дать ещё один?'),yes:T('Да, ещё круг'),no:T('Нет, остановить'),known:[...known]};R.t+=4;if(!v){R.stop='rounds';say('say',`<b>${T('Ты')}</b> ${T('остановил задачу')}`);return}}
+    used[s.to]++;R.back++;R.seen[s.id]=(R.seen[s.id]||0)+1;no=R.no=false;say('back',`<b>kochet</b> ${T('вернул задачу: ')}${esc(T(r.n))}`);if(r.k!=='make'&&s.when!=='no'&&known.size)known.clear();i=t;continue}}
+  else if(s.t==='merge'){if(!code)say('q',`<b>${T('Слияние')}</b> ${T('сливать нечего: кода нет')}`);else{say('ok',`<b>kochet</b> ${T('слил ветку в main')}`);R.merged=clock(R.t-2)}}
+  i++}}
+function start(){run={t:22*60+4,log:[],seen:{},skip:{},asked:0,back:0};run.it=trip(run);sel=null;adding=null;next();editor();toRun()}
+const next=v=>{const n=run.it.next(v);run.wait=n.done?null:n.value;run.done=n.done};
+function answer(v){run.log.push({t:run.t,i:'say',h:`<b>${T('Вопрос тебе')}:</b> ${esc(run.wait.q)}`});next(v==='1');editor();const b=$('side').querySelector('.y .btn');if(b)b.focus({preventScroll:true});else{const r=$('side').querySelector('.res');r.focus({preventScroll:true});seen(r)}}
+const toRun=()=>{const j=$('side').querySelector(small()?'.y,.res':'.jr');if(!j)return;const r=j.getBoundingClientRect();if(small()){if(r.bottom>innerHeight-20||r.top<60)scrollBy(0,$('side').getBoundingClientRect().top-90)}else if(r.top<0||r.top>innerHeight*.7)scrollBy(0,r.top-80)};
+$('runb').onclick=start;
+function journal(){const R=run,w=R.wait;let h=`<div class="jr"><div class="jh"><b>${T('Прогон')} <span class="m d">#124</span></b><button class="lkb" type="button" data-a="pick" data-v="${list().find(s=>s.t==='role')?.id||list()[0].id}">${T('К настройкам')}</button></div><ol class="ev">${R.log.map(l=>`<li><time class="m">${clock(l.t)}</time>${use(l.i)}<span>${l.h}</span></li>`).join('')}`;
+ if(w)h+=`<li class="y"><time class="m">${clock(R.t)}</time>${use('me')}<span><b>${T('Нужен ты: ')}${esc(low(w.q))}</b>${w.known.length?`<br>${T('Осталось неисправленным: ')}${w.known.map(x=>T(BUG[x])).join(', ')}`:''}<div><button class="btn amb" type="button" data-a="yn" data-v="1">${esc(w.yes)}</button><button class="btn two" type="button" data-a="yn" data-v="0">${esc(w.no)}</button></div></span></li>`;
+ h+='</ol>';if(R.done){const a=list(),p=[],left=[...R.bugs],kn=left.filter(x=>R.known.has(x)),un=left.filter(x=>!R.known.has(x)),has=t=>a.some(s=>s.t===t&&(R.seen[s.id]));
+  const head=R.stop==='no'?T('Остановлена: ты ответил «нет», возврата после вопроса нет.'):R.stop?T('Остановлена: круги кончились.'):R.merged?T('Слито в ')+R.merged+(left.length?T(', но с ошибкой.'):'.'):proc==='pr'&&R.sent?T('Замечания отправлены.'):T('Процесс пройден.')+(R.code&&!a.some(s=>s.t==='merge')&&proc!=='notes'?T(' Код остался в ветке: слияния в процессе нет.'):'');
+  p.push(`<p>${(R.asked?T('Тебя спросили ')+times(R.asked):T('Тебя не спрашивали'))+'. '+(R.back?T('Работа возвращалась ')+times(R.back)+'.':T('Возвратов не было.'))}</p>`);
+  if(proc==='pr'){if(kn.length)p.push(`<p class="w">${T('Нашли: ')}${kn.map(x=>T(BUG[x])).join(', ')}.</p>`)}else if(kn.length)p.push(`<p class="w">${T('Нашли, но не исправили: ')}${kn.map(x=>T(BUG[x])).join(', ')}. ${R.stop?'':T('После находки нет возврата к автору.')}</p>`);
+  if(un.includes('d1'))p.push(`<p class="w">${T('Никто не заметил: ')}${T(BUG.d1)}. ${T('Код никто не читал.')}</p>`);if(un.includes('d2'))p.push(`<p class="w">${T('Никто не заметил: ')}${T(BUG.d2)}. ${T('Тесты никто не запускал.')}</p>`);
+  h+=`<div class="res" tabindex="-1" role="status"><b>${head}</b>${p.join('')}</div>`}return h+'</div>'}
+
+// ---------- the roles as a list and a sheet ----------
+let rs='security';const state=k=>ROLES[k].own?'твоя':JSON.stringify({...ROLES[k]})!==JSON.stringify(RAW[k])?'готовая, с правками':'готовая';
+function names(){fill($('names'),Object.keys(ROLES).map(k=>`<li><button type="button" data-a="role" data-v="${k}" aria-pressed="${k===rs}">${esc(T(ROLES[k].n))}<span>${T(state(k))}</span></button></li>`).join('')+`<li><button type="button" data-a="newrole">${T('Новая роль')}<span>${ic('plus')}</span></button></li>`)}
+const facts=r=>`${models(r)}. ${T('Усилие')} ${low(T(EFF[r.e]))}. ${T('Инструменты')}: ${r.t.length?r.t.map(x=>low(T(x))).join(', '):T('никаких')}. ${T('Кругов')}: ${r.r}. ${T('Машина')}: ${low(T(r.w))}.`;
+function roles(){if(!ROLES[rs])rs='security';names();const r=ROLES[rs];if($('sheet').contains(document.activeElement)&&document.activeElement.dataset.k)return;
+ fill($('sheet'),`<div class="ih"><input data-k="n" aria-label="${T('Название')}" value="${at(T(r.n))}"></div><textarea class="tx" data-k="i" rows="4" aria-label="${T('Инструкция')}">${esc(T(r.i))}</textarea><p class="facts">${facts(r)}</p>${r.last?`<div class="last"><span class="lk1">${T('Недавняя работа')} <span class="m">${r.last[0]}</span></span>${T(r.last[1])}</div>`:''}<div class="bt"><button class="btn" type="button" data-a="use">${T('Поставить в процесс')}</button>${!r.own&&state(rs)!=='готовая'?`<button class="lkb" type="button" data-a="raw">${T('Вернуть готовую')}</button>`:''}</div>`)}
+onact($('names'),(a,v)=>{if(a==='role'){rs=v;roles()}else{change(()=>{rs='x'+Date.now();ROLES[rs]=role('Новая роль','own','Напиши, что она делает и на что смотрит.',['s'],1,['Код'],2,'Любая',1)});const i=$('sheet').querySelector('input');i.focus({preventScroll:true});i.select()}});
+$('sheet').addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;ROLES[rs][k]=e.target.value;run=null;names();editor()});$('sheet').addEventListener('focusout',e=>{if(e.target.dataset.k&&!$('sheet').contains(e.relatedTarget))setTimeout(roles)});
+onact($('sheet'),a=>{if(a==='raw')return change(()=>{ROLES[rs]=JSON.parse(JSON.stringify(RAW[rs]))});const L=list();let i=L.map(s=>s.t==='role').lastIndexOf(true)+1;adding=i;const k=rs;put('role:'+k);$('ed').scrollIntoView({block:'start'})});
+
+// ---------- the limits ----------
+const LAW=[['urgent','Метка «срочно»','Сильная модель, сколько бы ни потратили'],['week','Команда потратила больше 80% недели','Без дорогой модели'],['night','Ночью, с 23:00 до 8:00','Сначала локальная модель']],Q={urgent:1,week:1,night:1,w:64,isn:false,isu:false};
+function limits(){fill($('laws'),LAW.map(([k,a,b])=>`<li><button type="button" data-a="${k}" aria-pressed="${!!Q[k]}"><i class="sw"></i><span><b>${T(a)}</b>${T(b)}</span></button></li>`).join(''));
+ $('week').value=Q.w;$('week').style.setProperty('--v',Q.w+'%');$('weekv').textContent=Q.w+'%';fill($('now'),tg('isn',Q.isn,'Сейчас ночь')+tg('isu',Q.isu,'Метка «срочно»'));
+ const law=Q.isu&&Q.urgent?0:Q.w>80&&Q.week?1:Q.isn&&Q.night?2:-1,m=law<0||law===0?'s':law===1?'f':'l',src=m==='l'?3:Q.w<100?1:2,why=law<0?T('Ни одно правило не сработало, модель берётся по роли.'):T('Сработало правило: ')+low(T(LAW[law][1]))+'.';
+ const S=[['Подписка 1','кончилась, вернётся в четверг',100],['Рабочая подписка',Q.w>99?'кончилась, вернётся в понедельник':Q.w+'%',Q.w],['API',T('$12 из $40 за месяц'),30],['Локальная модель','на server, без лимита',0]];
+ $('sr').innerHTML=S.map(([n,x,v],i)=>`<li class="${i===src?'it':''}">${i===src?use('run'):v>99?use('q'):use('dot')}<b>${T(n)}</b><span class="d">${T(x)}</span>${i<3?`<div class="mtr" style="--v:${v}%"></div>`:''}</li>`).join('');
+ $('who').innerHTML=`<b>${T('Задачу #133 возьмёт ')}${T({s:'сильная модель',f:'быстрая модель',l:'локальная модель'}[m])}${src<3?', '+(src===2?'API':low(T(S[src][0]))):''}.</b> ${why}`}
+const lim=a=>{Q[a]=!Q[a];limits()};onact($('laws'),lim);onact($('now'),lim);$('week').oninput=e=>{Q.w=+e.target.value;limits()};
+
+// ---------- the machines ----------
+const MS=['desk','server','laptop'],ROWS=[['p','billing-api'],['p','web-app'],['r','Автор'],['r','Ревьюер'],['r','Проверки']],W={on:{desk:1,server:1,laptop:1},may:{desk:['billing-api','web-app','Ревьюер'],server:['billing-api','web-app','Автор','Проверки'],laptop:['web-app','Автор','Ревьюер']},jobs:[['#131','web-app','Автор','laptop'],['#130','web-app','Ревьюер','desk'],['#129','billing-api','Проверки','server']],note:null};
+const can=(m,j)=>W.on[m]&&W.may[m].includes(j[1])&&W.may[m].includes(j[2]);
+function deal(){W.note=W.note||[];for(const j of W.jobs)if(!can(j[3],j)){const old=j[3],n=MS.filter(m=>can(m,j)).sort((a,b)=>W.jobs.filter(x=>x[3]===a).length-W.jobs.filter(x=>x[3]===b).length)[0]||null;j[3]=n;if(old||n)W.note.push(n?`<span class="m">${j[0]}</span> ${old?T('вернулась, её взял '):T('дождалась, её взял ')}<span class="m">${n}</span>.`:`<span class="m">${j[0]}</span> ${T('ждёт в очереди: взять её некому.')}`)}}
+function machines(){const c=(m,k)=>`<td class="${W.on[m]?'':'zz'}"><button class="ck" type="button" data-a="${m}" data-v="${k}" aria-pressed="${W.may[m].includes(k)}" aria-label="${m}: ${at(T(k))}"><i>${ic('ok')}</i></button></td>`,row=([t,k])=>`<tr><th scope="row"${t==='p'?' class="m"':''}>${T(k)}</th>${MS.map(m=>c(m,k)).join('')}</tr>`;
+ fill($('mx'),`<thead><tr><th></th>${MS.map((m,i)=>`<th scope="col"><b>${m}</b>${i?`<button class="lkb" type="button" data-a="nap" data-v="${m}">${W.on[m]?T('Усыпить'):T('Спит. Разбудить')}</button>`:`<span style="padding-top:6px">${T('раздаёт задачи')}</span>`}</th>`).join('')}</tr></thead><tbody>${ROWS.map(row).join('')}<tr class="nw"><th scope="row">${T('Сейчас')}</th>${MS.map(m=>`<td>${W.jobs.filter(j=>j[3]===m).map(j=>`<p><span class="m">${j[0]}</span> ${T(j[2])}</p>`).join('')||`<p class="d">${W.on[m]?T('свободен'):T('спит')}</p>`}</td>`).join('')}</tr></tbody>`);
+ $('mxs').innerHTML=W.note&&W.note.length?W.note.join(' '):T('Все задачи разобраны.')}
+onact($('mx'),(a,v)=>{W.note=[];if(a==='nap'){W.on[v]=!W.on[v];W.note.push(`<span class="m">${v}</span> ${W.on[v]?T('проснулся.'):T('уснул.')}`)}else W.may[a]=flip(W.may[a],v);deal();machines()});
+
+// ---------- control: the phone, the hours, the report ----------
+const Y=[['merge','Слияние',1],['plan','План эпика',1],['dep','Новая библиотека',1],['db','Миграция базы',1],['out','Выкладка',0]],C={from:9,to:23,ans:null,by:'m'};Y.forEach(y=>C[y[0]]=!!y[2]);
+const WAIT=[['db','Миграция базы','billing-api #125'],['dep','Новая библиотека','web-app #130'],['out','Выкладка','web-app #122']];
+function control(){fill($('yes'),Y.map(y=>tg(y[0],C[y[0]],y[1])).join(''));const at_=22,ok=at_>=C.from&&at_<C.to,h=n=>n+':00';
+ fill($('hrs'),`<div><div class="hl">${T('с')} ${num('from',h(C.from),'Писать с')}</div><div class="hl">${T('до')} ${num('to',h(C.to),'Писать до')}</div></div><div class="day24"><i style="left:${C.from/.24}%;right:${100-C.to/.24}%"></i></div><div class="tk m"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`);
+ const A=['15 минут','Час','Сутки'];
+ fill($('ph'),`<div class="tm"><span>22:40</span><span class="d" style="font-weight:500">kochet</span></div>${!ok?`<div class="dn"><h4>${T('Тихие часы')}</h4><p style="margin-top:6px">${T('Автор спросил про #131. Вопрос придёт в ')}${h(C.from)}${T(', а пока kochet берёт другие задачи.')}</p></div>`:C.ans===null?`<div class="qq"><p>${T('Автор спрашивает')} · <span class="m">#131</span></p><h4>${T('Сколько живёт ссылка для входа?')}</h4><p>${T('Сейчас в коде 15 минут, в задаче не сказано.')}</p><div>${A.map((x,i)=>`<button class="btn ${i?'two':'amb'}" type="button" data-a="ans" data-v="${i}">${T(x)}</button>`).join('')}</div></div>`:`<div class="dn"><h4>${T('Ответ ушёл: ')}${low(T(A[C.ans]))}</h4><p style="margin-top:6px">${T('Автор продолжил')} <span class="m">#131</span>.</p><button class="lkb" type="button" data-a="again">${T('Изменить ответ')}</button></div>`}<p class="mo">${T('Другие решения сегодня')}</p><ul>${WAIT.map(([k,n,w])=>`<li>${use(!C[k]?'ok':ok?'me':'q')}<b>${T(n)}</b><span>${w}<br>${!C[k]?T('Сделано без вопроса'):ok?T('Ждёт твоего «да»'):T('Спросит в ')+h(C.from)}</span></li>`).join('')}</ul>`);
+ const D={m:[['Автор, локальная',44,'11 из 25'],['Автор, быстрая',31,'14 из 45'],['Автор, сильная',12,'7 из 58']],p:[['web-app',34,'20 из 59'],['billing-api',17,'12 из 69']]}[C.by];
+ $('repk').innerHTML=[['m','По моделям'],['p','По проектам']].map(([k,n])=>`<button type="button" data-a="by" data-v="${k}" aria-pressed="${C.by===k}">${T(n)}</button>`).join('');
+ $('rep').innerHTML=D.map(([n,p,o])=>`<tr><th scope="row">${T(n)}</th><td class="n">${p}%</td><td class="bx"><div class="mtr" style="--v:${p}%"></div></td><td class="o">${T(o)}</td></tr>`).join('')}
+onact($('yes'),a=>{C[a]=!C[a];control()});onact($('hrs'),(a,v)=>{if(a==='from')C.from=cl(C.from+ +v,0,C.to-1);else C.to=cl(C.to+ +v,C.from+1,24);control()});onact($('ph'),(a,v)=>{C.ans=a==='ans'?+v:null;control()});onact($('repk'),(a,v)=>{C.by=v;control();$('repk').querySelector(`[data-v=${v}]`).focus({preventScroll:true})});
+function pieces(){run=null;hero();paintAll();limits();machines();control()}
+
+// ---------- copy ----------
+document.querySelectorAll('.cp').forEach(b=>b.onclick=async()=>{const code=(b.closest('.bar')?b.closest('.cd'):b.parentNode).querySelector('code'),s=code.textContent;let ok=false;
+ try{await navigator.clipboard.writeText(s);ok=true}catch(e){const a=document.createElement('textarea');a.value=s;a.className='vh';document.body.append(a);a.select();ok=document.execCommand('copy');a.remove();b.focus()}
+ if(!ok)getSelection().selectAllChildren(code);
+ b.textContent=ok?T('Скопировано'):T('Выделено');$('said').textContent=ok?T('Скопировано'):T('Текст выделен, скопируй его сам');clearTimeout(b.t);b.t=setTimeout(()=>{b.textContent=T('Копировать');$('said').textContent=''},1600)});
+
+byHash();speak();all(true);document.fonts.ready.then(()=>all());
+let wide=small();addEventListener('resize',()=>{if(small()!==wide){wide=small();editor()}});
+dark.addEventListener('change',()=>{if(mode==='system')all()});
+addEventListener('hashchange',()=>{byHash();all()});
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(all,120)});
+let bw=0;new ResizeObserver(()=>{const b=document.querySelector('.below'),dh=b.clientHeight-(+shown.split(',')[2]||0);if(b.clientWidth!==bw||dh>400||dh<-240){bw=b.clientWidth;clearTimeout(rt);rt=setTimeout(all,120)}draw()}).observe(document.querySelector('.below'));
+setInterval(()=>{if(mode==='time')all()},60000);
+</script>
+</body></html>
