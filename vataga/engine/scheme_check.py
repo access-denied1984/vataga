@@ -53,13 +53,13 @@ def _names(text):
 MOVED = "result == 'base moved'"      # the `when` of an edge that only follows a real move of the base or the head
 
 
-MERGED = ("result == 'behind'", "result == 'changed'")      # the `when` of an edge of a merge back to `merge base`: the merge saw the target move
+MERGED = ("result == 'behind'", "result == 'changed'", "result == 'still off'")      # the `when` of an edge back from a merge: it saw the target move, or another part of the task merged
 MERGES = ("merge", "merge locally")
 TAKEN_IN = "result == 'moved'"        # the `when` of the edge of a `push` that takes in back to itself: each turn needs a new push of somebody else
 
 
 def _moves(scheme, e):
-    """Whether the edge `e` only follows a real move of what its step read: `base moved`, `behind` or `changed` of a merge, or `moved` of a `push` that takes in."""
+    """Whether the edge `e` only follows a real move of what its step read: `base moved`, `behind`, `changed` or `still off` of a merge, or `moved` of a `push` that takes in."""
     node = scheme.nodes.get(e.from_)
     action = node is not None and node.kind == "action"
     return (e.when == MOVED or (e.when in MERGED and action and (node.do or node.id) in MERGES)

@@ -362,6 +362,7 @@ class Git:
         self.w.fork_bases.append(base)
         return self.w.target if self.w.target and self.w.holds_target(head) else "fork"
     def text_at(self, rev, path): return self.files(rev).get(path)
+    def paths_at(self, rev): return sorted(self.files(rev))
 
     def changed_paths(self, base, head, renames=True):
         before, after = self.files(base), self.files(head)

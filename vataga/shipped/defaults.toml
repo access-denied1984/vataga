@@ -1537,6 +1537,13 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
+# Another part was merged since the rules were checked: they are asked again.
+[workflows."task".edges."merge: still off"]
+from = "merge"
+to = "rules"
+when = "result == 'still off'"
+order = 1
+
 [workflows."task".edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -1910,7 +1917,7 @@ return = true
 # A pull request on another base than wanted (the blocker merged) is retargeted until the work is delivered.
 [workflows."task".interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed' || result('merge') == 'still off') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "retarget"
 order = 0
 return = true
@@ -2616,6 +2623,13 @@ order = 1
 from = "task status: done"
 to = "done"
 when = "passed() && in_epic_branch"
+order = 1
+
+# Another part was merged since the rules were checked: they are asked again.
+[workflows."task local".edges."merge locally: still off"]
+from = "merge locally"
+to = "rules"
+when = "result == 'still off'"
 order = 1
 
 [workflows."task local".edges."merge locally: behind"]
@@ -3851,6 +3865,13 @@ order = 1
 from = "open PR start"
 to = "open PR gate"
 
+# Every result of a merge is routed; an epic asks for no other part, so its merge gives none.
+[workflows.epic.edges."merge: still off"]
+from = "merge"
+to = "rules"
+when = "result == 'still off'"
+order = 1
+
 [workflows.epic.edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -4902,6 +4923,13 @@ order = 1
 [workflows."epic local".edges."epic start: branch"]
 from = "epic start"
 to = "epic branch"
+
+# Every result of a merge is routed; an epic asks for no other part, so its merge gives none.
+[workflows."epic local".edges."merge locally: still off"]
+from = "merge locally"
+to = "rules"
+when = "result == 'still off'"
+order = 1
 
 [workflows."epic local".edges."merge locally: behind"]
 from = "merge locally"

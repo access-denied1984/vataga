@@ -941,9 +941,20 @@ or table row, a changed `Background` or description of a `Feature` or `Rule`, a 
 taken out of an example of another task, a `.feature` that does not parse or holds two examples with one key, and any change of a
 file of the rules that is no `.feature` (compared whole). Each problem names its path and line.
 
+A head must also leave none of its own examples off. Every `.feature` under `paths` at the head is read, also one the head did not
+change, and each example that carries both a tag of an own number and `target_tag` is the problem
+`<path>:<line>: this example of the task is still off`. A task's own number is its own. The examples of a split task are asked of its
+last open part: the part whose every other sibling (`epic_members` of the parent in the tracker) is closed or has its work merged (its
+journal holds the merge and no new round began after it), so on up the parents. For an epic the own numbers are those of `epic_tasks`.
+
+The action `merge` or `merge locally` of a task whose workflow passed this check asks the same again under the lock of the merge, since
+another part may have been merged meanwhile. A problem makes its result `still off`, which leads back to `rules`; nothing is merged.
+After a merge it journals `{work_merged: <head>}` before the lock is released, for the next part to read.
+
 - `ok`: the node passes. `changed` in `task` and `task local`: the task goes back to its worker with the problems (the edge
   `rules: changed`, counted as a round of the worker); in `epic` and `epic local` the owner is asked (`rules: changed`, options
-  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent holds the step (`Pending`).
+  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent, the parts of a parent or the tasks of an
+  epic holds the step, and the merge (`Pending`).
 - For an epic the tags it may turn on are its own (when its id is a number), those of every member of `epic_tasks`, and their parents.
 - The scheme check warns, for a repository with `paths` set, of every workflow in which a `merge` or `merge locally` node is
   reachable without passing a `rules` node that has `per = ["head"]` and the same merge in `args.merge`.
