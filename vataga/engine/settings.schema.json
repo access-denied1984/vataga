@@ -2851,7 +2851,7 @@
         "start_record_wait": {
           "type": "integer",
           "minimum": 0,
-          "description": "Does nothing: it went with the daemon's loop."
+          "description": "Seconds at most that a start records the runs that finished while the core was gone before it reads the queue."
         },
         "lost_limit": {
           "type": "integer",

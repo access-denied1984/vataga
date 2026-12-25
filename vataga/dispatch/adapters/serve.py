@@ -7,6 +7,7 @@ that the loop goes on finding the steps that hang (`hang_the_slow`) while a poll
 and a restart of the core stops nothing (a new epoch takes back the leases of the machine's earlier ones at once).
 
 `Core.tick` is `hang_the_slow` and `work` in turn; `serve` runs `work` on its own thread and `hang_the_slow` on the asyncio loop until it is told to stop.
+A told stop ends within `daemon.stop_wait`, whatever still runs (`serve_until_stopped`).
 """
 import asyncio
 import errno
@@ -199,7 +200,10 @@ class Core:
         self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.next_holds, self.next_rules_waits, self.holds_closed = 0.0, 0.0, set()
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
+        self.moved = set()       # the repositories where a step has started since the core began (`moving`)
+        self.paused, self.pause_shown = set(), {}       # the repositories whose reads are paused; by repository, the reset its notice tells (None: no notice)
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
+        self.record_until = None        # while the finished runs found at a start are recorded and no queue is read: when that wait ends
 
     # ---- the start
 
@@ -234,9 +238,34 @@ class Core:
         for lease in self.store.leases():
             if lease.executor == self.executor:
                 self.look_at_runs(lease.reference, now, 1)      # a run it held may have ended while no core ran
+        self.find_unrecorded(now)
         self.cursor = self.store.last_event()
         self.look_for_unfinished(self.pulled)
         self.log(f"core started: epoch {self.executor.epoch}, repositories {', '.join(sorted(self.pulled)) or 'none'}")
+
+    def find_unrecorded(self, now):
+        """Each task with a finished run its journal does not have is ready. Until they are stepped, for `daemon.start_record_wait` seconds at
+        most, the queue is not read and nothing new starts (`records_only`, `end_recording`). A runner reads no queue."""
+        if self.remote:
+            return
+        for reference, _entries in self.journals(self.pulled):
+            if self.held_unmigrated(reference) or self.class_of(reference) != 0:
+                continue
+            lease = self.store.lease(reference)
+            if lease is None or lease.executor == self.executor:        # another machine's task is its to record
+                events.run_ended(self.store, reference, now)
+                self.record_until = now + self.value("daemon.start_record_wait")
+
+    def records_only(self):
+        """Whether a step may only record what has finished: at a start, and while an update of the code waits."""
+        return self.record_until is not None or self.holds_for_update()
+
+    def end_recording(self, now):
+        """After a dispatch: the records of the start are over when it left no step or read to wait for, or their time has passed."""
+        if self.record_until is None:
+            return
+        if events.records_over(now, self.record_until, bool(self.reading), any(not flight.hung for flight in self.flights.values())):
+            self.record_until = None
 
     def watch_all(self):
         """The runs of every task of the pulled repositories are watched: a core that starts finds the runs an earlier one left."""
@@ -325,6 +354,12 @@ class Core:
     def value(self, key):
         return self.loaded.value(key)
 
+    def unfinished(self):
+        """The futures of the pool that still run: the interpreter's exit would wait for each of them."""
+        found = (*(flight.future for flight in self.flights.values()), *self.passing.values(), *self.reading.values(), *self.jobs.values(),
+                 *self.chatting.values())
+        return [future for future in found if not future.done()]
+
     # ---- one turn
 
     def tick(self):
@@ -358,6 +393,8 @@ class Core:
         self.expire(now)
         self.flush_chats(now)
         self.dispatch(now)
+        self.end_recording(now)
+        self.watch_paused_reads()
         self.watch_idle_queues(now)      # after the dispatch: what starts in this turn has not stood still
         self.record_held()
 
@@ -472,6 +509,9 @@ class Core:
         self.busy_until.pop(repository, None)
         self.migrated.discard(repository)
         self.unmigrated.pop(repository, None)
+        self.moved.discard(repository)
+        self.paused.discard(repository)
+        self.pause_shown.pop(repository, None)
         self.rounds = {reference for reference in self.rounds if reference.rpartition("#")[0] != repository}
         self.chat_wait = {reference: ref for reference, ref in self.chat_wait.items() if ref.repository != repository}
         self.log(f"core: {repository} is handed over no longer")
@@ -565,6 +605,8 @@ class Core:
                 self.versions[ref.text()] = version
             for reference in events.found(self.store, repository, changed, now, titles):
                 self.log(f"core: {reference}: found")
+        if self.record_until is not None and now < self.record_until:
+            return      # the finished runs of a start are recorded before a queue is read
         for repository in sorted(self.pulled):
             if repository in self.passing:
                 continue
@@ -824,8 +866,9 @@ class Core:
     # ---- the steps
 
     def dispatch(self, now):
-        """Take the ready tasks into the free slots, under a lease each, and step them on the pool."""
-        if self.exit_code is not None or self.holds_for_update() or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
+        """Take the ready tasks into the free slots, under a lease each, and step them on the pool. While `records_only` only the tasks with
+        something to record are taken."""
+        if self.exit_code is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None}
@@ -838,7 +881,7 @@ class Core:
         state = self.state if self.state is not None else state_root()
 
         def may(reference, taken):
-            return ((self.may_start(reference.rpartition("#")[0]) or (not self.machine_causes.get(reference.rpartition("#")[0]) and reference.rpartition("#")[0] not in self.token_causes and self.class_of(reference) == 0))
+            return (self.may_take_up(reference)
                     and problem_cases.may_ask(found, reference, {*self.flights, *taken})
                     and (not on_hub or hub.may_take(state, self.loaded, self.store, self.machine, reference)))
 
@@ -870,6 +913,13 @@ class Core:
                 with self.store.transaction() as tx:
                     tx.drop_ready(item.reference)
 
+    def may_take_up(self, reference):
+        """Whether the task's step may be taken now: its repository may start, or the step records what has finished."""
+        repository = reference.rpartition("#")[0]
+        if not self.records_only() and self.may_start(repository):
+            return True
+        return not self.machine_causes.get(repository) and repository not in self.token_causes and self.class_of(reference) == 0
+
     def dispatch_leased(self, free, found, now):
         """A runner steps the ready tasks whose lease it holds and that did not expire, then takes new ones from its hub into the slots left."""
         total = self.value("queue.parallel") - self.held_slots()
@@ -877,13 +927,15 @@ class Core:
             lease = self.store.lease(item.reference)
             if (lease is None or lease.executor != self.executor or lease.until <= now or item.reference in self.flights
                     or item.reference in self.unreported or total <= 0 or free.get(item.repository, 0) <= 0
-                    or (not self.may_start(item.repository) and (self.machine_causes.get(item.repository) or item.repository in self.token_causes or self.class_of(item.reference) != 0))
+                    or not self.may_take_up(item.reference)
                     or not problem_cases.may_ask(found, item.reference, self.flights)):
                 continue
             with self.store.transaction() as tx:
                 tx.drop_ready(item.reference)
             total, free[item.repository] = total - 1, free[item.repository] - 1
             self.start_step(lease, now)
+        if self.records_only():
+            return
         slots = {}
         for repository, count in sorted(free.items()):
             if self.may_start(repository) and (count := min(count, total)) > 0:
@@ -989,7 +1041,8 @@ class Core:
         self.log(f"core: {reference}: step")
         self.moving(repository)
         self.mark(reference, engine, ref)
-        stepped = engine if self.may_start(repository) else replace(engine, hold=True)      # held: it records a finished run and starts nothing
+        starts = not self.records_only() and self.may_start(repository)
+        stepped = engine if starts else replace(engine, hold=True)      # held: it records a finished run and starts nothing
         self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, stepped, ref), now)
 
     def release(self, lease, now):
@@ -1508,6 +1561,54 @@ class Core:
         if self.door is not None:
             self.door.front.inbox_changed = True
 
+    def watch_paused_reads(self):
+        """One inbox notice for each GitHub account whose reads are paused (`daemon.rate_reserve`), in journal 0 of the first pulled repository
+        that reads through it, closed when the reads go on. The first look at a repository closes the notice an earlier daemon left, and asks
+        again when the pause goes on."""
+        if self.intake is None:
+            return
+        def not_kept(repository, error):     # a notice that cannot be written must not stop the queue
+            self.log(f"core: {repository}: the notice of the paused reads was not kept: {error}")
+
+        paused = []
+        for repository in sorted(self.pulled):
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            try:
+                found = self.intake.paused_reads(engine)
+            except Exception as error:
+                not_kept(repository, error)
+                continue
+            if found is None:
+                self.paused.discard(repository)
+            else:
+                self.paused.add(repository)
+            paused.append((repository, found))
+        for repository, reserve in events.pause_notices(paused).items():
+            if not events.tell_again(self.pause_shown, repository, reserve):
+                continue
+            try:
+                self.tell_pause(repository, reserve)
+                self.pause_shown[repository] = None if reserve is None else reserve.reset
+            except Exception as error:
+                not_kept(repository, error)
+
+    def tell_pause(self, repository, reserve):
+        """Close the notice of a paused read in journal 0 of the repository, and ask it anew for the `reserve` GitHub told (None: not)."""
+        notices = Journal(repository, 0, self.state)
+        ask = inbox.open_ask_of(notices.read(), daemon.RATE_LIMITED_TOKEN, daemon.RATE_LIMITED)
+        if ask:
+            notices.append(inbox.closing_step(ask, "core", "resumed"))
+        if reserve is not None:
+            at = datetime.fromtimestamp(reserve.reset).astimezone().isoformat(timespec="seconds")
+            notices.append({"asked": f"{daemon.RATE_LIMITED}: reads paused until {at}", "token": daemon.RATE_LIMITED_TOKEN, "options": {},
+                            "head": None, "source": "core", "reason": f"GitHub has {reserve.remaining} requests left (daemon.rate_reserve is "
+                            f"{self.loaded_of(repository).value('daemon.rate_reserve')})"})
+            self.log(f"core: {repository}: {daemon.RATE_LIMITED}: reads paused until {at}")
+        if (ask or reserve is not None) and self.door is not None:
+            self.door.front.inbox_changed = True
+
     def watch_idle_queues(self, now):
         """The idle queue of each pulled repository; a runner's is its hub's to watch."""
         for repository in [] if self.remote else sorted(self.pulled):
@@ -1517,7 +1618,7 @@ class Core:
         """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the
         repository's journal 0, closed when a step of the repository starts (`moving`)."""
         limit = self.value("daemon.idle_notice")
-        if limit <= 0 or self.holds_for_update() or not self.may_start(repository) or self.free_for(repository) <= 0:
+        if limit <= 0 or self.holds_for_update() or repository in self.paused or not self.may_start(repository) or self.free_for(repository) <= 0:
             return
         if sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return      # every thread is hung: its own notice says why no step starts
@@ -1542,11 +1643,15 @@ class Core:
     def moving(self, repository):
         """A step of the repository started: the idle clock begins again, and an open idle notice is closed."""
         self.started[repository] = self.clock()
-        if repository in self.idle_open:
+        first = repository not in self.moved      # the first start since the core began: the notice an earlier daemon asked is closed too
+        self.moved.add(repository)
+        if repository in self.idle_open or first:
             self.idle_open.discard(repository)
             notices = Journal(repository, 0, self.state)
             if ask := inbox.open_ask_of(notices.read(), daemon.IDLE_TOKEN, daemon.IDLE):
                 notices.append(inbox.closing_step(ask, "core", "moving"))
+                if self.door is not None:
+                    self.door.front.inbox_changed = True
 
     # ---- the code
 
@@ -1706,6 +1811,59 @@ class Core:
             self.log(f"core: {reference}: a run ended")
 
 
+STOP_GRACE = 1      # seconds past `daemon.stop_wait` a stop has to end by itself before `guard_stop` leaves for it
+STOP_LOOK = 0.05    # seconds between two looks at what a told stop waits for
+
+
+def leave(code):
+    """End the process at once with `code`: the adapter programs stop and the log is flushed; what still runs on the pool is not waited for."""
+    bridge.stop_all()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
+def stop_deadline(core, noted) -> float:
+    """When the told stop must be over, by the core's clock; the first who asks sets it (`noted`)."""
+    return noted.setdefault("at", core.clock() + core.value("daemon.stop_wait"))
+
+
+def guard_stop(core, stop, over, noted, leave):
+    """Leave when a told stop is not over in its time: a turn or the close may block for good."""
+    stop.wait()
+    if over.is_set():
+        return
+    deadline = stop_deadline(core, noted)
+    core.log(f"core: the stop waits for what is in flight, at most {core.value('daemon.stop_wait')} seconds")
+    while not over.wait(STOP_LOOK):
+        if core.clock() >= deadline + STOP_GRACE:
+            core.log("core: the stop waited long enough: leaving")
+            leave(core.exit_code or 0)
+            return
+
+
+def serve_until_stopped(core, stop, leave):
+    """Serve `core` until `stop` is set or it asks for its exit, and close it. A told stop waits for the work in flight for `daemon.stop_wait`
+    seconds at most; what still runs then is cut off by `leave(code)`. An exit for an update waits for none (`run_core`)."""
+    over, noted, cut = threading.Event(), {}, False
+    threading.Thread(target=guard_stop, args=(core, stop, over, noted, leave), daemon=True, name="stop-guard").start()
+    try:
+        asyncio.run(core.serve(stop))
+        if stop.is_set() and core.exit_code is None:
+            deadline = stop_deadline(core, noted)
+            while (busy := bool(core.unfinished())) and core.clock() < deadline:
+                time.sleep(STOP_LOOK)
+            cut = busy      # the steps keep what they write through until here: the core closes after the wait
+    finally:
+        core.shutdown()
+        bridge.stop_all()      # the adapter programs
+        over.set()
+        stop.set()      # a guard that was never told to stop ends
+    core.log("core stopped")
+    if cut:
+        leave(core.exit_code or 0)
+
+
 def run_core(machine_file, log=print):
     """Serve in the foreground until SIGTERM or SIGINT; `AlreadyRunning` when another core holds the lock."""
     core = Core(machine_file, log=lambda text: log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"), door=Door)
@@ -1714,12 +1872,7 @@ def run_core(machine_file, log=print):
         signal.signal(name, lambda *_: stop.set())
     with serving(core.state):
         core.start()
-        try:
-            asyncio.run(core.serve(stop))
-        finally:
-            core.shutdown()
-            bridge.stop_all()      # the adapter programs
-        core.log("core stopped")
+        serve_until_stopped(core, stop, leave)
     if core.exit_code and core.flights:     # an update past `daemon.update_wait`: the exit cuts the steps off, the interpreter would wait for them
         sys.stdout.flush()
         sys.stderr.flush()

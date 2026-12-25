@@ -37,6 +37,7 @@ DUTIES = {
     "harvest": (serve.Core, "harvest"),
     "watch_repairs": (serve.Core, "watch_repairs"),
     "watch_idle": (serve.Core, "watch_idle_queues"),
+    "pause_reads": (serve.Core, "watch_paused_reads"),
     "watch_holds": (serve.Core, "watch_holds"),
     "watch_rules_waits": (serve.Core, "watch_rules_waits"),
     "show_problems": (serve.Core, "show_problems"),
@@ -173,3 +174,79 @@ def test_a_check_of_the_needs_that_fails_holds_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(core.keeper, "keep", broken)
     jobs.keep_needs(core, {}, 0)
     assert kept[-1] == set() and any("needs" in line for line in core.said)
+
+
+# ---- the paused reads and the still queue
+
+RESERVE = "[daemon]\nrate_reserve = 500\n"
+
+
+def reading_core(tmp_path, monkeypatch, *, start=True):
+    """A core whose clock the test sets (`now[0]`), with a reserve of 500 requests."""
+    now = [1000.0]
+    core = a_core(tmp_path, monkeypatch, engine_extra=RESERVE, clock=lambda: now[0])
+    if start:
+        core.start()
+    return core, now
+
+
+def github_says(core, remaining, reset):
+    """What GitHub last said of the account the repositories read through."""
+    engine = core.engine("a")
+    core.intake.store.set_reserve(core.intake.account_name(engine, "host", "github"), remaining, reset, core.clock())
+
+
+def asked(core, repository):
+    return [ask["asked"] for ask in inbox.open_asks(Journal(repository, 0, core.state).read())]
+
+
+def test_paused_reads_are_told_once_for_the_account_and_closed_when_reads_go_on(tmp_path, monkeypatch):
+    core, now = reading_core(tmp_path, monkeypatch)
+    github_says(core, 3, 2000.0)
+    core.watch_paused_reads()
+    core.watch_paused_reads()
+    [said] = asked(core, "a")
+    assert said.startswith("GitHub rate limit: reads paused until ") and asked(core, "b") == []
+    assert len(Journal("a", 0, core.state).read()) == 1
+    now[0] = 2000.0      # the reset time has come
+    core.watch_paused_reads()
+    assert asked(core, "a") == []
+
+
+def test_a_pause_whose_reset_moved_is_told_again(tmp_path, monkeypatch):
+    core, _now = reading_core(tmp_path, monkeypatch)
+    github_says(core, 3, 2000.0)
+    core.watch_paused_reads()
+    before = asked(core, "a")
+    github_says(core, 3, 5600.0)
+    core.watch_paused_reads()
+    assert len(asked(core, "a")) == 1 and asked(core, "a") != before
+
+
+def test_reads_with_requests_left_above_the_reserve_are_told_of_nothing(tmp_path, monkeypatch):
+    core, _now = reading_core(tmp_path, monkeypatch)
+    github_says(core, 500, 2000.0)
+    core.watch_paused_reads()
+    assert asked(core, "a") == [] and asked(core, "b") == []
+
+
+def test_a_turn_tells_of_paused_reads(tmp_path, monkeypatch):
+    core, _now = reading_core(tmp_path, monkeypatch)
+    github_says(core, 3, 2000.0)
+    core.work()
+    assert [said for said in asked(core, "a") if said.startswith("GitHub rate limit")]
+
+
+def test_a_queue_does_not_stand_still_while_its_reads_are_paused(tmp_path, monkeypatch):
+    core, now = reading_core(tmp_path, monkeypatch)
+    github_says(core, 3, 100000.0)
+    found(core.store, "a", [("a#1", "task", True)], 0)
+    core.watch_paused_reads()
+    core.started["a"] = now[0]
+    now[0] += core.value("daemon.idle_notice") + 1
+    core.watch_idle("a", now[0])
+    assert not [said for said in asked(core, "a") if said.startswith("the queue stands still")]
+    github_says(core, 5000, 100000.0)
+    core.watch_paused_reads()
+    core.watch_idle("a", now[0])
+    assert [said for said in asked(core, "a") if said.startswith("the queue stands still")]
