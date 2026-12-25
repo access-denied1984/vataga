@@ -1,36 +1,45 @@
 # vataga
 
-A single pane for AI coding agents. vataga runs tracker cards as separate agent sessions with distinct roles
-(writer, reviewer, orchestrator) and keeps the work inside the limits of your existing subscriptions.
+An orchestrator for AI coding agents. vataga takes a task from the tracker to the merge: one agent writes, another reviews,
+the checks run, and the owner is asked for what only the owner decides. It keeps the work inside the limits of your
+subscriptions.
 
-It is a deterministic program: it does not run a model itself. The writing and the review are sessions of
-[Hermes Agent](https://hermes-agent.nousresearch.com/docs) profiles, one profile per subscription account.
+It is a deterministic program: it does not run a model itself. The writing and the review are runs of the agents you
+already use, each started by its adapter (see [Agents](#agents)).
 
 ## What it does
 
-- Takes one tracker card and runs it on the Hermes Kanban board: makes the worktree, runs the project's checks,
-  pushes the branch and opens the pull request.
-- Splits the work by role. One session writes, another reviews, a third routes the result; each reads its own role file.
-- Chooses who does what by the load of each subscription account, so one account is not drained while others are idle.
-- Stops review loops with a round limit that lives in code, not in a prompt.
-- Reports the limit windows of every account and whether it may take another turn.
-- Keeps a read-only history of every card (attempts, reviews, checks, PR, merge) that the Desktop plugin shows.
+- Takes tasks from the queue in your order: makes the branch and its worktree, runs the agents, pushes, opens the pull
+  request and reads its checks.
+- Splits the work by role. One agent writes, another reviews; each role has its own instructions, models and effort.
+- Runs a role on the first of its models that is within its limits, so work goes on when one subscription is used up.
+- Stops review loops with a round limit that lives in settings, not in a prompt.
+- Asks before the merge. A repository can give a standing yes (`merge_without_owner`).
+- Keeps a journal of every task (runs, reviews, checks, answers, merge) and shows it on a local page.
+
+The process itself is settings: its steps, the conditions between them, the roles and what waits for the owner.
 
 ## Roles
 
 | Role | Does |
 | --- | --- |
-| Writer | Implements the card on its own branch and hands it to the reviewer |
-| Reviewer | Reviews in one pass and answers with changes or a verdict |
-| QA | Checks the result on a stand before the merge, where the project asks for it |
-| Orchestrator | Decides what a verdict leads to when the card needs a decision |
-| Architect, critic | Design and challenge work in a dialogue, before cards are written |
+| Worker | Does the task on its own branch |
+| Reviewer | Reviews the change and answers with a verdict |
+| QA | Checks the result on a running copy of the project, where the repository asks for it |
+| Orchestrator | Answers the questions of a task before the owner, where the repository asks for it |
+| Fixer | Works through the comments on a pull request |
+| PR reviewer | Drafts a review of somebody else's pull request |
+| Triage, splitter | Look into a finding; turn leftover work into tasks |
 
 ## Requirements
 
 - Python 3.11 or newer
-- Hermes Agent with one profile per subscription account
-- A tracker the project is configured for (GitHub issues are supported)
+- An agent from the list below, signed in
+- A repository whose tasks are GitHub or Forgejo issues, or a [tracker plugin](docs/engine-trackers.md)
+
+## Agents
+
+An agent works through its adapter. Adapters today: Claude Code, Codex, [Hermes Agent](https://hermes-agent.nousresearch.com/docs).
 
 ## Usage
 
