@@ -91,6 +91,16 @@ def _placement(state, loaded, reference: str, only: str | None = None):
         return Hold(str(error))
 
 
+def begun_here(state, loaded, reference: str) -> bool:
+    """Whether this machine's own journal of the task has entries."""
+    repository = reference.rpartition("#")[0]
+    try:
+        name = refs.parse(_layer(loaded, repository), reference).name()
+        return bool(Journal(repository, name, state).read())
+    except (settings.SettingsError, ValueError, OSError):
+        return False
+
+
 def can_run(state, loaded, machine: str, reference: str) -> bool:
     return not isinstance(_placement(state, loaded, reference, machine), Hold)
 
@@ -100,7 +110,7 @@ def note_waits(state, loaded, store: Store, repositories, now: float) -> None:
     for item in store.ready(now):
         if item.repository not in repositories:
             continue
-        found = _placement(state, loaded, item.reference)
+        found = None if begun_here(state, loaded, item.reference) else _placement(state, loaded, item.reference)
         why = found.reason if isinstance(found, Hold) else ""
         if (store.meta(f"wait:{item.reference}") or "") != why:
             store.set_meta(f"wait:{item.reference}", why)
@@ -119,9 +129,11 @@ def has_free_slot(state, loaded, store: Store, machine: str, repository: str) ->
 
 
 def may_take(state, loaded, store: Store, machine: str, reference: str) -> bool:
-    """Whether the task may be leased to `machine`: it may run it (`can_run`), and no machine ahead of it in `prefer` that may is free."""
+    """Whether the task may be leased to `machine`: it may run it (`can_run`), and no machine ahead of it in `prefer` that may is free.
+    A task begun on the hub stays the hub's to go on with, whatever was switched since."""
     repository = reference.rpartition("#")[0]
-    if not permitted(loaded, machine, repository) or not can_run(state, loaded, machine, reference):
+    kept = machine == settings.machine_name(loaded) and begun_here(state, loaded, reference)
+    if not kept and (not permitted(loaded, machine, repository) or not can_run(state, loaded, machine, reference)):
         return False
     prefer = list(loaded.value(f"repositories.{repository}.prefer") or [])
     return kept_for(prefer, machine,

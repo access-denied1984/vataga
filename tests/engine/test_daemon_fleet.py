@@ -1,9 +1,11 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from tests.engine import held_leases
-from tests.engine.test_daemon import machine, REPOSITORY
+from tests.engine.test_daemon import machine, REPOSITORY, settle
+from tests.product.core_driver import CoreDriver, pull
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 
@@ -67,20 +69,19 @@ def test_hook_respects_discovery_permission_and_wakes_known_task(machine, monkey
     assert ref.text() in found.woken
 
 
-def test_read_only_journal_for_remote(machine, tmp_path, monkeypatch):
-    from vataga.engine.fleet.ports import Hold
+def test_read_only_journal_for_remote(machine):
     from vataga.engine.journal import ReplicaWrite
-    fleet = FakeFleet(Hold('on beta'), remote=True, root=tmp_path / 'replica')
-    found = machine.daemon(fleet=fleet)
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    journal = found.journal(found.engine(REPOSITORY), ref)
+    machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
+    held_leases.hold(machine.state, f'{REPOSITORY}#1', 'beta')
+    machine.tracker.add(1)
+    found = machine.core()
+    journal = found.journal(found.engine(REPOSITORY), Ref(REPOSITORY, 'task', '1', ''))
     with pytest.raises(ReplicaWrite):
         journal.append({'step': 'worker'})
-    monkeypatch.setattr(found, 'fail', lambda *a: pytest.fail('fail called for remote task'))
-    monkeypatch.setattr(found, 'failed', lambda *a: pytest.fail('failed called for remote task'))
-    machine.tracker.add(1)
-    found.tick()
-    assert not journal.path.exists()
+    machine.time += 1000                    # past the wait of a store made anew
+    for _ in range(3):
+        found.tick()
+    assert machine.calls == [] and not journal.path.exists() and not machine.journal(1).path.exists()
 
 
 def test_runner_has_no_notifier(machine, monkeypatch):
@@ -118,16 +119,16 @@ def test_not_here_is_not_scrubbed(machine):
 
 def row_map(machine, found):
     """The task rows by reference, as the daemon reads them from its own state."""
-    from vataga.engine import daemon
-    return {row.reference: row for row in daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())}
+    from vataga.engine import api
+    return {row.reference: row for row in api.read_rows(SimpleNamespace(daemon=found.front, loaded=found.loaded))[2]}
 
 
 def test_task_rows_show_the_machine_of_the_current_lease(machine):
     from vataga.engine import fleet
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
     rows = row_map(machine, found)
     assert rows[f'{REPOSITORY}#1'].machine == 'alpha'
@@ -151,10 +152,10 @@ def test_tasks_and_queue_apis_expose_the_lease_machine(machine):
     from vataga.engine import api, fleet
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
-    server = SimpleNamespace(daemon=found, loaded=found.loaded)
+    server = SimpleNamespace(daemon=found.front, loaded=found.loaded)
     status, tasks = api.ROUTES[('GET', '/api/tasks')](server, {}, {}, b'')
     assert status == 200
     by = {row['ref']: row for row in tasks}
@@ -166,17 +167,18 @@ def test_tasks_and_queue_apis_expose_the_lease_machine(machine):
 
 
 def test_task_rows_resolve_default_and_explicit_lease_roots(machine, tmp_path, monkeypatch):
-    from vataga.engine import daemon, fleet
+    from vataga.engine import api, daemon
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
     default = tmp_path / 'xdg' / 'vataga'
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     held_leases.hold(default, f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'isolated-host', (1, 'isolated-host'))
     for state, expected in ((None, 'default-host'), (machine.state, 'isolated-host')):
-        rows = {row.reference: row.machine for row in daemon.task_rows(found.loaded, found.engines(), state, found.facts())}
+        pulled, facts, _ = api.read_rows(SimpleNamespace(daemon=found.front, loaded=found.loaded))
+        rows = {row.reference: row.machine for row in daemon.task_rows(found.loaded, found.engines(), state, facts)}
         assert rows == {f'{REPOSITORY}#1': expected, f'{REPOSITORY}#2': ''}
 
 
@@ -185,16 +187,17 @@ def test_default_daemon_listener_serves_lease_machines(machine, tmp_path, monkey
     import json
     import urllib.error
     import urllib.request
-    from vataga.engine import api, daemon, fleet
-    from tests.engine.test_daemon import Inline
+    from vataga.engine import api
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = daemon.Daemon(machine.machine, state=None, connect=machine.connect, step=machine.step,
-                          pool=Inline(), clock=lambda: machine.time, now=lambda: machine.clock_now, log=lambda text: None)
-    found.tick()
+    machine.agent.home = lambda handle: machine.root / 'runs' / handle
+    pull(machine.root, REPOSITORY)
+    found = CoreDriver(machine.machine, state=None, connect=lambda loaded, name: replace(machine.connect(loaded, name), state=None), step=machine.step, clock=lambda: machine.time,
+                       now=lambda: machine.clock_now, turns=1)
+    settle(found)
     held_leases.hold(tmp_path / 'xdg' / 'vataga', f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
-    server = api.Server(found, found.loaded, ports=(0, 0))
+    server = api.Server(found.front, found.loaded, ports=(0, 0))
     server.start()
     try:
         request = urllib.request.Request(f'http://127.0.0.1:{server.local_port}{path}',

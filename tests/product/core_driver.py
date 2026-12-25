@@ -78,13 +78,15 @@ def _pulled(connect):
 
 class CoreDriver:
     #: what a step sets that the core's front reads
-    FRONT = ("notifier", "tapped", "inbox_changed", "stats")
+    FRONT = ("notifier", "tapped", "inbox_changed", "stats", "event_log")
+    #: the code the core runs and its front updates
+    CODE = ("checkout", "started_at")
 
-    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None, turns=2, cached=False, checkout=None):
+    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None, turns=2, cached=False, checkout=None, remote=None):
         self.__dict__["_time"] = clock
         connect = _pulled(connect)
         core = Core(machine_file, state=state, connect=connect, step=step, pool=pool or Inline(), log=log, clock=self._now,
-                    load=self._load, checkout=checkout, door=QuietDoor if checkout else None)
+                    load=self._load, checkout=checkout, door=QuietDoor if checkout else None, remote=remote)
         front = None if checkout else daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool,
                                                     load=self._load)
         if front is not None:
@@ -125,6 +127,9 @@ class CoreDriver:
             self.__dict__["_time"] = value
         elif name == "now":
             self.front.now = self.core.local_time = value
+        elif name in self.CODE:
+            setattr(self.core, name, value)
+            setattr(self.front, name, value)
         elif name in self.FRONT:
             setattr(self.front, name, value)
         else:

@@ -220,8 +220,8 @@ def test_a_runner_of_the_former_hub_is_repointed(tmp_path, monkeypatch):
     assert (folder / "exit-code").read_text() == "75" and store.term(folder / "state") == (4, "beta")
 
 
-def test_real_daemons_promote_and_the_former_hub_and_runner_reconnect(tmp_path, monkeypatch):
-    """Promotion and both redirects survive actual daemon exits and starts."""
+def test_real_cores_promote_and_the_former_hub_and_runner_reconnect(tmp_path, monkeypatch):
+    """Promotion and both redirects survive actual exits and starts of the cores."""
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     from vataga.engine.fleet import runner as runner_
 
@@ -243,18 +243,27 @@ def test_real_daemons_promote_and_the_former_hub_and_runner_reconnect(tmp_path, 
     for folder in (alpha, beta, gamma):
         with (folder / "engine.toml").open("a") as file:
             file.write(f'\n[api]\nport = {free_port()}\npublic_port = {free_port()}\ntoken_file = "{folder / "api.token"}"\n' if folder != alpha else "")
+    for folder in (alpha, beta, gamma):
+        with (folder / "engine.toml").open("a") as file:        # a repository of the core's, so that it serves alone
+            file.write('\n[repositories.app]\nengine = "new"\ncore = "pull"\n')
     # alpha already has an api table.
     file = alpha / "engine.toml"
     file.write_text(file.read_text().replace("[api]\n", f'[api]\nport = {free_port()}\npublic_port = {free_port()}\n'))
     processes = []
-    program = '''import signal, sys, threading
+    program = '''import asyncio, signal, sys, threading
 from pathlib import Path
-from vataga.engine.daemon import Daemon
+from vataga.dispatch.adapters.door import Door
+from vataga.dispatch.adapters.serve import Core, serving
 p = Path(sys.argv[1]); stop = threading.Event()
 signal.signal(signal.SIGTERM, lambda *_: stop.set())
-d = Daemon(p / "machine.toml", state=p / "state", log=lambda text: print(text, flush=True))
-d.serve(stop)
-sys.exit(d.exit_code or 0)
+core = Core(p / "machine.toml", state=p / "state", log=lambda text: print(text, flush=True), door=Door)
+with serving(core.state):
+    core.start()
+    try:
+        asyncio.run(core.serve(stop))
+    finally:
+        core.shutdown()
+sys.exit(core.exit_code or 0)
 '''
 
     def start(folder):
@@ -272,7 +281,7 @@ sys.exit(d.exit_code or 0)
             except (OSError, ValueError, KeyError):
                 pass
             time.sleep(.05)
-        raise AssertionError("daemon state did not arrive")
+        raise AssertionError("the state of a core did not arrive")
 
     try:
         second = start(beta)
@@ -312,6 +321,7 @@ sys.exit(d.exit_code or 0)
         for process in processes:
             try:
                 output = process.communicate(timeout=15)[0].decode()
+                print(output)
             except subprocess.TimeoutExpired:
                 process.kill()
                 output = process.communicate()[0].decode()

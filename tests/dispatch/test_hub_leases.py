@@ -9,6 +9,7 @@ from vataga.dispatch.adapters import front, hub as leasing
 from vataga.dispatch.domain.lease import kept_for
 from vataga.engine import ports, problems
 from vataga.engine.fleet import loss, store as fleet_store
+from vataga.engine.journal import Journal
 from vataga.engine.writes import context, ledger as write_ledger, scopes
 from vataga.intake.adapters.cached import read_into
 from vataga.intake.domain.cache import Key
@@ -301,3 +302,17 @@ def test_a_runners_own_failure_leaves_without_answering_the_service(world):
     found = problems.open_problems(world.state)[0]
     assert found.waiting == ("app#2",)
     assert found.answered_at is None
+
+
+@pytest.mark.parametrize("begun", [True, False], ids=["begun", "not begun"])
+def test_the_hub_goes_on_with_a_task_begun_here_though_it_was_switched_off(tmp_path, begun):
+    world = HubWorld(tmp_path, on='["beta"]')
+    if begun:
+        Journal("app", 1, world.state).append({"step": "worker", "result": "done", "head": "h0", "source": "role"})
+    core = world.start_core()
+    world.now += world.ttl + 1              # a store made anew grants nothing until the leases of an earlier one are over
+    world.ready(1)
+    with world.opened() as store:
+        assert leasing.may_take(world.state, core.loaded, store, "alpha", "app#1") is begun
+        assert not leasing.may_take(world.state, core.loaded, store, "gamma", "app#1")
+    world.close()

@@ -1,13 +1,18 @@
 """The hub machine places the tasks of the repositories only it runs on itself: no lease, no runner."""
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from tests.engine.test_daemon import Machine, REPOSITORY
-from vataga.engine import api_json, fleet
+from tests.engine.test_daemon import Machine, REPOSITORY, settle
 from tests.engine import held_leases
+from tests.product.core_driver import pull
+from vataga import shipped
+from vataga.dispatch.adapters import hub as leasing
+from vataga.engine import api, api_json, fleet, providers, refs, settings
 from vataga.engine.fleet import placement, replica, store
+from vataga.engine.fleet.hub import Hub
 from vataga.engine.fleet.ports import Hold
 from vataga.engine.journal import Journal
 from vataga.engine.writes import context, ledger
@@ -22,12 +27,30 @@ def machine(tmp_path, monkeypatch):
     return Machine(tmp_path, HUB)
 
 
+def hub_settings(machine, repository=None):
+    return settings.load(repository, machine.machine, shipped=shipped.DIR, others_stop=True)
+
+
 def known(machine):
-    """A daemon that has read the queued task 1 and not stepped it."""
+    """What the hub decides the queued task 1 with: its fleet, the repository's engine, the task's ref and what placement is told of the task."""
+    pull(machine.root, REPOSITORY)
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.poll()
-    return found
+    loaded, layer = hub_settings(machine), hub_settings(machine, REPOSITORY)
+    return SimpleNamespace(loaded=loaded, fleet=Hub(loaded, machine.state, None), engine=machine.connect(layer, REPOSITORY),
+                           ref=refs.parse(layer, REF), seen=SimpleNamespace(known={}, listed_tasks={REF: machine.tracker.task(1)}))
+
+
+def told(found, **fields):
+    """The task as the sources showed it, with `fields` of it."""
+    found.seen.listed_tasks[REF] = replace(found.seen.listed_tasks[REF], **fields)
+
+
+def api_holds(found):
+    """The hold of task 1 as the task rows and the queue of the core's API show it."""
+    server = SimpleNamespace(daemon=found.front, loaded=found.loaded)
+    row = next(one for one in api.listed_rows(server) if one.reference == REF)
+    queued = api.get_queue(server, {}, {}, b"")[1]["tasks"]
+    return api_json.task(row)["hold"], next(one for one in queued if one["ref"] == REF)["hold"]
 
 
 @pytest.mark.parametrize("url, port, kind", [("", 0, "solo"), ("", 5, "hub"), ("https://hub.example", 0, "runner"),
@@ -38,11 +61,13 @@ def test_kind_of_a_machine(url, port, kind):
 
 
 def test_a_role_without_a_model_is_held(machine, monkeypatch):
-    from vataga.engine import providers
-    found = known(machine)
     monkeypatch.setattr(providers, "plan", lambda *a, **kw: type("Edited", (), {"models": []})())
-    placed = found.fleet.place(found, REF, False, 1)
-    assert isinstance(placed, Hold) and "alpha no model for role" in placed.reason
+    machine.tracker.add(1)
+    found = machine.core()
+    machine.time += 1000                    # past the wait of a store made anew
+    settle(found)
+    assert machine.calls == []
+    assert all("alpha no model for role" in hold for hold in api_holds(found))
 
 
 def test_the_hub_discovers_and_notifies(machine):
@@ -126,23 +151,22 @@ def test_an_exclusive_repository_stays_local(machine):
     machine.set('machines = ["alpha"]\non = ["alpha"]\n' + HUB)
     FakeRunner(machine).poll()
     machine.tracker.add(1)
-    machine.daemon().tick()
+    found = machine.core()
+    machine.time += 1000                    # past the wait of a store made anew
+    settle(found)
     assert machine.calls == [1] and store.pending(machine.state, "beta") == []
 
 
 def test_the_task_and_queue_rows_show_the_last_hold_reason(machine):
-    from vataga.engine import api
     machine.set('machines = ["beta"]\n' + HUB)
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
-    server = SimpleNamespace(daemon=found, loaded=found.loaded)
-    row = next(one for one in api.listed_rows(server) if one.reference == REF)
-    assert "beta offline" in api_json.task(row)["hold"]
-    queued = api.get_queue(server, {}, {}, b"")[1]["tasks"]
-    assert "beta offline" in next(one for one in queued if one["ref"] == REF)["hold"]
-    found.fleet_waits.clear()
-    assert api.get_queue(server, {}, {}, b"")[1]["tasks"][0]["hold"] == ""
+    found = machine.core()
+    machine.time += 1000                    # past the wait of a store made anew
+    settle(found)
+    assert all("beta offline" in hold for hold in api_holds(found))
+    machine.set('machines = ["alpha", "beta"]\n' + HUB)       # now this machine may take it: the task waits no more
+    settle(found)
+    assert api_holds(found) == ("", "") and machine.calls == [1]
 
 
 # a runner's managed provider: the hub offers its model by the runner's own verdict (C14)
@@ -156,11 +180,10 @@ def managed_caps(**fields):
     return {**CAPS, "providers": {**CAPS["providers"], "box": {"kind": "local", "models": ["q"], "account": None}}, "local": {"box": entry}}
 
 
-def lacking(found, reference=REF):
+def lacking(found):
     """The first role of the task the runner beta has no model for, None when it has one for each."""
-    engine, ref = found.engine(REPOSITORY), found.known[reference].ref
     [beta] = found.fleet.runners()
-    return placement.missing_role(found.fleet.roles_models(engine, ref, found), beta.models)
+    return placement.missing_role(found.fleet.roles_models(found.engine, found.ref, found.seen), beta.models)
 
 
 def lacking_on_runner(machine, **fields):
@@ -199,10 +222,10 @@ def test_here_offers_only_local_providers(machine, monkeypatch):
     """A model of a provider the hub does not declare is the runner's alone: the hub is no candidate for it."""
     machine.set('machines = ["alpha"]\n' + HUB)
     found = known(machine)
-    monkeypatch.setattr(found.fleet, "roles_models", lambda engine, ref, daemon=None: {"worker": ["claude:sonnet", "box:q"]})
+    monkeypatch.setattr(Hub, "roles_models", lambda self, engine, ref, daemon=None: {"worker": ["claude:sonnet", "box:q"]})
     given = []
     monkeypatch.setattr(placement, "choose", lambda loaded, hub, ref, roles, candidates: given.extend(candidates) or Hold("x"))
-    found.fleet.place(found, REF, False, 1)
+    assert not leasing.can_run(machine.state, found.loaded, "alpha", REF)
     [here] = [c for c in given if c.name == "alpha"]
     assert here.models == frozenset({"claude:sonnet"})
 
@@ -213,7 +236,8 @@ def test_hub_place_not_held_by_runner_provider(machine):
     providers_known.write(machine.machine.parent, {"box": {"kind": "local", "models": ["q"], "machines": ["beta"]}})
     machine.set('machines = ["alpha", "beta"]\n' + HUB + '[roles.worker]\nmodels = ["box:q"]\n')
     FakeRunner(machine, caps=managed_caps()).poll()
-    assert lacking(known(machine)) is None
+    found = known(machine)
+    assert lacking(found) is None
 
 
 RULES = BOX.partition("[roles.worker]")[0] + """[roles.worker]
@@ -235,16 +259,14 @@ def ruled(machine):
     machine.set('machines = ["alpha", "beta"]\n' + HUB + RULES)
     FakeRunner(machine, caps=managed_caps()).poll()
     found = known(machine)
-    return found, found.engine(REPOSITORY), found.known[REF].ref
+    return found, found.engine, found.ref
 
 
 def test_roles_models_sees_labels_from_facts_store(machine):
-    from dataclasses import replace
     found, engine, ref = ruled(machine)
-    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet", "box:q"]
-    task = replace(found.known[REF].facts.task, labels=("small",))
-    found.known[REF].facts = replace(found.known[REF].facts, task=task)
-    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["box:q"]
+    assert found.fleet.roles_models(engine, ref, found.seen)["worker"] == ["claude:sonnet", "box:q"]
+    told(found, labels=("small",))
+    assert found.fleet.roles_models(engine, ref, found.seen)["worker"] == ["box:q"]
 
 
 def test_roles_models_failures_from_replica_journal(machine, monkeypatch):
@@ -258,7 +280,7 @@ def test_roles_models_failures_from_replica_journal(machine, monkeypatch):
                {"step": "worker", "result": "done", "head": "h0"}, {"step": "reviewer", "result": "no_go", "head": "h0"}]
     for entry in entries:
         Journal(REPOSITORY, ref.name(), replica.root_of(machine.state, "beta")).append(entry)
-    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet"]
+    assert found.fleet.roles_models(engine, ref, found.seen)["worker"] == ["claude:sonnet"]
 
 
 def test_journal_entries_without_lease_from_latest_journal(machine):
@@ -300,16 +322,13 @@ def test_journal_entries_without_lease_picks_latest_and_settles_ties(machine):
 
 
 def test_roles_models_sees_the_size_of_the_next_step(machine):
-    from dataclasses import replace
     sized = '[model_rules.big]\nwhen = "size != \'s\'"\naction = "remove"\nmodels = ["box:q"]\n'
     machine.set('machines = ["alpha", "beta"]\n' + HUB + RULES + sized)
     FakeRunner(machine, caps=managed_caps()).poll()
     found = known(machine)
-    engine, ref = found.engine(REPOSITORY), found.known[REF].ref
     body = "A card.\n\n## Steps\n1. One\n   Green: t.py::test_1\n   Size: s\n2. Two\n   Green: t.py::test_2\n"
-    task = replace(found.known[REF].facts.task, body=body, labels=("size/l",))
-    found.known[REF].facts = replace(found.known[REF].facts, task=task)
-    assert found.fleet.roles_models(engine, ref, found)["worker"] == ["claude:sonnet", "box:q"]
+    told(found, body=body, labels=("size/l",))
+    assert found.fleet.roles_models(found.engine, found.ref, found.seen)["worker"] == ["claude:sonnet", "box:q"]
 
 
 BY_SIZE = BOX.partition("[roles.worker]")[0] + """[roles.worker]
@@ -324,19 +343,16 @@ roles = ["worker"]
 
 def sized(machine, steps, passed=(), caps=None, labels=("size/l",)):
     """A hub placing a planned task on beta: `steps` are the sizes of the plan's steps ("" for none), `passed` the steps its journal records."""
-    from dataclasses import replace
-    from vataga.engine.journal import Journal
     from vataga.plan.domain import plan_of
     machine.set('machines = ["alpha", "beta"]\n' + HUB + BY_SIZE)
     FakeRunner(machine, caps=managed_caps() if caps is None else caps).poll()
     found = known(machine)
     body = "A card.\n\n## Steps\n" + "".join(f"{number}. Step\n   Green: t.py::test_{number}\n" + (f"   Size: {size}\n" if size else "")
                                             for number, size in enumerate(steps, 1))
-    found.known[REF].facts = replace(found.known[REF].facts, task=replace(found.known[REF].facts.task, body=body, labels=labels))
-    ref = found.known[REF].ref
+    told(found, body=body, labels=labels)
     for number in passed:
-        Journal(REPOSITORY, ref.name(), machine.state).append({"result": "passed", "data": {"plan": plan_of(body)[0].key, "plan_step": number, "commit": "c"}})
-    return found, found.engine(REPOSITORY), ref
+        Journal(REPOSITORY, found.ref.name(), machine.state).append({"result": "passed", "data": {"plan": plan_of(body)[0].key, "plan_step": number, "commit": "c"}})
+    return found, found.engine, found.ref
 
 
 NO_SONNET = {**managed_caps(), "providers": {**managed_caps()["providers"], "claude": {"kind": "subscription", "models": ["opus", "haiku"], "account": "a"}}}
