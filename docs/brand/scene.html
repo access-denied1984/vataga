@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kochet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#F1F5FF;--ink2:#D3DDF2;--win:#0F1728;--win2:#0B1220;--line:#1F2A42;--t:#EEF3FF;--t2:#B3C0DC;--go:#E4ECFC;--got:#0F1A30;--sel:#18233A;--gap:#050912;
+--add:#12302f;--addt:#8fdcb4;--del:#2d2233;--delt:#d5a6bb;--run:#86B6FF;--ok:#74CBA0;--amb:#F0A93B;--ambbg:#2c2721;--ambl:#5b4526;
+--kw:#9DBEFF;--str:#B9D8B0;--edge:rgba(214,226,255,.42);--sh:0 40px 90px rgba(3,7,18,.62),0 10px 26px rgba(3,7,18,.4);--sky:#0B1326}
+.day{--ink:#0F1A30;--ink2:#1B2A47;--win:#FBFCFE;--win2:#F2F5FA;--line:#DFE5EF;--t:#131C2E;--t2:#465474;--go:#0F1A30;--got:#F6F9FF;--sel:#EDF2FA;--gap:#D3DCEA;
+--add:#E2F4EA;--addt:#14603c;--del:#F5E8EE;--delt:#7f3f59;--run:#2563C4;--ok:#1C7A4C;--ambbg:#FDF0D8;--ambl:#F0CF95;
+--kw:#2450A8;--str:#2F6B3A;--edge:#fff;--sh:0 40px 80px rgba(28,58,92,.34),0 8px 22px rgba(28,58,92,.2);--sky:#4E9FEA}
+*{box-sizing:border-box;margin:0}
+body{background:var(--sky);color:var(--ink);font:400 15px/1.45 Onest,sans-serif;-webkit-font-smoothing:antialiased}
+.hero{position:relative;height:100vh;min-height:860px;overflow:hidden}
+#land{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+.copy{position:absolute;left:140px;top:0;width:760px}
+.mark{position:absolute;top:36px;left:0;font-weight:700;font-size:28px;line-height:32px;letter-spacing:-.03em}
+.mark i{display:inline-block;width:.18em;height:.18em;background:#D8392B;margin-left:.1em}
+h1{position:absolute;top:96px;left:0;font-weight:600;font-size:62px;line-height:66px;letter-spacing:-.038em;white-space:nowrap}
+.sub{position:absolute;top:244px;left:0;width:430px;font-size:18px;line-height:27px;color:var(--ink2)}
+.get{position:absolute;top:320px;left:0;display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 18px 0 15px;border-radius:9px;color:var(--got);text-decoration:none;font-weight:600;font-size:16px;background:var(--go)}
+.get:focus-visible,.ask button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.get svg{width:16px;height:16px}
+#bird{position:absolute;image-rendering:pixelated;z-index:4}
+#ground{position:absolute;z-index:3;height:26px;pointer-events:none;--w:255,196,146;--k:5,8,16;background:linear-gradient(rgba(var(--k),var(--a,.6)) 0 0) calc(50% - var(--c)*2.5) 0/calc(var(--c)*3) 2px no-repeat,linear-gradient(rgba(var(--k),var(--a,.6)) 0 0) calc(50% + var(--c)*2.5) 0/calc(var(--c)*3) 2px no-repeat}
+.day #ground{--w:255,214,130;--k:38,52,84;--a:.3}
+.win{position:absolute;z-index:2;left:140px;right:140px;top:450px;height:620px;background:var(--win);color:var(--t);border-radius:12px 12px 0 0;box-shadow:var(--sh);overflow:hidden;font-size:14px}
+.win:after{content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid var(--line);border-top-color:var(--edge);pointer-events:none}
+.m{font-family:"JetBrains Mono",monospace;font-size:13px;font-variant-ligatures:none;letter-spacing:-.01em}
+.d{color:var(--t2)}
+.bar{height:44px;display:flex;align-items:center;gap:18px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--win2)}
+.bar b{font-weight:600}.bar .r{margin-left:auto;display:flex;gap:18px}
+.body{display:grid;grid-template-columns:344px 1fr;height:calc(100% - 44px)}
+.list{border-right:1px solid var(--line);background:var(--win2)}
+.row{display:grid;grid-template-columns:18px 40px 1fr auto;column-gap:8px;align-items:center;padding:9px 16px 9px 16px;border-bottom:1px solid var(--line);line-height:20px}
+.row svg{width:16px;height:16px}
+.row .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.row .s{grid-column:3;color:var(--t2)}.row .tm{grid-column:4;grid-row:1;color:var(--t2)}
+.row.done .n{font-weight:400;color:var(--t2)}
+.row.me{background:var(--ambbg);border-color:var(--ambl)}
+.row.me .s{color:var(--t);font-weight:500}.row.me .tm{color:var(--t)}
+.row .ask{display:none}
+.hd{display:flex;align-items:center;gap:12px;height:56px;padding:0 20px}
+.hd h2{font-size:18px;font-weight:600;letter-spacing:-.012em}
+.hd .r{margin-left:auto;display:flex;gap:14px}
+.ask{display:flex;align-items:center;gap:14px}
+.ask b{font-weight:600;font-size:17px;letter-spacing:-.01em}
+.ask button{margin-left:auto;font:600 15px/1 Onest;color:#17130F;background:var(--amb);border:0;border-radius:8px;height:38px;padding:0 18px}
+.main>.ask{margin:0 20px 16px;padding:9px 9px 9px 16px;border-radius:10px;background:var(--ambbg);border:1px solid var(--ambl)}
+.cols{display:grid;grid-template-columns:1fr 274px;gap:16px;padding:0 20px}
+.diff{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.fh{display:flex;gap:12px;padding:7px 12px;background:var(--win2);border-bottom:1px solid var(--line);line-height:19px}
+.fh span:last-child{margin-left:auto}
+.g+.fh{border-top:1px solid var(--line)}
+.g{padding:4px 0}
+.l{display:grid;grid-template-columns:32px 32px 20px 1fr;line-height:20px;white-space:pre}
+.l>span:nth-child(-n+2){text-align:right;padding-right:8px;color:var(--t2)}
+.a{background:var(--add)}.x{background:var(--del)}.a>:nth-child(3),.p{color:var(--addt)}.x>:nth-child(3),.q{color:var(--delt)}
+.k{color:var(--kw)}.z{color:var(--str)}
+.say{display:grid;grid-template-columns:18px 1fr auto;column-gap:9px;line-height:20px;padding-bottom:13px}
+.say svg{width:16px;height:16px;margin-top:2px}.say b{font-weight:600}.say p{grid-column:2/4;margin-top:2px}
+.chk{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:5px}
+.chk div{display:grid;grid-template-columns:18px 1fr auto;column-gap:9px;align-items:center;line-height:21px}
+.chk svg{width:16px;height:16px}.chk .tm{text-align:right}
+@media(min-width:761px) and (max-width:1180px){
+.copy{left:40px;width:640px}.win{left:40px;right:40px;height:auto}.hero{height:auto;padding:1096px 0 0}.win{height:646px}
+.body{grid-template-columns:264px 1fr}.row{grid-template-columns:18px auto 1fr;padding:9px 12px}.row .tm{display:none}.row .n{grid-column:2/4;grid-row:1}.row>.m{grid-column:2;grid-row:2}.row .s{grid-column:3;grid-row:2;white-space:nowrap}.t2f{display:none}
+.cols{display:flex;flex-direction:column;gap:12px}.say{padding-bottom:8px}.chk{display:flex;justify-content:space-between;padding-top:9px}.chk div{display:flex;gap:6px}.chk .tm,.chk .c{display:none}.main{min-width:0}.main>.ask{margin-bottom:12px}
+}
+@media(min-width:761px) and (max-width:900px){h1{font-size:50px;line-height:56px;top:104px}.sub{top:232px;width:345px}.main>.ask .d,.row .far2{display:none}.body{grid-template-columns:236px 1fr}.l{grid-template-columns:26px 26px 16px 1fr;font-size:12px}.cols,.hd{padding:0 14px}.main>.ask{margin:0 14px 12px}}
+@media(max-width:760px){
+.copy{left:24px;width:492px}
+.mark{top:26px}
+h1{top:82px;font-size:51px;line-height:54px;letter-spacing:-.042em}
+.sub{top:203px;width:440px;font-size:17px;line-height:25px}
+.get{top:22px;left:auto;right:0;height:40px;font-size:16px}
+.hero{height:auto;min-height:100vh;padding:462px 10px 28px}
+.win{position:relative;left:0;right:0;top:0;height:auto;border-radius:12px;font-size:15px}
+.bar{height:38px;padding:0 14px}
+.body{display:flex;flex-direction:column;height:auto}
+.list{display:contents}
+.row{order:3;background:var(--win2)}.row.me{order:1}.main{order:2;border-bottom:12px solid var(--gap)}.row:last-child{border:0}
+.bar .r{gap:14px}
+.row{grid-template-columns:18px 40px 1fr auto auto;padding:7px 14px}
+.row .s{grid-column:4;grid-row:1}.row .tm{grid-column:5;min-width:46px;text-align:right}
+.row.me{padding:9px 14px 11px}
+.row.me>.s{grid-column:4/6}
+.row.me .ask{display:flex;grid-column:1/6;margin-top:8px}
+.row.me .n{font-weight:600}
+.row .ask b{font-size:21px}
+.row .ask button{height:44px;font-size:17px;padding:0 22px}
+.far2{display:none}
+.row.far .s{grid-column:4/6}
+.main>.ask,.hd,.t2f{display:none!important}
+.cols{display:block;padding:0}
+.diff{border:0;border-radius:0;border-bottom:1px solid var(--line)}
+.fh{padding:7px 14px}.l{line-height:19px}
+.talk{padding:10px 14px}
+.say{padding-bottom:9px;line-height:21px}
+.chk{display:flex;justify-content:space-between}
+.chk div{display:flex;gap:7px}.chk .tm,.chk .c{display:none}
+}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="ok" viewBox="0 0 16 16"><path d="M3.2 8.6l3 3 6.6-7" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="run" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="var(--run)" stroke-opacity=".28" stroke-width="1.8"/><path d="M8 2.4a5.6 5.6 0 0 1 5.6 5.6" fill="none" stroke="var(--run)" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="me" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="var(--amb)"/><path d="M6 5.6v4.8M10 5.6v4.8" stroke="#17130F" stroke-width="1.8"/></symbol>
+<symbol id="q" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="var(--t2)" stroke-width="1.6" stroke-dasharray="2 2.4"/></symbol>
+<symbol id="say" viewBox="0 0 16 16"><path d="M2.5 3.2h11v7.4H7.4L4.4 13v-2.4H2.5z" fill="none" stroke="var(--t2)" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+</defs></svg>
+<section class="hero">
+<canvas id="land"></canvas>
+<div class="copy"><div class="mark">kochet<i></i></div>
+<h1>Агенты работают<br>по твоим правилам</h1>
+<p class="sub">kochet ведёт задачи от карточки до слияния. Процесс собираешь ты.</p>
+<a class="get" href="#"><svg viewBox="0 0 16 16"><path d="M8 2v8M4.6 7L8 10.4 11.4 7M2.6 13.6h10.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Установить</a></div>
+<canvas id="bird" role="img" aria-label="Кочет на посту"></canvas>
+<div id="ground" aria-hidden="true"></div>
+<div class="win">
+<div class="bar"><b>Задачи</b><span class="d m">billing-api</span><span class="r d"><span>1 ждёт</span><span>3 в работе</span><span>1 в очереди</span><span>2 слито</span></span></div>
+<div class="body">
+<div class="list">
+<div class="row me"><svg><use href="#me"/></svg><span class="m">#128</span><span class="n">Экспорт отчёта в CSV</span><span class="s">Ждёт тебя 4 мин</span><div class="ask"><b>Нужен ты: сливаем?</b><button>Да, сливать</button></div></div>
+<div class="row"><svg><use href="#run"/></svg><span class="m d">#131</span><span class="n">Вход по ссылке из письма</span><span class="s">Claude Code<span class="far2"> пишет код</span></span><span class="tm m">7 мин</span></div>
+<div class="row"><svg><use href="#run"/></svg><span class="m d">#130</span><span class="n">Поиск по архиву</span><span class="s">Codex<span class="far2"> проверяет код</span></span><span class="tm m">2 мин</span></div>
+<div class="row"><svg><use href="#run"/></svg><span class="m d">#129</span><span class="n">Лимит попыток входа</span><span class="s">CI<span class="far2">, проверки 2 из 4</span></span><span class="tm m">51 с</span></div>
+<div class="row far"><svg><use href="#q"/></svg><span class="m d">#132</span><span class="n">Повтор упавших вебхуков</span><span class="s">В очереди</span></div>
+<div class="row far done"><svg><use href="#ok"/></svg><span class="m d">#127</span><span class="n">Часовой пояс в счетах</span><span class="s">Слито за 18 мин</span></div>
+<div class="row far done"><svg><use href="#ok"/></svg><span class="m d">#126</span><span class="n">Округление НДС</span><span class="s">Слито за 11 мин</span></div>
+</div>
+<div class="main">
+<div class="hd"><span class="m d">#128</span><h2>Экспорт отчёта в CSV</h2><span class="r m"><span class="d">2 файла</span><span><span class="p">+11</span> <span class="q">−1</span></span></span></div>
+<div class="ask"><b>Нужен ты: сливаем?</b><span class="d">Ревью и проверки пройдены</span><button>Да, сливать</button></div>
+<div class="cols">
+<div class="diff m">
+<div class="fh"><span>src/reports/export.ts</span><span><span class="p">+5</span> <span class="q">−1</span></span></div>
+<div class="g"><div class="l"><span>12</span><span>12</span><span></span><span><span class="k">export async function</span> exportReport(id: <span class="k">string</span>) {</span></div>
+<div class="l"><span>13</span><span>13</span><span></span><span>  <span class="k">const</span> rows = <span class="k">await</span> loadRows(id)</span></div>
+<div class="l x"><span>14</span><span></span><span>−</span><span>  <span class="k">return</span> JSON.stringify(rows)</span></div>
+<div class="l a"><span></span><span>14</span><span>+</span><span>  <span class="k">const</span> cell = (v: <span class="k">unknown</span>) =></span></div>
+<div class="l a"><span></span><span>15</span><span>+</span><span>    <span class="z">`"</span>${String(v ?? <span class="z">""</span>).replaceAll(<span class="z">'"'</span>, <span class="z">'""'</span>)}<span class="z">"`</span></span></div>
+<div class="l a"><span></span><span>16</span><span>+</span><span>  <span class="k">const</span> lines = rows.map(r =></span></div>
+<div class="l a"><span></span><span>17</span><span>+</span><span>    Object.values(r).map(cell).join(<span class="z">";"</span>))</span></div>
+<div class="l a"><span></span><span>18</span><span>+</span><span>  <span class="k">return</span> <span class="z">"\uFEFF"</span> + lines.join(<span class="z">"\r\n"</span>)</span></div>
+<div class="l"><span>15</span><span>19</span><span></span><span>}</span></div></div>
+<div class="fh t2f"><span>src/reports/export.test.ts</span><span><span class="p">+6</span> <span class="q">−0</span></span></div>
+<div class="g t2f"><div class="l"><span>8</span><span>8</span><span></span><span>})</span></div>
+<div class="l a"><span></span><span>9</span><span>+</span><span></span></div>
+<div class="l a"><span></span><span>10</span><span>+</span><span>test(<span class="z">"кавычки в названии"</span>, <span class="k">async</span> () => {</span></div>
+<div class="l a"><span></span><span>11</span><span>+</span><span>  seed([{ name: <span class="z">'ООО "Лён"'</span> }])</span></div>
+<div class="l a"><span></span><span>12</span><span>+</span><span>  <span class="k">const</span> csv = <span class="k">await</span> exportReport(<span class="z">"r1"</span>)</span></div>
+<div class="l a"><span></span><span>13</span><span>+</span><span>  expect(csv).toContain(<span class="z">'"ООО ""Лён"""'</span>)</span></div>
+<div class="l a"><span></span><span>14</span><span>+</span><span>})</span></div></div>
+</div>
+<div class="talk">
+<div class="say"><svg><use href="#say"/></svg><b>Codex, ревью</b><p>Строка 15: кавычки ломают столбцы, их надо удваивать.</p></div>
+<div class="say"><svg><use href="#ok"/></svg><b>Claude Code исправил</b><p>Удваиваю кавычки, добавил тест. <span class="m d">4e1c9a2</span></p></div>
+<div class="chk">
+<div><svg><use href="#ok"/></svg><span>Тесты</span><span class="m">214 из 214</span></div>
+<div><svg><use href="#ok"/></svg><span>Типы</span><span class="m c">0 ошибок</span></div>
+<div><svg><use href="#ok"/></svg><span>Линтер</span><span class="m c">0 ошибок</span></div>
+<div><svg><use href="#ok"/></svg><span>Сборка</span><span class="m c">готова</span></div>
+</div></div>
+</div></div></div></div>
+</section>
+<script>
+const GRID=[".......AAAA..............", "......AAAAA.AAA..........", ".......AAAA.AAAA.........", "........AAAAAAAAAA.......", ".....AAAAXXXXXXXXXXX.....", ".....AAAAXXXXXXXWWWXX....", ".XXXX..AAXXWWXXWWWWWX....", ".XXXXX..AXWWWWXWWPPWX....", ".XXXXXX..XWPPWXWWPPWXBBB.", "....XXXX.XWPPWXXWWWXXBBBB", "....XXXXXXXWWXXXXXXXXBB..", "XXXXXXXXXXXXXXXXXXXXAA...", "XXXXXXXXXXXXXXXXXXXXAA...", "XXXXXXXXXXXXXXXXXXX......", "...XXXXXXXXXXXXXXXXX.....", "...XXXXXXXXXXXXXXXXX.....", "....XXXXXXXXXXXXXXXX.....", ".....XXXXXXXXXXXXXX......", ".......XXXXXXXXXX........", ".........L....L..........", ".........L....L..........", ".........LL...LL........."];
+const BC={X:'#17130F',P:'#17130F',W:'#fff',A:'#D8392B',B:'#E39A2D',L:'#E39A2D'};
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+const cl=(v,a=0,b=1)=>v<a?a:v>b?b:v, ss=(a,b,v)=>{v=cl((v-a)/(b-a));return v*v*(3-2*v)};
+const ramp=(s,v)=>{for(let i=1;i<s.length;i++)if(v<=s[i][0])return mix(s[i-1][1],s[i][1],cl((v-s[i-1][0])/(s[i][0]-s[i-1][0])));return s[s.length-1][1]};
+const R=a=>a.map(([p,c])=>[p,hex(c)]);
+let sd=7;const rnd=()=>{sd=(sd*1664525+1013904223)>>>0;return sd/4294967296};
+const P=new Float32Array(65536);for(let i=0;i<65536;i++)P[i]=rnd();
+const n2=(x,y)=>{const X=Math.floor(x),Y=Math.floor(y);let u=x-X,v=y-Y;u=u*u*(3-2*u);v=v*v*(3-2*v);
+ const a=P[((Y&255)<<8)|(X&255)],b=P[((Y&255)<<8)|(X+1&255)],c=P[((Y+1&255)<<8)|(X&255)],d=P[((Y+1&255)<<8)|(X+1&255)];return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v};
+const fbm=(x,y,o)=>{let s=0,a=.5,t=0;for(let i=0;i<o;i++){s+=a*n2(x,y);t+=a;a*=.5;x=x*2.03+17.1;y=y*2.03+9.7}return s/t};
+const NIGHT={sky:R([[0,'#0A1122'],[.3,'#101E3C'],[.6,'#1D3763'],[.85,'#335588'],[1,'#476C9C']]),
+ warm:R([[0,'#0C142A'],[.3,'#1B2A52'],[.5,'#2F3F78'],[.68,'#69598F'],[.82,'#C0738C'],[.93,'#EF9C86'],[1,'#FBBE97']]),
+ core:hex('#FFE9CB'),cd:hex('#22375F'),cl:hex('#D77F8C'),far:hex('#3A5484'),farD:hex('#263C68'),farL:hex('#D9929A'),
+ mist:hex('#5877A4'),mistL:hex('#F2B49C'),r2:hex('#2A4470'),r3:hex('#1A2E52'),r4:hex('#0F1C36'),fg:hex('#070D1B'),fgb:hex('#28426F'),rim:hex('#C98A8E'),night:1,halo:R([[0,'#FFF0D2'],[.3,'#FFE0B8'],[.52,'#FBBE97'],[.78,'#EE9488'],[1.08,'#B96C8C'],[1.6,'#5A4A86']])};
+const DAY={sky:R([[0,'#4A9CE9'],[.35,'#69B2F2'],[.7,'#9BD0F8'],[1,'#CFE9FA']]),
+ warm:R([[0,'#4FA0EB'],[.35,'#78BBF4'],[.6,'#A9D7F6'],[.8,'#DDEBE6'],[1,'#FFEBC2']]),
+ core:hex('#FFFDF2'),cd:hex('#C4E1F8'),cl:hex('#FFFFFF'),far:hex('#6795C6'),farD:hex('#4877AE'),farL:hex('#F4F3EA'),
+ mist:hex('#A9CFEC'),mistL:hex('#FFEFC9'),r2:hex('#4C8C90'),r3:hex('#2C7065'),r4:hex('#1B5449'),fg:hex('#1A4F4A'),fgb:hex('#3B8072'),rim:hex('#D6E39A'),night:0,halo:R([[0,'#FFE9B4'],[.5,'#FFE7B0'],[.8,'#FCEBC6'],[1.15,'#D5E8EC'],[1.6,'#8FC8F5']])};
+function paint(){
+ const day=location.hash==='#day';document.documentElement.classList.toggle('day',day);
+ const T=day?DAY:NIGHT,cv=document.getElementById('land'),hero=cv.parentNode,W=cv.width=hero.clientWidth,H=cv.height=hero.clientHeight;
+ const ph=W<=760,mid=!ph&&W<=1180,win=document.querySelector('.win'),yW=win.offsetTop,cell=ph?6:8;
+ const bw=25*cell,bh=22*cell,hk=ph?1.5:mid?1.3:1.95,bx=ph?W-bw-92:mid?W-bw-84:Math.round(W*.5+190);
+ const b=document.getElementById('bird');b.width=bw;b.height=bh;b.style.left=bx+'px';b.style.top=(yW-bh)+'px';
+ const gd=document.getElementById('ground').style;gd.setProperty('--c',cell+'px');gd.width=bw*2.6+'px';gd.left=bx+bw/2-bw*1.3+'px';gd.top=yW+'px';
+ const q=b.getContext('2d');GRID.forEach((r,y)=>[...r].forEach((c,x)=>{if(BC[c]){q.fillStyle=BC[c];q.fillRect(x*cell,y*cell,cell,cell)}}));
+ const gx=bx+bw*.5,gy=yW-bh*.5,U=ph?.8:1,S=ph?300:mid?380:640,hy=yW-14;
+ const F=new Float32Array(W*H*3);
+ const K=new Uint8Array(W*H);let solid=0;
+ const put=(x,y,c)=>{if(x<0||y<0||x>=W||y>=H)return;const i=(y*W+x)*3;if(solid)K[y*W+x]=1;F[i]=c[0];F[i+1]=c[1];F[i+2]=c[2]};
+ const get=(x,y)=>{const i=(y*W+x)*3;return[F[i],F[i+1],F[i+2]]};
+ const gl=x=>Math.exp(-Math.pow((x-gx)/(S*.62),2));
+ // sky
+ for(let y=0;y<Math.min(H,yW+30);y++)for(let x=0;x<W;x++){
+  const v=y/hy,dx=x-gx,wob=(fbm(x/210,y/60+4,3)-.5)*.16,vv=cl(v+wob*ss(.2,.8,v));
+  let c=mix(ramp(T.sky,vv),ramp(T.warm,vv),Math.exp(-Math.pow(dx/(S*(.6+.75*v*v*v)),2)));
+  const up=y<gy,r=Math.hypot(dx/(bw*hk),(y-gy-bh*.12)/(bh*(up?1.16:1.6)))+(fbm(x/120+9,y/34,3)-.5)*.22;
+  if(r<1.6){const h=ramp(T.halo,r);c=mix(c,h,1-ss(.34,1.55,r))}
+  const qx=x-x%3,qy=y-y%3,w=fbm(qx/170+3,qy/70,2)*1.6,n=fbm(qx/(230*U)+w,qy/(20*U)+w*1.5+30,5),nb=fbm(qx/(230*U)+w,(qy+5)/(20*U)+w*1.5+30,5);
+  const k=ss(.54,.72,n)*ss(.22,.6,v)*(1-.55*Math.exp(-r*r*3))*(1-ss(.93,1.02,v))*ss(.36,.56,fbm(qx/(110*U)+50,qy/(50*U)+7,3))*(ph?ss(.52,.6,v):1-.85*(1-ss(W*.48,W*.56,x))),g=gl(x)*ss(.35,.85,v);
+  const ks=Math.round(k*4)/4;c=mix(c,mix(T.cd,T.cl,g),ks*(T.night?.55:.45));
+  const e=Math.round(cl((n-nb)*9)*k*3)/3;c=mix(c,mix(T.cl,T.core,g),e*g*.55);
+  put(x,y,c)}
+ if(T.night){const hr=hero.getBoundingClientRect(),bad=[...document.querySelectorAll('.mark,h1,.sub,.get')].map(e=>e.getBoundingClientRect());
+  for(let i=0;i<(ph?46:120);i++){const x=rnd()*W|0,y=Math.pow(rnd(),1.3)*yW*.66|0,s=rnd();
+   if(bad.some(r=>x>r.left-10&&x<r.right+10&&y>r.top-hr.top-8&&y<r.bottom-hr.top+8))continue;
+   const a=(.25+.75*s*s)*(1-gl(x)*ss(.3,.6,y/hy)),c=mix(get(x,y),[226,236,255],a);put(x,y,c);if(s>.8){put(x+1,y,c);put(x,y+1,c);put(x+1,y+1,c)}}}
+ else{ // a defined pale sun, then crisp flat-based clouds
+  const sr=ph?92:122,sy=gy-(ph?16:22);
+  for(let y=sy-sr|0;y<=sy+sr;y++)for(let x=gx-sr|0;x<=gx+sr;x++){const d=Math.hypot((x&~1)-gx,(y&~1)-sy);if(d<sr&&x>=0&&y>=0&&x<W&&y<H)put(x,y,mix(get(x,y),hex('#FFFDEE'),.96*(1-ss(.3,1,d/sr+(fbm(x/60,y/26+3,3)-.5)*.16))))}
+  const cloud=(cx,cy,w,h,sdv)=>{const N=9,bl=[];for(let i=0;i<N;i++){const t=i/(N-1)*2-1,e=1-t*t*.85;bl.push([cx+t*w*.42,cy-h*.18*e,h*(.22+.5*e*(.55+n2(sdv+i*1.7,3)*.8))])}
+   for(let y=cy-h*1.25|0;y<=cy+4;y++)for(let x=cx-w*.62|0;x<=cx+w*.62;x++){const X=x&~1,Y=y&~1;let m=-1,ty=1;
+    const wx=(fbm(X/26+sdv,Y/20,4)-.5)*h*.5,wy=(fbm(X/26+sdv+40,Y/20,4)-.5)*h*.45;
+    for(const[a,b2,rr]of bl){const q=1-Math.hypot((X+wx-a)*.8,Y+wy-b2)/rr;if(q>m){m=q;ty=(Y+wy-b2)/rr}}
+    if(m<0||Y>cy-1+(fbm(X/34+sdv,9,2)-.5)*5)continue;
+    const sh=cl((Y-cy+h*.75)/(h*.75))*.75+ty*.3+(fbm(X/18+sdv,Y/9,3)-.5)*.7,g=gl(x);
+    put(x,y,mix(mix([255,255,255],[255,250,232],g),mix(hex('#A9CDEE'),hex('#F2DCC0'),g),sh>.78?1:sh>.52?.55:sh>.3?.2:0))}};
+  for(const c of(ph?[[84,304,150,26,2],[236,284,84,13,5],[508,318,110,22,11]]:mid?[[W-90,150,190,44,2],[W-250,62,110,20,11]]:[[806,150,210,50,2],[1322,206,250,62,5],[1150,92,130,24,11],[22,322,150,28,17],[905,232,110,18,23]]))cloud(...c)}
+ solid=1;sd=4242;
+ // alpine range: concave peaks, gullies, light on the faces that look at the glow
+ const peaks=(L,x)=>{let m=0;for(const[p,h,w]of L){const d=Math.abs((x-gx)/S-p)/w;m=Math.max(m,h*(Math.exp(-d)*.8+.2*Math.exp(-d*d*4)))}return m*U};
+ const px=3;
+ const range=(L,base,amp,seed,cD,cM,cL,fade,lit)=>{for(let x=0;x<W;x+=px){
+   const pk=peaks(L,x),cr=yW-base*U-pk-(fbm(x/(46*U),seed,5)-.5)*amp*U*(.35+pk/(110*U)),dir=x<gx?1:-1,g=gl(x);
+   for(let y=Math.max(0,Math.round(cr/px)*px);y<Math.min(H,yW+60);y+=px){const d=Math.max(0,y-cr);
+    const wx=(fbm(x/60,y/60+seed,3)-.5)*46,u=(x+wx-dir*d*.55)/(34*U),vv=d/(95*U)+seed;
+    const e=.22,nn=fbm(u+e,vv,4)-fbm(u-e,vv,4),sh=nn*dir*5+.5-(d/(260*U));
+    let c=mix(cD,cM,ss(.28,.42,sh));c=mix(c,mix(cM,cL,.35+.65*g),ss(.6,.72,sh)*lit);
+    c=mix(c,mix(T.mist,T.mistL,g),Math.round(cl(ss(0,fade*U,d+(fbm(x/120,y/26+seed,3)-.5)*70*U)*(T.night?.94:.8)+g*(T.night?.22:.1))*8)/8);for(let j=0;j<px;j++)for(let i=0;i<px;i++)put(x+i,y+j,c)}}};
+ range(ph?[[-1.08,150,.42],[-.62,84,.2],[.62,96,.3],[1.0,150,.4]]:mid?[[-1.8,40,.4],[-.56,118,.27],[-.27,48,.17],[.6,84,.2],[1.04,150,.3]]:[[-1.75,54,.4],[-1.05,14,.3],[-.535,176,.25],[-.27,58,.15],[.5,84,.2],[.86,176,.3],[-2.4,120,.4]],34,46,11.3,mix(T.farD,T.mist,.3),mix(T.far,T.mist,.25),T.farL,150,.85);
+ const bank=(y0,h,a,seed)=>{for(let y=Math.max(0,y0-h|0);y<Math.min(H,y0+h);y++)for(let x=0;x<W;x++){const X=x-x%3,Y=y-y%3,t=cl(1-Math.abs(Y-y0)/h),k=Math.round(ss(.36,.72,fbm(X/(190*U)+seed,Y/(24*U)+seed,4))*t*a*7)/7;if(k>.01)put(x,y,mix(get(x,y),mix(T.mist,T.mistL,gl(x)),k))}};
+ bank(yW-46*U,46*U,.75,3.1);
+ // conifers
+ let h0big=false;
+ const tree=(X,B,h,col,rim,ms,mc)=>{const big=h0big,kind=rnd(),dir=X<gx?1:-1,ti=Math.max(3,h/(big?5.5+rnd()*8:7)),ph0=rnd(),lean=(rnd()-.5)*h*(big?.09:.03),wd=h*(big?(kind<.3?.085+rnd()*.03:kind<.75?.14+rnd()*.06:.21+rnd()*.06):.15+rnd()*.07),pw=big?.62+rnd()*.6:.8;
+  for(let j=0;j<h;j++){const t=j/h,f=(t*ti*(1+.25*t)+ph0)%1,y=B-h+j|0;const k=wd*Math.pow(t,pw)*(.42+.62*f)+.5;
+   const jt=h>30?.12:.5,sl=h>30?.45+n2(X*3.7,j/(big?4.2:h*.045))*(big?.75:.85):.7,sr=h>30?.45+n2(X*5.3+40,j/(big?4.2:h*.045))*(big?.75:.85):.7,l=k*(sl+rnd()*jt),r=k*(sr+rnd()*jt),cx=X+lean*(1-t);
+   for(let x=Math.round(cx-l);x<=Math.round(cx+r);x++){const s=(x-cx)*dir/(k+.01);
+    let c=mix(col,rim,ss(.25,1,s)*(1-f*.6)*.5*(h>14?1:.5));if(h>30&&n2(x/3,y/2.2)>.62)c=mix(c,rim,.10);
+    if(h>30)c=mix(c,rim,.16*(1-f)*ss(.05,.3,t));if(ms)c=mix(c,mc,h>30?ms*1.5*t*t:ms*t);if(big&&t>.72)c=mix(c,get(x,y),ss(.72,1,t));put(x,y,c)}}};
+ const forest=(crest,col,col2,h0,h1,rows,gap,ms,rimA)=>{h0big=h0>30;
+  for(let x=0;x<W;x++){const c0=crest(x);for(let y=Math.max(0,c0+h0*(h0>30?.3:.2)|0);y<H;y++){const k=ss(0,rows*gap,y-c0);put(x,y,h0>30?mix(mix(T.fgb,T.fg,k*.6),get(x,y),1-ss(0,46,y-c0-h0*.3)):mix(mix(col,col2,k),mix(T.mist,T.mistL,gl(x)),ms*(1-k*.3)))}}
+  for(let r=0;r<rows;r++){const k=r/Math.max(1,rows-1);for(let x=-10;x<W+10;){const h=(h0big?h0*.55+(h1*1.15-h0*.55)*Math.pow(rnd(),1.9):h0+(h1-h0)*Math.pow(rnd(),1.6))*(1+k*.35),g=gl(x),mc=h0>30?mix(T.fgb,T.fg,k*.55):mix(T.mist,T.mistL,g);
+    const cl0=n2(x/(h0*3.4)+r*7,r*3.3);
+    if(cl0>.24&&!(h0big&&x>(ph?130:mid?24:118)&&x<(ph?W-14:mid?W-40:W-134)))tree(x,crest(x)+r*gap+h*.45+rnd()*gap*(h0big?1.3:.5),h*(.6+cl0*.7),mix(mix(col,col2,k),mc,ms*(.35+g*.4)),mix(col,T.rim,rimA*g+.12),ms,mc);x+=h0big?h0*(.12+Math.pow(rnd(),2.2)*1.5):h*(.1+rnd()*.24)+1}}};
+ const cr=(L,base,amp,seed,sc)=>x=>yW-base*U-peaks(L,x)-(fbm(x/(sc*U),seed,4)-.5)*amp*U;
+ forest(cr([[-1.5,ph?86:40,.6],[-.75,ph?48:34,.3],[1.0,64,.4],[1.8,80,.5]],14,34,21.7,120),T.r2,mix(T.r2,T.mist,.3),4*U,9*U,ph?5:6,11*U,.42,.6);
+ bank(yW-22*U,40*U,.8,8.4);
+ // distant lights, one per running task
+ if(T.night)for(const[p,o]of(ph?[[-.60,40],[-.50,31],[.52,30]]:[[-.60,40],[-.52,31],[.47,33]])){const x=gx+p*S|0,y=yW-o*U|0;
+  for(let j=-7;j<=7;j++)for(let i=-7;i<=7;i++){const a=Math.exp(-(i*i+j*j)/9)*.55;put(x+i,y+j,mix(get(x+i,y+j),[255,214,170],a))}
+  for(let j=0;j<2;j++)for(let i=0;i<2;i++)put(x+i,y+j,[255,240,214])}
+ forest(cr([[-1.7,ph?92:60,.36],[-1.0,ph?34:16,.25],[1.15,40,.22],[1.75,96,.32]],-6,26,33.1,90),T.r3,T.r4,10*U,24*U,4,16*U,.2,.7);
+ bank(yW+4*U,34*U,.55,15.4);
+ forest(cr(ph?[[-1.05,150,.2],[.56,104,.1]]:mid?[[-2.6,200,.17],[.74,120,.13]]:[[-1.66,250,.17],[.74,150,.13]],-60,30,41.9,70),mix(T.fg,T.r4,.45),T.fg,ph?34:80,ph?84:190,ph?6:9,ph?30:56,.42,.4);
+ // a few near firs stand between the window and the valley
+ h0big=true;for(const[x,h,s]of(ph?[[516,74,20],[494,46,16],[170,40,16]]:mid?[[W-330,58,20],[W-308,88,26],[W-46,60,20]]:[[742,58,20],[764,92,26],[794,50,18],[1176,46,16],[1198,82,24],[1262,60,20]]))tree(x,yW+s,h+s,mix(mix(T.fg,T.r4,.45),T.r3,.25),mix(T.fg,T.rim,.5),.2,T.fgb);
+ // the wood sinks into darkness, and all land sits on one 2 px grid
+ const deep=T.night?hex('#040812'):hex('#1D5650');
+ for(let y=yW-20;y<H;y++){const k=ss(yW-20,yW+(ph?300:360),y)*(T.night?.96:.7);for(let x=0;x<W;x++)put(x,y,mix(get(x,y),deep,k))}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(K[y*W+x]&&(x&1||y&1)&&K[(y&~1)*W+(x&~1)])put(x,y,get(x&~1,y&~1));
+ // quantise to tonal steps with a 2 px ordered dither
+ const M=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5],im=new ImageData(W,H),D=im.data,st=6;
+ for(let y=0,i=0,j=0;y<H;y++)for(let x=0;x<W;x++,i+=3,j+=4){const t=(M[((y>>1)&3)*4+((x>>1)&3)]+.5)/16;
+  for(let k=0;k<3;k++)D[j+k]=Math.floor(F[i+k]/st+t)*st;D[j+3]=255}
+ cv.getContext('2d').putImageData(im,0,0)}
+const go=()=>{sd=99;paint()};go();addEventListener('hashchange',go);let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(go,120)});
+</script></body></html>
