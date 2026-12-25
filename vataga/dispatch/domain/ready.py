@@ -83,3 +83,27 @@ def ended(entries: list[dict]) -> bool:
     followed (`journal_class`'s `ended` without the workflow's own names)."""
     last = max((i for i, e in enumerate(entries) if "ended" in e), default=-1)
     return last >= 0 and any(e.get("step") and e.get("result") in ("ok", "kept") for e in entries[last + 1:])
+
+
+def records_over(now: float, until: float, reading: bool, running: bool) -> bool:
+    """Whether the recording of the finished runs found at a start is over: its time (`until`) has passed, or no read is under way
+    (`reading`) and no step that is not hung runs (`running`)."""
+    return now >= until or not (reading or running)
+
+
+def pause_notices(paused: list) -> dict:
+    """What each repository's notice of paused reads is to tell: the account's reserve for the first repository that reads through a paused
+    account, else None. `paused` is `[(repository, (account, reserve) or None)]`."""
+    notices, told = {}, set()
+    for repository, found in paused:
+        notices[repository] = None
+        if found is not None and found[0] not in told:
+            told.add(found[0])
+            notices[repository] = found[1]
+    return notices
+
+
+def tell_again(told: dict, repository: str, reserve) -> bool:
+    """Whether the repository's notice is to be asked anew: at the first look at it, and when the reset it tells (`told`; None: no notice)
+    is no longer that of `reserve`."""
+    return repository not in told or told[repository] != (None if reserve is None else reserve.reset)

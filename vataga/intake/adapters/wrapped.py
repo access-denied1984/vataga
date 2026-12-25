@@ -9,6 +9,7 @@ from vataga.engine.writes import context
 from vataga.engine.adapters.git import FETCHED
 from vataga.intake.adapters.account import Account
 from vataga.intake.adapters.cached import Cached
+from vataga.intake.application.budget import reserve_pause
 from vataga.intake.application.passes import apply_read, marked, plan_pass
 from vataga.intake.domain.budget import Budget, RateLimited, account_of
 from vataga.intake.domain.cache import Key
@@ -42,6 +43,16 @@ class Intake:
         reserve = (lambda: loaded.value("daemon.rate_reserve", 0)) if source == "github" else (lambda: 0)
         return Account(self.store, name, budget=lambda: budget_of(loaded, source), rate_reserve=reserve, clock=self.clock,
                        metered=hasattr(getattr(engine, kind), "set_meter"), log=self.log)
+
+    def paused_reads(self, engine):
+        """`(account, Reserve)` while the reads of the repository's GitHub account are paused by `daemon.rate_reserve`, else None."""
+        for kind, source in self.sources(engine).items():
+            if source == "github":
+                name = self.account_name(engine, kind, source)
+                told = reserve_pause(self.store, name, engine.loaded.value("daemon.rate_reserve", 0), self.clock())
+                if told is not None:
+                    return name, told
+        return None
 
     @staticmethod
     def account_name(engine, kind: str, source: str) -> str:

@@ -679,7 +679,8 @@ def test_a_runner_steps_one_of_its_held_tasks_that_wait_for_a_service(tmp_path):
         flights[lease.reference] = None
 
     core = SimpleNamespace(store=store, executor=executor, flights=flights, unreported={}, held_slots=lambda: 0, value=lambda key: 3,
-                           unheld_rank=list, start_step=start, remote=lambda what, body: (200, {}), as_executor=lambda: {}, may_start=lambda repository: True)
+                           unheld_rank=list, start_step=start, remote=lambda what, body: (200, {}), as_executor=lambda: {}, may_start=lambda repository: True,
+                           may_take_up=lambda reference: True, records_only=lambda: False)
 
     Core.dispatch_leased(core, {"demo": 3}, problems.open_problems(tmp_path), 200.0)
 
