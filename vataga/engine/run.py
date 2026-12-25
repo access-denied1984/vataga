@@ -1678,7 +1678,8 @@ def unheld(ctx, head):
 
 def run_rules(ctx, step):
     """the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
-    a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
+    a part of; for an epic, of its members), and leaves none of its own examples off (`own_numbers`). `ok`, or `changed` with the problems.
+    A read of the tracker that fails holds the step."""
     paths = repository_value(ctx, "rules.paths")
     head = ctx.facts.head
     if not paths or not head:
@@ -1689,13 +1690,16 @@ def run_rules(ctx, step):
     if fetch:
         ctx.git.fetch(branch, *unheld(ctx, head))
     try:
-        numbers = numbers_of_rules(ctx)
+        numbers, own = numbers_of_rules(ctx), own_numbers(ctx)
     except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker
         return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
-    found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
+    task_tag, target_tag = repository_value(ctx, "rules.task_tag"), repository_value(ctx, "rules.target_tag")
+    found = rules_module.problems(rules_module.own_tags(task_tag, numbers), target_tag,
                                   {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    features = [path for path in ctx.git.paths_at(head) if path.endswith(".feature") and rules_module.under(path, paths)]
+    found += rules_module.still_off(rules_module.own_tags(task_tag, own), target_tag, {path: ctx.git.text_at(head, path) for path in features})
     return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
 
 
@@ -1708,6 +1712,16 @@ def parents_of(ctx, number):
         return trackers_module.parents(ctx.tracker, number)
     except TrackerError as error:
         raise Unreadable(f"the parent of #{number} is not readable: {error}") from error
+
+
+def own_numbers(ctx):
+    """The numbers none of whose examples may stay off at the head: a task's own; for an epic, those of its members."""
+    if ctx.works is not WORKS_ON["epic"]:
+        return [int(ctx.ref.id)]
+    try:
+        return [int(n) for n in ctx.tracker.epic_tasks(ctx.ref.id)]
+    except TrackerError as error:
+        raise Unreadable(f"the tasks of epic {ctx.ref.id} are not readable: {error}") from error
 
 
 def numbers_of_rules(ctx):
