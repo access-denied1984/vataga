@@ -203,6 +203,8 @@
         "--ignore=tests/plan",
         "--ignore=tests/client",
         "--ignore=tests/product",
+        "--ignore=tests/contract",
+        "--ignore=tests/bugs",
         "--ignore=tests/test_deny_terms.py"
       ],
       "partial": {
@@ -265,6 +267,16 @@
       "comment_only": {"readers": {"tests/product/test_loader_contract.py": ["tests/product/*"]}},
       "coverage": {"collector": "python", "whole": ["tools/coverage/*"]}
     },
+    "contract": {
+      "concurrency": "independent: temporary folders and repositories, fake commands",
+      "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "tests/contract", "tests/bugs"],
+      "partial": {
+        "files": ["tests/contract/test_*.py", "tests/bugs/test_*.py"],
+        "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "{files}"]
+      },
+      "comment_only": {"readers": {"tests/contract/test_steps.py": ["tests/contract/steps.py"]}},
+      "coverage": {"collector": "python", "whole": ["tools/coverage/*"]}
+    },
     "deny-terms": {
       "concurrency": "independent: temporary folders and repositories, fake commands, HTTP on port 0",
       "cmd": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0", "tests/test_deny_terms.py"],
@@ -309,7 +321,7 @@
     {"glob": "*", "suites": ["deny-terms"], "despite_ignore": true},
     {
       "glob": "vataga/*",
-      "suites": ["engine", "client", "core", "plugins", "product"],
+      "suites": ["engine", "client", "core", "plugins", "product", "contract"],
       "except": ["vataga/web/*"],
       "despite_ignore": true
     },
@@ -325,7 +337,7 @@
       "despite_ignore": true
     },
     {"glob": "vataga/web/*", "suites": ["core"], "files": ["tests/test_package.py", "tests/test_page_budget.py"], "despite_ignore": true},
-    {"glob": "pyproject.toml", "suites": ["engine", "client", "core", "plugins", "product"]},
+    {"glob": "pyproject.toml", "suites": ["engine", "client", "core", "plugins", "product", "contract"]},
     {"glob": ".python-version", "suites": ["core"], "files": ["tests/test_ci_python.py"]},
     {"glob": "tests/conftest.py", "suites": ["engine", "client", "core", "product"]},
     {"glob": "tests/collector.py", "suites": ["engine"]},
@@ -360,6 +372,11 @@
     {"glob": "tests/findings/*", "suites": ["core"]},
     {"glob": "tests/intake/*", "suites": ["core"]},
     {"glob": "tests/product/*", "suites": ["product"]},
+    {"glob": "tests/contract/*", "suites": ["contract"], "despite_ignore": true},
+    {"glob": "tests/bugs/*", "suites": ["contract"], "despite_ignore": true},
+    {"glob": "tests/contract/*", "suites": ["engine"], "files": ["tests/engine/test_deleted_path.py"], "despite_ignore": true},
+    {"glob": "tests/bugs/*", "suites": ["engine"], "files": ["tests/engine/test_deleted_path.py"], "despite_ignore": true},
+    {"glob": "product/contract/*", "suites": ["contract"], "despite_ignore": true},
     {"glob": "tests/product/world.py", "suites": ["engine"]},
     {"glob": "stories/*", "suites": ["stories"]},
     {"glob": "stories/check.sh", "suites": ["core"], "files": ["tests/test_story_check.py"]},
@@ -380,7 +397,7 @@
     {"glob": ".githooks/*", "suites": ["githooks"]},
     {
       "glob": "tools/coverage/*",
-      "suites": ["engine", "client", "core", "plugins", "product", "deny-terms", "githooks", "test-affected"]
+      "suites": ["engine", "client", "core", "plugins", "product", "contract", "deny-terms", "githooks", "test-affected"]
     },
     {"glob": "tools/unittest-files", "suites": ["githooks", "test-affected"]},
     {"glob": "tools/test-affected", "suites": ["test-affected"]},
@@ -389,5 +406,5 @@
     {"glob": "tools/test-affected-tests/*", "suites": ["test-affected"]}
   ],
   "ignore": ["docs/*", "*.md", "LICENSE", ".gitignore", ".forgejo/*", ".github/*"],
-  "order": ["deny-terms", "githooks", "client", "product", "plugins", "test-affected", "stories", "engine", "core"]
+  "order": ["deny-terms", "contract", "githooks", "client", "product", "plugins", "test-affected", "stories", "engine", "core"]
 }
