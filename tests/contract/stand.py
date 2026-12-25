@@ -4,6 +4,8 @@ The real core makes its own turns over its own cache, store and journals. Only w
 the agents and the clock. A step may change the outside, let time pass, and look at what the owner or the outside can see. It never calls the
 engine to make something happen: `test_steps.py` beside this file reads the steps for that.
 """
+import re
+import sys
 from concurrent.futures import Future
 from types import SimpleNamespace
 
@@ -31,6 +33,99 @@ BUG_TEST = "tests/bugs/test_total.py"
 EXAMPLE = "product/basket.feature"
 BUG_TEXT = "from cart import total\n\n\ndef test_an_empty_basket_costs_nothing():\n    assert total([]) == 0\n"
 TEXT_WITH_TEST = f"The total of an empty basket fails.\n\n## Test\n\nFile: `{BUG_TEST}`\n\n```python\n{BUG_TEXT}```\n"
+
+FILING = f'''
+[repositories.{REPOSITORY}.task_filing]
+parser = "steps"
+'''
+FILING_CONTRACT = f'''
+[repositories.{REPOSITORY}.task_filing.contract."a plan"]
+holds = "steps > 0"
+says = "the task has no plan"
+[repositories.{REPOSITORY}.task_filing.contract."a small plan"]
+holds = "steps <= 4"
+says = "the plan has {{steps}} steps, and a task has at most 4"
+[repositories.{REPOSITORY}.task_filing.contract."a plan that can be read"]
+holds = "unread == ''"
+says = "{{unread}}"
+[repositories.{REPOSITORY}.task_filing.contract."one size"]
+holds = "size != ''"
+says = "the task has no size label, or more than one"
+[repositories.{REPOSITORY}.task_filing.contract."a size that fits"]
+holds = "steps == 0 || size == '' || (size == 's' && steps == 1) || (size == 'm' && steps > 1)"
+says = "the size {{size}} does not fit a plan of {{steps}} steps"
+'''
+IN_THE_QUEUE = '''
+[workflows.task.nodes."filing contract"]
+notice = false
+'''
+ON_THE_TASK = '''
+[workflows.task]
+start = "filing"
+[workflows.task.nodes.filing]
+kind = "xor"
+next = "filing contract"
+[workflows.task.edges."filing: broken"]
+from = "filing"
+to = "tell the author"
+when = "!filing_kept"
+[workflows.task.nodes."tell the author"]
+kind = "action"
+do = "comment"
+args = { text = "This task is not started yet:", why_from = "filing_problems" }
+passes = ["ok"]
+next = "filing contract"
+[workflows.task.nodes."filing contract"]
+notice = false
+'''
+ASKED = '''
+[repository_defaults.questions.authorities]
+"a broken contract" = "approval"
+[workflows.task.nodes."filing contract"]
+disabled = true
+[workflows.task]
+start = "filing"
+[workflows.task.nodes.filing]
+kind = "xor"
+next = "taking"
+[workflows.task.edges."filing: broken"]
+from = "filing"
+to = "a broken contract"
+when = "!filing_kept"
+[workflows.task.nodes."a broken contract"]
+kind = "ask"
+text = "The task breaks the filing contract."
+why_from = "filing_problems"
+options = ["start anyway", "stop"]
+[workflows.task.edges."a broken contract: start anyway"]
+from = "a broken contract"
+to = "taking"
+when = "result == 'start anyway'"
+order = 1
+[workflows.task.edges."a broken contract: stop"]
+from = "a broken contract"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+'''
+CHECKLIST = '''
+import hashlib
+import re
+
+from vataga.plan.domain import Filed, Plan, Step
+
+
+class Checklist:
+    fields = {"boxes": "int"}
+
+    def read(self, body, labels, size_labels):
+        boxes = re.findall(r"^- \\[ \\] (.+)$", body, re.M)
+        steps = tuple(Step(n, goal, (), ("tests/test_list.py::test_%d" % n,), None) for n, goal in enumerate(boxes, 1))
+        return Filed(Plan(steps, hashlib.sha256(body.encode()).hexdigest()[:12]) if steps else None, {"boxes": len(boxes)})
+
+    def without_plan(self, body):
+        return re.sub(r"^- \\[ \\] .+\\n?", "", body, flags=re.M)
+'''
 
 
 class Inline:
@@ -68,6 +163,7 @@ class Outside:
         (folder / "machine.toml").write_text("")
         (folder / "engine.toml").write_text(SETTINGS)
         self.folder, self.time = folder, 1_800_000_000.0
+        self.refusal, self.added, self.unmended = "", [], {}       # why the last settings were refused; the packages a step added; {task: its starts before it was mended}
         loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
         self.world, self.engine = build(folder, loaded=loaded)
         self.world.queued, self.world.blockers = [], {}
@@ -76,6 +172,91 @@ class Outside:
     def task(self, number, blocked_by=()):
         self.world.states[number], self.world.blockers[number] = "open", list(blocked_by)
         self.world.queued.append(number)
+
+    def sets(self, *texts):
+        """The owner adds `texts` to the settings. Settings that do not load are refused, and the ones before stay, as in a core that serves."""
+        file = self.folder / "engine.toml"
+        before = file.read_text()
+        file.write_text(before + "".join(texts))
+        try:
+            self.engine.loaded = settings.load(None, machine_file=self.folder / "machine.toml", shipped=shipped.DIR)
+        except settings.SettingsError as error:
+            self.refusal = str(error)
+            file.write_text(before)
+
+    def filing_contract(self):
+        self.sets(FILING, FILING_CONTRACT)
+
+    def names_parser(self, name):
+        self.sets(FILING.replace("steps", name))
+
+    def filing_rule(self, holds):
+        self.sets(f'[repositories.{REPOSITORY}.task_filing.contract."one rule"]\nholds = "{holds}"\nsays = "it is missing"\n')
+
+    def leaves_it_to_the_queue(self):
+        self.sets(IN_THE_QUEUE)
+
+    def writes_on_the_task(self):
+        self.sets(ON_THE_TASK)
+
+    def asks_about_filing(self):
+        self.sets(ASKED)
+
+    def one_at_a_time(self):
+        self.sets("[queue]\nparallel = 1\n")
+
+    def files(self, number, steps, tested=True, sizes=()):
+        """A task as somebody files it: a plan of `steps` steps, each with a test, or the last one without, and size labels."""
+        self.written(number, steps, tested, sizes)
+        self.steps_pass()
+        self.task(number)
+
+    def written(self, number, steps, tested=True, sizes=()):
+        """The text and the labels of the task are these from now on."""
+        lines = [f"{n}. Goal {n}\n" + (f"   Green: tests/test_{n}.py::test_{n}\n" if tested or n < steps else "") for n in range(1, steps + 1)]
+        self.world.task_bodies[number] = "The list is wrong.\n" + ("\n## Steps\n" + "".join(lines) if steps else "")
+        self.world.task_labels[number] = tuple(f"size/{size}" for size in sizes)
+
+    def mends(self, number, steps, size):
+        self.unmended[number] = self.runs("worker", number)
+        self.written(number, steps, True, [size])
+
+    def started_unmended(self, number):
+        """How often the worker was started for the task before it was mended."""
+        return self.unmended[number]
+
+    def refused(self):
+        """Why the last settings were refused, or nothing."""
+        return self.refusal
+
+    def steps_pass(self):
+        """The tests of a step pass whenever the engine runs them."""
+        self.world.command_run = lambda folder, command: (0, "".join(f"PASSED {test}\n" for test in command.removeprefix(RERUN).split()) if command.startswith(RERUN) else "")
+
+    def checkboxes(self, number, count):
+        self.steps_pass()
+        self.world.task_bodies[number] = "The list is wrong.\n" + "".join(f"- [ ] Box {n}\n" for n in range(1, count + 1))
+        self.task(number)
+
+    def comments_on(self, number):
+        """The texts of the comments written on the task."""
+        return [text for one, text in self.world.comments if one == number]
+
+    def adds_parser(self, name):
+        """A package beside vataga, as an install leaves it, that registers a parser."""
+        folder = self.folder / "packages"
+        info = folder / f"{name}-1.0.dist-info"
+        info.mkdir(parents=True)
+        (folder / f"{name}_parser.py").write_text(CHECKLIST)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
+        (info / "entry_points.txt").write_text(f"[vataga.plan.parsers]\n{name} = {name}_parser:Checklist\n")
+        sys.path.insert(0, str(folder))
+        self.added.append((str(folder), f"{name}_parser"))
+
+    def close(self):
+        for folder, module in self.added:
+            sys.path.remove(folder)
+            sys.modules.pop(module, None)
 
     def keeps_at_work(self, role, number):
         """The runs of the role for the task do not end until it `finishes`."""
@@ -144,6 +325,10 @@ class Outside:
     def told(self, role, subject):
         """What each start of the role was told, the first start first."""
         return [prompt for one, about, prompt in self.agents.prompts if (one, about) == (role, subject)]
+
+    def goals_given(self, role, subject):
+        """The goal of the one step each start of the role was given; a start that was given the whole task has none."""
+        return [goal for told in self.told(role, subject) for goal in re.findall(r"^Goal: (.+)$", told, re.M)]
 
     def damage_record(self, number):
         """A line in the middle of the task's journal is no longer what the engine wrote, as after a fault of the disk."""

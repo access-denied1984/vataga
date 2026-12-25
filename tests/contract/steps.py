@@ -7,7 +7,9 @@ from tests.contract.stand import Engine, Outside
 
 @pytest.fixture
 def outside(tmp_path):
-    return Outside(tmp_path / "contract")
+    found = Outside(tmp_path / "contract")
+    yield found
+    found.close()
 
 
 @pytest.fixture
@@ -182,3 +184,137 @@ def _not_merged(outside, number):
 def _worker_told(outside, number, problem):
     told = outside.told("worker", number)
     assert len(told) > 1 and problem in told[1]
+
+
+# ---- the filing contract
+
+@given("the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits")
+def _filing_contract(outside):
+    outside.filing_contract()
+
+
+@given(parsers.re(r'task (?P<number>\d+) is filed with (?P<steps>\d+) steps?, (?P<tests>the second without a test|a test for each|a test for it), and (the size "(?P<size>\w)"|no size)'))
+def _filed(outside, number, steps, tests, size):
+    outside.files(int(number), int(steps), tests != "the second without a test", [size] if size else [])
+
+
+@given(parsers.parse("task {number:d} is filed without a plan"))
+def _filed_without(outside, number):
+    outside.files(number, 0, True, ["s"])
+
+
+@given(parsers.parse("the engine has left task {number:d} alone for {minutes:d} minutes"))
+def _left_alone(serving, number, minutes):
+    serving().pass_time(minutes * 60)
+
+
+@when(parsers.parse('task {number:d} is given a plan of {steps:d} steps, a test for each, and the size "{size}"'))
+def _mended(outside, number, steps, size):
+    outside.mends(number, steps, size)
+
+
+@then(parsers.parse("task {number:d} was not started before it was mended"))
+def _not_before(outside, number):
+    assert outside.started_unmended(number) == 0
+
+
+@given("one task is worked on at a time")
+def _one_at_a_time(outside):
+    outside.one_at_a_time()
+
+
+@given("the repository names no parser")
+def _no_parser(outside):
+    outside.names_parser("")
+
+
+@given("the workflow leaves a broken filing contract to the queue")
+def _in_the_queue(outside):
+    outside.leaves_it_to_the_queue()
+
+
+@given(parsers.parse('the repository names the parser "{name}"'))
+@when(parsers.parse('the repository names the parser "{name}"'))
+def _names_parser(outside, name):
+    outside.names_parser(name)
+
+
+@given(parsers.parse('a package adds the parser "{name}", which takes each open checkbox for a step'))
+def _adds_parser(outside, name):
+    outside.adds_parser(name)
+
+
+@given(parsers.parse("the text of task {number:d} holds {count:d} open checkboxes"))
+def _checkboxes(outside, number, count):
+    outside.checkboxes(number, count)
+
+
+@when(parsers.re("the filing contract asks for (?P<what>a plan|an estimate)"))
+def _asks_for(outside, what):
+    outside.filing_rule({"a plan": "steps > 0", "an estimate": "estimate > 0"}[what])
+
+
+@given("the workflow writes a broken filing contract on the task, and not into the inbox")
+def _on_the_task(outside):
+    outside.writes_on_the_task()
+
+
+@given("the workflow asks the owner about a broken filing contract")
+def _asks_owner(outside):
+    outside.asks_about_filing()
+
+
+@then(parsers.parse("task {number:d} was not started"))
+def _not_started(outside, serving, number):
+    assert outside.runs("worker", number) == 0, f"the worker of task {number} was started"
+    assert serving().up(), serving().says()
+
+
+@then(parsers.parse('the owner\'s inbox says of task {number:d} "{text}"'))
+def _inbox_says(serving, number, text):
+    found = [str(entry) for entry in serving().inbox() if f"#{number}" in str(entry)]
+    assert any(text in entry for entry in found), f"the inbox holds {found}"
+
+
+@then(parsers.parse("the owner's inbox says nothing of task {number:d}"))
+def _inbox_silent(serving, number):
+    assert [entry for entry in serving().inbox() if f"#{number}" in str(entry)] == []
+
+
+@then(parsers.parse('the owner\'s queue says of task {number:d} "{text}"'))
+def _queue_says(serving, number, text):
+    assert text in str(serving().task_row(number)), f"the row is {serving().task_row(number)}"
+
+
+@then(parsers.parse('the owner is asked about task {number:d}, and the question says "{text}"'))
+def _asked_about(serving, number, text):
+    found = [entry for entry in serving().inbox() if f"#{number}" in str(entry) and entry["kind"] != "notice" and entry["options"]]
+    assert any(text in str(entry) for entry in found), f"the inbox holds {serving().inbox()}"
+
+
+@then(parsers.parse("nothing was written on task {number:d}"))
+def _nothing_written(outside, number):
+    assert outside.comments_on(number) == []
+
+
+@then(parsers.parse('one comment was written on task {number:d}, and it says "{text}"'))
+def _one_comment(outside, number, text):
+    found = outside.comments_on(number)
+    assert len(found) == 1 and text in found[0], f"the comments are {found}"
+
+
+@then(parsers.parse("the worker of task {number:d} was given the whole task"))
+def _whole(outside, number):
+    told = outside.told("worker", number)
+    assert len(told) == 1 and "one step of the task's plan" not in told[0], f"the worker was started {len(told)} times, first with {told[:1]}"
+
+
+@then(parsers.parse("the worker of task {number:d} was given one checkbox at a time"))
+def _boxes(outside, number):
+    goals = outside.goals_given("worker", number)
+    assert goals == ["Box 1", "Box 2"], f"the worker was given {goals}"
+
+
+@then(parsers.parse('the settings are refused, and the refusal says "{text}"'))
+def _refused(outside, text):
+    assert text in outside.refused(), f"the refusal is {outside.refused()!r}"
