@@ -66,6 +66,12 @@ def blockers_moved(blocked: dict[str, list[str]], seen: dict[str, int], marks: d
             if any(blocker in seen and marks.get(blocker) != seen[blocker] for blocker in blockers)]
 
 
+def unlisted_to_read(references: list[str], listed: set[str], closed: set[str]) -> list[str]:
+    """The known tasks whose facts a discovery pass reads besides those it listed. One known closed is not read again (a reopened one is
+    listed again), so the reads do not grow with the history."""
+    return [reference for reference in references if reference not in listed and reference not in closed]
+
+
 def yields_to_a_read(rank: int, free: int, reading: int) -> bool:
     """Whether a task of class `rank` leaves the `free` slots alone: `reading` tasks with work are between a step and the facts it asked
     for, and their slots are not for a task that waits for the owner (2) or has not begun (3)."""

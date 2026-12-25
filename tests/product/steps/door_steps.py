@@ -160,9 +160,17 @@ def _alone_with_a_step_in_flight(scene, monkeypatch):
     _every_repository_pulled(scene, monkeypatch)
     world = scene.update
     world.agent.verdicts[("worker", 1)] = ("done", {})
-    held, waiting = world.block_worker_step("alpha", 1), threading.Event()
-    wait = held.wait
-    held.wait = lambda: (waiting.set(), wait())      # the step says when it has reached the block
+    held, waiting, start = threading.Event(), threading.Event(), world.agent.start
+
+    def held_start(spec, *args, **kwargs):
+        # blocked at the launch of the worker, when the step has all it reads: a read after the release could find a fact gone stale
+        if spec.role == "worker" and not held.is_set():
+            world.block_worker[("alpha", "1")] = held       # `release` and the end of the world let it go
+            waiting.set()
+            held.wait()
+        return start(spec, *args, **kwargs)
+
+    monkeypatch.setattr(world.agent, "start", held_start)
     world.start_core(door=Door)
     core_turns_until(world, waiting.is_set, "the worker step to be in flight", seconds=2)
 

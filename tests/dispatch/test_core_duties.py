@@ -3,6 +3,9 @@ from types import SimpleNamespace
 
 from tests.dispatch.test_jobs import LOCAL, Now
 from tests.dispatch.test_door import machine
+from vataga.dispatch.application.ready import found
+from vataga.engine import store
+from vataga.engine.ports import Facts
 from vataga.dispatch.adapters import facts, jobs, notices, serve
 from vataga.engine import inbox, machine_check, run, runtimes, stands
 from vataga.engine.journal import Journal
@@ -69,6 +72,18 @@ def test_every_duty_of_the_loop_that_stays_is_done_by_the_core(tmp_path, monkeyp
     core.record_facts(SimpleNamespace(repository="a"), set())
     core.keep_queue("a", SimpleNamespace(tree=None))
     assert set(DUTIES) == done
+
+
+def test_a_pass_reads_no_task_whose_kept_facts_say_it_is_closed(tmp_path, monkeypatch):
+    core = a_core(tmp_path, monkeypatch)
+    core.start()
+    found(core.store, "a", [("a#1", "task", True), ("a#2", "task", True)], 0)
+    closed, open_ = (Facts(task=None, head=None, base="main", pr=None, checks="none", closed=is_closed) for is_closed in (True, False))
+    facts.save(core.state, {"a#1": store.Entry(closed, None, 1.0), "a#2": store.Entry(open_, None, 1.0)})
+    asked = []
+    monkeypatch.setattr(facts, "record", lambda state, engine, refs, now, log: asked.extend(ref.text() for ref in refs))
+    core.record_facts(SimpleNamespace(repository="a"), set())
+    assert asked == ["a#2"]
 
 
 # ---- the machine's causes: a repository takes nothing while there is one

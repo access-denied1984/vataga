@@ -1222,7 +1222,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `providers.<p>.window` | int ≥ 1 | – | The context window a managed runtime starts the model with. |
 | `provider_defaults.slots` / `providers.<p>.slots` | int ≥ 1 | `1` | Runs that may use the server at once. |
 | `provider_defaults.port` / `providers.<p>.port` | int 0..65535 | `0` | The port a managed runtime serves on; 0: a free one. |
-| `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the core unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the daemon unloads a model nothing uses, whatever this says. |
+| `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the core unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the core unloads a model nothing uses, whatever this says. |
 | `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry without a pid lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
 | `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |

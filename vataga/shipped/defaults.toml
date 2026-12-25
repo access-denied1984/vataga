@@ -7558,7 +7558,7 @@ restart_note = "Task #{number} was started again on {branch}; this branch is kep
 kept_message = "wip: kept work of {step} ({handle})"           # the message of the commit that keeps what a run left in no commit
 folder = "sp-{number}"               # the task's worktree folder under the worktrees directory
 forgejo.parent_line = "Part of #{number}"   # Forgejo: the whole body line that names a task's epic; {number} is the epic's
-webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`); the daemon then polls it at `daemon.webhook_poll_interval`
+webhooks.github = false              # true: the repository's GitHub webhook is on (`engine webhook on`)
 webhooks.forgejo = false             # the same for a repository on Forgejo
 remote = "origin"                    # the git remote the base is read from and branches are pushed to
 base_order = [["name version", "commit date"]]   # how a glob `base` (e.g. "release-*") picks one branch: the first alternative that applies to every match sorts them, the highest wins
@@ -7684,7 +7684,7 @@ timeout = 900                      # `stands.<s>.timeout` of a stand that sets n
 
 # The runtimes that keep a local provider's model server (vataga/engine/runtimes/; docs/engine-settings.md, "The `system` runtime").
 [runtimes]
-watch_interval = 30                # seconds between two looks of the daemon at the model servers its runtimes keep
+watch_interval = 30                # seconds between two looks of the core at the model servers its runtimes keep
 health_interval = 1                # seconds between two `/health` polls while a runtime waits for a model server
 
 [runtimes.system]

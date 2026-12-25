@@ -5,9 +5,9 @@
 from typing import Iterable
 
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
-from vataga.dispatch.domain.ready import EVENT_KINDS, after, base_moved, blockers_moved, with_repairs, yields_to_a_read
+from vataga.dispatch.domain.ready import EVENT_KINDS, after, base_moved, blockers_moved, unlisted_to_read, with_repairs, yields_to_a_read
 
-__all__ = ["base_moved", "blockers_moved", "found", "hang", "record_event", "release", "report_done", "run_ended", "settle", "sweep", "with_repairs", "yields_to_a_read"]
+__all__ = ["base_moved", "blockers_moved", "found", "hang", "record_event", "release", "report_done", "run_ended", "settle", "sweep", "unlisted_to_read", "with_repairs", "yields_to_a_read"]
 
 
 def record_event(store, kind: str, repository: str, reference: str | None, body: dict, now: float) -> None:

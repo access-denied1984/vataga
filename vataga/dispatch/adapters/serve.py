@@ -655,10 +655,13 @@ class Core:
 
     def record_facts(self, engine, listed):
         """The facts of the tasks the core knows that the pass did not list (closed, or taken from the queue), for the task list: no step reads
-        those of a task the sources no longer show. A task whose read failed is its step's to read again."""
+        those of a task the sources no longer show. Those of a task kept as closed are not read again. A task whose read failed is its step's
+        to read again."""
+        closed = {reference for reference, entry in facts.stored(self.state).references.items() if entry.facts is not None and entry.facts.closed}
         gone = []
-        for reference, _repository, _workflow, _ended in self.store.refs(engine.repository):
-            if reference in listed or reference in self.flights or (ref := self.parsed(reference)) is None:
+        known = [reference for reference, _repository, _workflow, _ended in self.store.refs(engine.repository)]
+        for reference in events.unlisted_to_read(known, listed, closed):
+            if reference in self.flights or (ref := self.parsed(reference)) is None:
                 continue
             if not failed_steps.unread(Journal(ref.repository, ref.name(), self.state).read()):
                 gone.append(ref)

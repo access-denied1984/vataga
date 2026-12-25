@@ -7,7 +7,7 @@ from vataga.dispatch.application.leases import take_ready
 from vataga.dispatch.application.ready import found, hang, record_event, release, run_ended, settle
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.domain.lease import Executor, Ready
-from vataga.dispatch.domain.ready import After, after, base_moved, blockers_moved, ended, order, yields_to_a_read
+from vataga.dispatch.domain.ready import After, after, base_moved, blockers_moved, ended, order, unlisted_to_read, yields_to_a_read
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.run import Outcome
 
@@ -260,3 +260,7 @@ def test_the_waiting_tasks_of_a_base_that_moved_are_named():
     waiting = {"app#1": "main", "app#2": "epic", "app#3": "new"}
     assert base_moved(waiting, {"main": "a", "epic": "c"}, {"main": "b", "epic": "c", "new": "d"}) == ["app#1"]   # a base seen first has not moved
     assert base_moved(waiting, {"main": "a"}, {"main": None}) == []                                               # a head that is not read
+
+
+def test_a_pass_reads_of_the_tasks_it_did_not_list_only_those_not_known_closed():
+    assert unlisted_to_read(["app#1", "app#2", "app#3"], listed={"app#1"}, closed={"app#2"}) == ["app#3"]

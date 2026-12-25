@@ -275,43 +275,6 @@ def _task_two_blocked(scene):
           "the worker and blocked step")
 
 
-@when("the daemon is told to stop")
-def _stop_daemon(scene, monkeypatch):
-    import threading
-    world = scene.update
-    original_value = world.daemon.value
-    monkeypatch.setattr(world.daemon, "value", lambda key: 1 if key == "daemon.stop_wait" else original_value(key))
-    stop = threading.Event()
-    stop.set()
-    scene.stop_error = scene.stop_exit = None
-    def leave(code):
-        scene.stop_exit = code
-    monkeypatch.setattr(world.daemon, "leave", leave)
-    def serve():
-        try:
-            world.daemon.serve(stop)
-            world.daemon.leave(world.daemon.exit_code or 0)
-        except Exception as error:
-            scene.stop_error = error
-    scene.stop_thread = threading.Thread(target=serve, daemon=True)
-    scene.stop_thread.start()
-    scene.stop_thread.join(timeout=0.2)
-    assert scene.stop_thread.is_alive(), "daemon exited before the stop deadline"
-
-
-@when("daemon.stop_wait seconds pass")
-def _stop_wait_passes(scene):
-    scene.stop_thread.join(timeout=WAIT)
-    assert not scene.stop_thread.is_alive()
-    if scene.stop_error:
-        raise scene.stop_error
-
-
-@then("the daemon has exited")
-def _daemon_exited(scene):
-    assert scene.stop_exit == 0
-
-
 @given("daemon.stop_wait is 120")
 def _stop_wait_setting(scene):
     scene.tmp.mkdir(parents=True, exist_ok=True)
