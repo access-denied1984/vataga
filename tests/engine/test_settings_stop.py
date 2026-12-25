@@ -11,7 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import cli, shipped
+from tests.product.core_driver import CoreDriver, pull
 from vataga.dispatch.adapters.serve import Core
+from vataga.dispatch.application.ready import record_event
 from vataga.engine import api, daemon, inbox, problems, refs, settings, settings_view
 from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
@@ -454,18 +456,18 @@ def test_reload_rejects_non_workflow_error_even_if_repository_was_unloaded(machi
 
 
 def test_dispatch_steps_healthy_repository_when_another_workflow_does_not_load(machine, tmp_path):
-    from tests.engine.test_daemon import Machine, Held
+    from tests.engine.test_daemon import Machine, HeldSteps
 
     world_dir = tmp_path / 'world'
     world_dir.mkdir()
     world = Machine(world_dir)
     machine.set(BROKEN)
-    pool = Held()
-    found = daemon.Daemon(machine.file, state=machine.state, connect=world.connect, step=world.step,
-                          pool=pool, log=machine.logs.append)
-    found.add(refs.Ref('alpha', 'task', '1', ''), 'test')
-    found.add(refs.Ref('beta', 'task', '2', ''), 'test')
-    assert found.dispatch() == 1
+    pull(machine.file.parent, "alpha", "beta")
+    pool = HeldSteps()
+    found = CoreDriver(machine.file, state=machine.state, connect=world.connect, step=world.step, pool=pool, log=machine.logs.append)
+    for reference in ("alpha#1", "beta#2"):
+        record_event(found.core.store, "retry", reference.partition("#")[0], reference, {}, 0.0)
+    found.core.dispatch(found.core.clock())
     assert [args[1].text() for _, _, args in pool.waiting] == ['beta#2']
 
 

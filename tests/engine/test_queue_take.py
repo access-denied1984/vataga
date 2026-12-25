@@ -11,6 +11,7 @@ import pytest
 from vataga.engine import api, daemon, epics, events, settings, store
 from vataga.engine.refs import Ref
 from vataga.ports.tracker import TrackerError
+from tests.engine.test_daemon import settle
 
 
 def load(name, file):
@@ -52,7 +53,7 @@ def machine(tmp_path, monkeypatch):
 
 def tick(machine, found, seconds=1000):
     machine.time += seconds
-    found.tick()
+    settle(found)
 
 
 def queue_of(found):
@@ -102,10 +103,13 @@ def test_order_mode_epic_expands_to_open_tasks_in_dependency_order(machine):
     machine.tracker.add(4, status="backlog", state="closed")
     machine.tracker.members[10] = [1, 2, 3, 4]
     machine.tracker.blocks[1] = [3]
-    found = machine.daemon()
-    found.tick()
-    assert found.order() == ["demo#2", "demo#3", "demo#1"]
-    assert machine.calls == [2, 3]                      # 1 waits for its blocker
+    started = dfakes.waits_for_blockers(machine)
+    found = machine.core(cached=True)
+    for _ in range(3):                                  # the pass, the facts a step waits for, the step with them
+        settle(found)
+        machine.time += 6
+    assert queue_of(found)["order"] == ["demo#2", "demo#3", "demo#1"]
+    assert started == [2, 3]                            # 1 waits for its blocker
 
 
 def test_order_mode_named_task_without_ready_label_taken(machine):
@@ -149,11 +153,11 @@ def test_change_does_not_touch_running_run(machine):
     machine.set(queue_toml(parallel=1))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     assert machine.calls == [1]
     machine.set(queue_toml("order", ["demo#9"], parallel=1))
-    found.tick()
+    settle(found)
     machine.finish(1)
     tick(machine, found)
     tick(machine, found)
@@ -167,10 +171,10 @@ def test_a_change_applies_to_the_next_pick_with_no_wait_for_the_poll(machine):
     machine.tracker.add(1)
     machine.tracker.add(2)
     machine.tracker.add(3, status="backlog")
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.set(queue_toml("order", ["demo#3"]))
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 3]
 
 
@@ -228,8 +232,8 @@ def test_api_queue_shows_unresolved_names(machine):
 def test_a_tracker_failure_is_no_unknown_name(machine):
     machine.set(queue_toml("order", ["demo#1"]))
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.tracker.down = True
     tick(machine, found)
     assert queue_of(found)["unresolved"] == []
@@ -301,8 +305,8 @@ def ordered(machine, take, order):
     machine.tracker.add(7)
     machine.tracker.add(8, state="closed")
     machine.tracker.members[10] = [1, 2]
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     return found
 
 
@@ -356,8 +360,8 @@ def test_a_task_moved_above_the_epic_it_is_named_beside_goes_first(machine):
     for number in (10, 1, 2):
         machine.tracker.add(number, status="backlog")
     machine.tracker.members[10] = [1, 2]
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     assert machine.calls == []
-    assert found.order() == ["demo#2", "demo#1"]
+    assert queue_of(found)["order"] == ["demo#2", "demo#1"]
     assert queue_of(found)["order"] == ["demo#2", "demo#1"]

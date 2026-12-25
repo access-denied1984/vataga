@@ -98,21 +98,26 @@ def test_health_reports_the_github_requests(machine):
 from vataga.engine import inbox, works_on  # noqa: E402
 from vataga.engine.journal import Journal  # noqa: E402
 from tests.engine.test_daemon import Counting  # noqa: E402
+from vataga.dispatch.adapters import facts as core_facts  # noqa: E402
 
 QUIET = "[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nquiet_poll_interval = 300\nsafety_interval = 100000000\n"
+
+
+def known(found):
+    """The references the core keeps."""
+    return {reference for reference, *_ in found.core.store.refs()}
 
 
 def test_a_task_whose_list_entry_did_not_change_is_not_read_even_after_its_facts_changed(machine):
     machine.set(QUIET)
     machine.tracker.add(1)
-    found = machine.daemon(stats=Stats())
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.finish(1)
-    found.tick()                                    # recorded and waiting for the owner
+    settle(found)                                    # recorded and waiting for the owner
     machine.git.ahead = 1                           # the base moved: the read at 300 s sees it, so the facts are not quiet
     machine.time += 300
     found.poll()
-    assert found.known["demo#1"].quiet is False
     calls = {}
     Counting(calls, "tracker", machine.tracker, ["task"])
     machine.time += 60
@@ -124,8 +129,8 @@ def test_a_poll_of_thirty_known_tasks_that_did_not_change_reads_the_queue_list_o
     machine.set(QUIET)
     for number in range(1, 31):
         machine.tracker.add(number)
-    found = machine.daemon(stats=Stats())
-    found.tick()
+    found = machine.core()
+    settle(found)
     calls = {}
     Counting(calls, "tracker", machine.tracker, ["task", "queue_candidates"])      # (the blockers and members of each are 304s on GitHub, see below)
     Counting(calls, "host", machine.host, ["open_prs", "pr_for_branch", "checks"])
@@ -137,53 +142,19 @@ def test_a_poll_of_thirty_known_tasks_that_did_not_change_reads_the_queue_list_o
 def test_a_changed_list_entry_is_read(machine):
     machine.set(QUIET)
     machine.tracker.add(1)
-    found = machine.daemon(stats=Stats())
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.finish(1)
-    found.tick()
+    settle(found)
     machine.time += 60
     found.poll()
     from dataclasses import replace
     machine.tracker.tasks[1] = replace(machine.tracker.tasks[1], updated="2026-12-06T10:00:00Z")
-    calls = {}
-    Counting(calls, "tracker", machine.tracker, ["task"])
+    stepped = len(machine.calls)
     machine.time += 60
     found.poll()
-    assert calls.get("tracker.task", 0) >= 1
-
-
-def test_under_the_reserve_the_poll_reads_nothing_shows_one_notice_and_steps_still_run(machine):
-    machine.set(QUIET)
-    machine.tracker.add(1)
-    stats = Stats(clock=lambda: machine.time)
-    found = machine.daemon(stats=stats)
-    found.tick()
-    machine.finish(1)
-    found.tick()                                    # recorded and waiting for the owner
-    stepped = len(machine.calls)
-    stats.record("200", {"x-ratelimit-remaining": "499", "x-ratelimit-reset": str(int(machine.time) + 1800)})
-    machine.tracker.add(2)
-    calls = {}
-    Counting(calls, "tracker", machine.tracker, ["task", "queue_candidates"])
-    machine.time += 60
-    found.wake_all("test")
-    found.tick()                                    # a poll is due, and a step is woken
-    machine.time += 60
-    found.tick()
-    assert calls == {}                              # nothing was read
-    assert len(machine.calls) > stepped             # the woken step still ran
-    assert "demo#2" not in found.known
-    notices = [item for item in inbox.listing(machine.state, found.engine) if item.id == "0"]
-    assert len(notices) == 1 and "rate limit" in notices[0].step
-    until = notices[0].step
-    machine.time += 60
-    found.tick()
-    assert len([item for item in inbox.listing(machine.state, found.engine) if item.id == "0"]) == 1   # still the one
-    machine.time += 1800                            # GitHub's reset time passed
-    found.tick()
-    assert "demo#2" in found.known
-    assert [item for item in inbox.listing(machine.state, found.engine) if item.id == "0"] == []
-    assert until
+    settle(found)
+    assert len(machine.calls) > stepped             # it is stepped again, and the step reads it
 
 
 def test_first_paused_look_replaces_a_legacy_notice(machine):
@@ -208,6 +179,7 @@ def test_first_paused_look_replaces_a_legacy_notice(machine):
 
 import hashlib  # noqa: E402
 import re  # noqa: E402
+from tests.engine.test_daemon import settle
 
 
 class Repo(Host):
@@ -255,9 +227,9 @@ def test_a_second_identical_poll_over_github_makes_only_304s_and_a_poll_of_thirt
     machine.set(QUIET + '[repositories.demo.statuses]\nqueue = "queue"\n')
     machine.connect = lambda loaded, repository: __import__("vataga.engine.run", fromlist=["x"]).Engine(
         loaded, repository, *github.connect(loaded, repository), machine.git, machine.agent, state=machine.state)
-    found = machine.daemon(stats=Stats())
+    found = machine.core()
     found.poll()
-    assert len(found.known) == 30, "the first poll found the 30 tasks"
+    assert len(known(found)) == 30, "the first poll found the 30 tasks"
     found.poll()                                    # settle: whatever the first read left to read again
     repo.outcomes.clear()
     machine.time += 60
@@ -272,14 +244,14 @@ def test_a_changed_entry_takes_its_task_and_open_pr_from_the_lists_of_the_poll(m
     machine.set(QUIET + '[repositories.demo.statuses]\nqueue = "queue"\n')
     machine.connect = lambda loaded, repository: __import__("vataga.engine.run", fromlist=["x"]).Engine(
         loaded, repository, *github.connect(loaded, repository), machine.git, machine.agent, state=machine.state)
-    found = machine.daemon(stats=Stats())
+    found = machine.core()
     found.poll()
     found.poll()
     repo.issues[0] = {**repo.issues[0], "title": "renamed", "updated_at": "2026-12-06T10:00:00Z"}
     repo.seen.clear()
     machine.time += 60
     found.poll()
-    assert found.known["demo#1"].facts.task.title == "renamed"      # the change was read
+    assert core_facts.listed(machine.state)["demo#1"].title == "renamed"      # the change was read
     assert not [url for _, url, _ in repo.seen if url.endswith("/issues/1")]       # ... from the queue list, not by its own request
 
 

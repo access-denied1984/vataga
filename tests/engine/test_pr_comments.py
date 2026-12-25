@@ -277,19 +277,22 @@ def test_threads_are_not_read_again_inside_the_quiet_poll_interval(tmp_path, mon
     world = Host()
     world.add(12, threads=[thread("t1", comment("c1"))])
     machine.host = world
-    machine.by_ref = lambda engine, ref: td.Outcome(td.Wait("x"))
+    def reading(engine, ref):
+        td.run.read(engine, ref)                            # as `run.step` does
+        return td.Outcome(td.Wait("x"))
+    machine.by_ref = reading
     machine.tracker.add(7, status="ready")
     Journal(td.REPOSITORY, "7", machine.state).append({"started": "worker", "source": "engine"})
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     seen = world.calls["threads"]
     for _ in range(4):                      # four polls in 240 s, the PR's `updated` is the same
         machine.time += 60
-        found.tick()
+        settle(found)
     assert world.calls["threads"] == seen
     world.prs[12] = Pr(12, "open", "h12", "main", BRANCH, "https://pr/12", "PR 12", ME, False, REPOSITORY, "u2")
     machine.time += 60
-    found.tick()
+    settle(found)
     assert world.calls["threads"] > seen
 
 
@@ -301,6 +304,7 @@ from vataga.engine import inbox, providers
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.ports import RemoteMoved
+from tests.engine.test_daemon import settle
 
 PR = 12
 

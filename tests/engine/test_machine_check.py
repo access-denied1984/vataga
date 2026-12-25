@@ -15,6 +15,7 @@ from vataga.engine import inbox, machine_check, providers, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import QueueEntry
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  the fixture
+from tests.engine.test_daemon import settle
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 GOOD = Windows(Window(10, None), Window(10, None))
@@ -223,28 +224,28 @@ def notices(machine):
 def test_a_failed_check_takes_nothing_posts_one_notice_and_goes_on_when_it_clears(machine):
     causes = [machine_check.Cause("disk:tmp", "/tmp has 3 inodes left")]
     machine.tracker.add(1)
-    found = machine.daemon(machine_check=lambda *args: list(causes))
-    found.tick()
-    found.tick()
+    found = machine.core(machine_check=lambda *args: list(causes))
+    settle(found)
+    settle(found)
     assert machine.calls == []
     [one] = notices(machine)
-    assert one["token"] == "machine:disk:tmp" and "3 inodes" in one["asked"] and one["source"] == "daemon"
+    assert one["token"] == "machine:disk:tmp" and "3 inodes" in one["asked"] and one["source"] == "core"
     machine.time += 61
-    found.tick()
+    settle(found)
     assert len(notices(machine)) == 1                   # the cause stands: still the one notice
     causes.clear()
     machine.time += 61
-    found.tick()
+    settle(found)
     assert machine.calls == [1] and notices(machine) == []
 
 
 def test_two_causes_have_a_notice_each_and_a_restarted_daemon_does_not_repeat_them(machine):
     causes = [machine_check.Cause("disk:tmp", "tmp full"), machine_check.Cause("limits:claude", "limits unreadable")]
     machine.tracker.add(1)
-    machine.daemon(machine_check=lambda *args: causes).tick()
+    settle(machine.core(machine_check=lambda *args: causes))
     assert sorted(e["token"] for e in notices(machine)) == ["machine:disk:tmp", "machine:limits:claude"]
     machine.time += 61
-    machine.daemon(machine_check=lambda *args: causes).tick()
+    settle(machine.core(machine_check=lambda *args: causes))
     assert len(notices(machine)) == 2 and machine.calls == []
 
 
@@ -259,12 +260,12 @@ def test_a_refused_login_in_the_poll_takes_nothing_and_clears_when_the_poll_work
         return real()
     machine.tracker.queue_candidates = candidates
     machine.tracker.queue = lambda: [QueueEntry('task', task=t) for t in candidates()]
-    found = machine.daemon(machine_check=lambda *args: [])
-    found.tick()
+    found = machine.core(machine_check=lambda *args: [])
+    settle(found)
     assert machine.calls == [] and [e["token"] for e in notices(machine)] == ["machine:tracker"]
     failing[0] = False
     machine.time += 61
-    found.tick()
+    settle(found)
     assert machine.calls == [1] and notices(machine) == []
 
 

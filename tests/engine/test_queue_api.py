@@ -89,12 +89,12 @@ def test_bad_input_and_unknown_repository(machine):
 
 def test_added_task_is_discovered_on_next_poll(machine):
     machine.tracker.add(1, status="backlog")
-    found = machine.daemon()
+    found = machine.core()
     found.poll()
-    assert "demo#1" not in found.known
+    assert "demo#1" not in {reference for reference, *_ in found.core.store.refs()}
     assert call(found, "POST", body={"ref": "demo#1"})[0] == 200
     found.poll()
-    assert "demo#1" in found.known
+    assert "demo#1" in {reference for reference, *_ in found.core.store.refs()}
 
 
 # ---- one repository's mode, schedule and cap

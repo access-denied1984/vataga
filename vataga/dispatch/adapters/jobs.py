@@ -72,6 +72,7 @@ def check_needs(core, engines, due, known, now):
         def hold(self, names):
             machine_check.hold(core.state, names)
 
+    before = set(core.keeper.unmet)
     try:
         ready = core.keeper.keep(due, known, Here(), problems.File(core.state), datetime.fromtimestamp(now, timezone.utc), core.started_at or "")
     except Exception as error:
@@ -81,6 +82,9 @@ def check_needs(core, engines, due, known, now):
         except OSError as failed:
             core.log(f"core: what the machine needs stays held: {failed}")
         return
+    for name, why in core.keeper.unmet.items():
+        if name not in before:
+            core.log(f"core: the need {name} is not met: {why}")
     for reference in ready:
         daemon.wake(core.state, reference, core.loaded)
 

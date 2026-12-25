@@ -1,4 +1,4 @@
-"""The daemon's loop goes (#1298): `loop_left.toml` lists the tests that still drive it, `tests/loop_guard.py` refuses it to every other one."""
+"""The daemon's loop goes (#1298): `loop_left.toml` lists the tests that still drive it, none any more, `tests/loop_guard.py` refuses it to every other one."""
 import ast
 import tomllib
 from pathlib import Path
@@ -107,9 +107,7 @@ def test_a_lifted_guard_refuses_nothing_though_another_patch_puts_it_back():
     assert loop().serve() == "serve" and calls == []
 
 
-@pytest.mark.parametrize("part", [part if part in ("epics", "daemon", "fleet") else
-                                  pytest.param(part, marks=pytest.mark.xfail(strict=True, reason="a later step of #1298"))
-                                  for part in PARTS])
+@pytest.mark.parametrize("part", PARTS)
 def test_no_test_of_the_part_needs_the_loop(part):
     assert left()[part] == []
 

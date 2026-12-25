@@ -6,6 +6,7 @@ from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture
 from vataga.engine import daemon, inbox, providers, run
 from vataga.engine.journal import Journal as JournalFile
 from vataga.engine.journal import state_root
+from tests.engine.test_daemon import settle
 
 DAEMON = {"asked": "newer runs", "options": {}, "head": None, "source": "daemon"}
 HOLD = {"asked": "held: nous: limit until 07:40", "options": {}, "head": None, "token": "hold:nous", "source": "daemon"}
@@ -74,13 +75,13 @@ def test_the_daemon_looks_at_the_holds_in_the_state_folder_of_the_machine(machin
     monkeypatch.setenv("XDG_STATE_HOME", str(machine.root / "xdg"))
     machine.state = None
     lines = []
-    found = machine.daemon()
+    found = machine.core()
     found.log = lines.append
-    found.tick()
+    settle(found)
     assert [line for line in lines if "holds" in line] == []
     state_root().mkdir(parents=True, exist_ok=True)
     (state_root() / "holds.json").write_text("{}")
-    assert found.hold_notices_closed == {REPOSITORY} and daemon.holds_.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
+    assert found.core.holds_closed == {REPOSITORY} and daemon.holds_.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
 
 
 def test_a_wait_for_held_models_names_them():

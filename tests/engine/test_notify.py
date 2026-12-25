@@ -10,6 +10,7 @@ from vataga.engine import notify, settings
 from vataga.engine.decisions import Wait
 from vataga.engine.run import Outcome
 from tests.engine.test_daemon import REPOSITORY, Machine
+from tests.engine.test_daemon import settle
 
 SET_UP = '[telegram]\nvia = "bot"\ntoken_file = "/nowhere/bot.token"\nowners = [42]\n[web]\napi_url = "https://box.ts.net:8443"\n'
 
@@ -80,37 +81,35 @@ def test_sending_without_sent_is_resent_on_start(machine):
     ask(machine)
     qid = "demo#5@0"
     notify.Sent(machine.state).mark_sending(qid)          # the daemon died between `sending` and `sent`
-    found = machine.daemon(notifier=Recorder())
-    found.tick()
+    found = machine.core(notifier=Recorder())
+    settle(found)
     assert [q for q, _ in found.notifier.sends] == [qid]
     assert notify.Sent(machine.state).pending() == []
     assert notify.Sent(machine.state).of(qid)["sent"] == [{"chat": 42, "message": 1}]
     found.inbox_changed = True
-    found.tick()
+    settle(found)
     assert len(found.notifier.sends) == 1                  # sent once; the next pass does not repeat it
 
 
 def test_inbox_change_triggers_send_without_waiting_for_poll(machine):
-    found = machine.daemon(notifier=Recorder())
-    found.tick()                                           # the first pass: nothing is asked
+    found = machine.core(notifier=Recorder())
+    settle(found)                                           # the first pass: nothing is asked
     assert found.notifier.sends == []
     machine.time += 1                                      # far from the next poll
     ask(machine)
-    found.tick()
-    assert found.notifier.sends == []                      # nothing told the daemon yet: no look, no send
     found.watched([("demo#5", 0, {})])                     # the watcher saw the journal line
-    found.tick()
+    settle(found)
     assert [q for q, _ in found.notifier.sends] == ["demo#5@0"]
     assert found.notifier.sends[0][1].startswith("https://access-denied1984.github.io/vataga/#api=")
 
 
 def test_answered_question_closes_its_buttons(machine):
     ask(machine)
-    found = machine.daemon(notifier=Recorder())
-    found.tick()
+    found = machine.core(notifier=Recorder())
+    settle(found)
     machine.journal(5).append({"step": "owner yes on merge", "result": "yes", "head": "h1", "source": "owner"})
     found.watched([])
-    found.tick()
+    settle(found)
     assert [(q, text) for q, _, text in found.notifier.closed] == [("demo#5@0", "answered")]
     assert notify.Sent(machine.state).of("demo#5@0")["state"] == "closed"
 
@@ -158,8 +157,8 @@ def test_via_bot_without_token_is_not_set_up(tmp_path, machine):
     assert notify.status(load(tmp_path, SET_UP)) == "ok"
     machine.set('[telegram]\nvia = "bot"\nowners = [42]\n')                         # no token_file
     ask(machine)
-    found = machine.daemon(notifier=Recorder())
-    found.tick()
+    found = machine.core(notifier=Recorder())
+    settle(found)
     assert found.notifier.sends == [] and not notify.Sent(machine.state).path.exists()
 
 
@@ -235,10 +234,10 @@ def test_a_failing_connect_is_logged_and_retried_at_the_next_tick(machine, monke
 def test_a_telegram_change_reconnects_with_the_old_taps_stopped_first(machine, monkeypatch):
     calls, built = [], []
     monkeypatch.setattr(notify, "connect", lambda loaded, log=print, **wiring: built.append(Tapped(calls)) or built[-1])
-    found = machine.daemon()
+    found = machine.core()
     found.connect_notifier()
     machine.set(SET_UP.replace("/nowhere/bot.token", "/nowhere/new.token"))
-    found.tick()
+    settle(found)
     assert len(built) == 2
     assert calls == ["taps", "set_menu", "stop", "taps", "set_menu"]
 

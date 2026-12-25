@@ -13,6 +13,7 @@ def wire(front, core):
     """What the front asks of the loop that serves: the slots the queue shows are the core's, and the messages left unsent when an update ends
     without a restart are the core's to send."""
     front.slots_in_use, front.flush_chats = core.held_slots, core.send_unsent
+    front.notice_writes = core.notice_all_writes      # a recheck through the API closes the notice at once
 
 
 class Door:

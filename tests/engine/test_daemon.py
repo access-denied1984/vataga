@@ -247,7 +247,11 @@ class Machine:
         """The core over this machine; one `tick` is one turn of it, as one `tick` of `daemon()` was one of the loop."""
         from tests.product.core_driver import over_machine
         self.pulled = True
-        return over_machine(self, turns=1, cached=cached, **options)
+        notifier = options.pop("notifier", None)
+        found = over_machine(self, turns=1, cached=cached, **options)
+        if notifier is not None:        # a notifier handed in stays, as one handed to the daemon does
+            found.front.notifier, found.front.keep_notifier = notifier, True
+        return found
 
     def journal(self, number):
         return Journal(REPOSITORY, number, self.state)

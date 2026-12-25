@@ -82,11 +82,11 @@ class CoreDriver:
     #: the code the core runs and its front updates
     CODE = ("checkout", "started_at")
 
-    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None, turns=2, cached=False, checkout=None, remote=None):
+    def __init__(self, machine_file, *, state, connect, log=lambda text: None, step=run.step, clock=None, now=None, pool=None, turns=2, cached=False, checkout=None, remote=None, machine_check=None):
         self.__dict__["_time"] = clock
         connect = _pulled(connect)
         core = Core(machine_file, state=state, connect=connect, step=step, pool=pool or Inline(), log=log, clock=self._now,
-                    load=self._load, checkout=checkout, door=QuietDoor if checkout else None, remote=remote)
+                    load=self._load, checkout=checkout, door=QuietDoor if checkout else None, remote=remote, machine_check=machine_check)
         front = None if checkout else daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool,
                                                     load=self._load)
         if front is not None:

@@ -11,6 +11,7 @@ from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 from tests.engine.test_daemon import Inline, Machine, REPOSITORY
+from tests.engine.test_daemon import settle
 
 UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
 SHIPPED_NEEDS = ["skills", "isolation", "disk", "check program", "deny list"]
@@ -233,12 +234,12 @@ def test_the_page_shows_a_need_as_the_listener_may_write_it(tmp_path, listener, 
 def test_the_daemon_checks_the_needs_once_when_it_starts(tmp_path, monkeypatch):
     seen, said = [], []
     monkeypatch.setattr(machine_check, "unmet", lambda *args: seen.append(args) or [machine_check.Cause("need:n", "n is missing")])
-    found = Machine(tmp_path).daemon()
+    found = Machine(tmp_path).core()
     found.log = said.append
-    found.tick()
-    found.tick()
+    settle(found)
+    settle(found)
     assert len(seen) == 1
-    assert [cause.key for cause in found.unmet_needs] == ["need:n"]
+    assert found.core.keeper.unmet == {"n": "n is missing"}
     assert any("n is missing" in line for line in said)
 
 
@@ -247,9 +248,9 @@ def test_a_check_of_the_needs_that_fails_does_not_stop_the_daemon(tmp_path, monk
         raise RuntimeError("boom")
     monkeypatch.setattr(machine_check, "unmet", broken)
     said = []
-    found = Machine(tmp_path).daemon()
+    found = Machine(tmp_path).core()
     found.log = said.append
-    found.tick()
+    settle(found)
     assert any("boom" in line for line in said)
 
 

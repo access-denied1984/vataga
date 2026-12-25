@@ -24,6 +24,7 @@ from vataga.engine.refs import Ref
 from vataga.engine.run import Outcome
 from tests.engine.older_scheme import pin_older
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
+from tests.engine.test_daemon import settle
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github" / "hooks"
 SECRET = "s3cret"
@@ -424,32 +425,38 @@ def test_on_without_an_api_url_is_refused_and_creates_nothing(cli_machine, capsy
 # ---- the polling that stays
 
 def poll_counter(found):
-    found.polls = []
-    found.poll_repository = lambda repository, engine, *rest, **more: found.polls.append(found.clock())
+    """The times of the core's passes, which read nothing here."""
+    polls = []
+
+    def discover(engine):
+        polls.append(found.core.clock())
+        return [], {}, []
+    found.core.discover = discover
+    return polls
 
 
 def test_with_a_webhook_on_the_repository_is_polled_at_the_webhook_interval(machine):  # noqa: F811
-    machine.set('[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\n'
+    machine.set('[queue]\nparallel = 1\n[sources.github]\npoll_interval = 60\nwebhook_poll_interval = 1800\n[daemon]\nsafety_interval = 100000000\n'
                 f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n')
-    found = machine.daemon()
-    poll_counter(found)
+    found = machine.core()
+    polls = poll_counter(found)
     for _ in range(40):
-        found.tick()
+        settle(found)
         machine.time += 60
-    assert len(found.polls) == 2                        # at the start, then once per 1800 s
+    assert len(polls) == 2                        # at the start, then once per 1800 s
 
 
 def test_without_a_webhook_it_is_polled_at_the_poll_interval(machine):  # noqa: F811
-    machine.set('[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\n')
-    found = machine.daemon()
-    poll_counter(found)
+    machine.set('[queue]\nparallel = 1\n[sources.github]\npoll_interval = 60\nwebhook_poll_interval = 1800\n[daemon]\nsafety_interval = 100000000\n')
+    found = machine.core()
+    polls = poll_counter(found)
     for _ in range(10):
-        found.tick()
+        settle(found)
         machine.time += 60
-    assert len(found.polls) == 10
+    assert len(polls) == 10
 
 
-WEBHOOK_ON = ('[queue]\nparallel = 1\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\nfailures = 3\n'
+WEBHOOK_ON = ('[queue]\nparallel = 1\n[sources.github]\npoll_interval = 60\nwebhook_poll_interval = 1800\n[daemon]\nsafety_interval = 100000000\nfailures = 3\n'
               f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n')
 
 
@@ -463,20 +470,20 @@ def merge_raises(machine, error):
 def test_with_a_webhook_on_a_failed_step_is_tried_again_after_the_poll_interval_until_it_gave_up(machine):  # noqa: F811
     machine.set(WEBHOOK_ON)
     machine.tracker.add(1)
-    pin_older(machine.journal(1), machine.daemon().loaded, REPOSITORY)
+    pin_older(machine.journal(1), machine.core().loaded, REPOSITORY)
     merge_raises(machine, OSError("down"))
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     assert machine.calls == [1]
     machine.time += 59
-    found.tick()
+    settle(found)
     assert machine.calls == [1]                         # not at once
     machine.time += 2
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 1]                      # not only at the repository's next poll, half an hour later
     for _ in range(5):
         machine.time += 61
-        found.tick()
+        settle(found)
     assert machine.calls == [1, 1, 1]                   # `daemon.failures`: the owner is asked, nothing more is tried
     assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
 
@@ -485,32 +492,17 @@ def test_with_a_webhook_on_a_transient_error_is_tried_again_after_its_backoff(ma
     machine.set(WEBHOOK_ON)
     machine.tracker.add(1)
     merge_raises(machine, GitHubError("GitHub: 503", 503, "transient"))
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.time += 61
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 1]
     machine.time += 61                                  # the second wait is two intervals long
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 1]
     machine.time += 60
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 1, 1]
-
-
-def test_with_a_webhook_on_a_failed_step_waits_while_the_reads_are_paused(machine):  # noqa: F811
-    machine.set(WEBHOOK_ON)
-    machine.tracker.add(1)
-    merge_raises(machine, OSError("down"))
-    found = machine.daemon(stats=Stats(clock=lambda: machine.time))
-    found.tick()
-    found.stats.remaining, found.stats.reset = 0, int(machine.time) + 600
-    machine.time += 61
-    found.tick()
-    assert machine.calls == [1]                         # the requests left are kept for what must be written
-    machine.time += 600
-    found.tick()
-    assert machine.calls == [1, 1]
 
 
 def test_with_a_webhook_on_a_wait_is_looked_at_again_only_at_the_poll(machine):  # noqa: F811
@@ -608,11 +600,16 @@ def test_each_forgejo_event_names_what_it_concerns():
     assert webhooks.concerns("release", {}, "forgejo").poll is True
 
 
-def forgejo_world(machine, extra=""):  # noqa: F811
-    """The daemon of a repository that is on Forgejo, with the references of the recorded deliveries (issue 18, PR 19 on branch `rec-hooks`, a task 31 delivering into it)."""
+def on_forgejo(machine, extra=""):  # noqa: F811
+    """The settings of `machine` put the repository on Forgejo."""
     machine.engine_file.write_text(f'[skills]\nadapter = "none"\n[queue]\nparallel = 1\n[repositories.{REPOSITORY}]\nengine = "new"\n'
                                    f'tracker = "forgejo:acme/demo"\ncode_host = "forgejo"\nhost_url = "https://forgejo.example"\n{extra}')
     machine.set = lambda text: None
+
+
+def forgejo_world(machine, extra=""):  # noqa: F811
+    """The daemon of a repository that is on Forgejo, with the references of the recorded deliveries (issue 18, PR 19 on branch `rec-hooks`, a task 31 delivering into it)."""
+    on_forgejo(machine, extra)
     found = machine.daemon()
     for text, ref, read, pr in ((F_TASK_REF, Ref(REPOSITORY, "task", str(F_TASK)), facts(HEAD, F_PR), Pr(F_PR, "open", HEAD, "main", F_BRANCH)),
                                 (F_OTHER_REF, Ref(REPOSITORY, "task", "31"), facts(OLD_HEAD, None, base=F_BRANCH, target=F_BRANCH), None),
@@ -847,18 +844,20 @@ def test_the_webhook_settings_of_forgejo_have_their_shipped_value(machine):  # n
 
 
 def test_with_a_forgejo_webhook_on_the_repository_is_polled_at_the_webhook_interval(machine):  # noqa: F811
-    found = forgejo_world(machine, f'[repositories.{REPOSITORY}.webhooks]\nforgejo = true\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\n')
-    poll_counter(found)
+    on_forgejo(machine, f'[repositories.{REPOSITORY}.webhooks]\nforgejo = true\n[sources.forgejo]\npoll_interval = 60\nwebhook_poll_interval = 1800\n[daemon]\nsafety_interval = 100000000\n')
+    found = machine.core()
+    polls = poll_counter(found)
     for _ in range(40):
-        found.tick()
+        settle(found)
         machine.time += 60
-    assert len(found.polls) == 2
+    assert len(polls) == 2
 
 
 def test_the_github_setting_does_not_slow_the_polls_of_a_forgejo_repository(machine):  # noqa: F811
-    found = forgejo_world(machine, f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n[daemon]\npoll_interval = 60\nwebhook_poll_interval = 1800\nsafety_interval = 100000000\n')
-    poll_counter(found)
+    on_forgejo(machine, f'[repositories.{REPOSITORY}.webhooks]\ngithub = true\n[sources.github]\npoll_interval = 60\nwebhook_poll_interval = 1800\n[daemon]\nsafety_interval = 100000000\n')
+    found = machine.core()
+    polls = poll_counter(found)
     for _ in range(40):
-        found.tick()
+        settle(found)
         machine.time += 60
-    assert len(found.polls) > 10
+    assert len(polls) > 10

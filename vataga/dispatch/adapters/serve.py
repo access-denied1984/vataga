@@ -127,6 +127,13 @@ def member_tasks(engine, queue) -> dict:
     return {reference: task for task in rows if (reference := works_on.member_text(engine, task.number)) is not None}
 
 
+def tried_again(outcome, at):
+    """A step that failed is tried again at `at` (`daemon.poll_interval` later), however long its repository waits between two passes."""
+    if outcome.retry_at is not None or outcome.more:
+        return outcome
+    return replace(outcome, retry_at=at)
+
+
 @dataclass
 class Flight:
     """A step in flight on the pool, under its lease."""
@@ -256,7 +263,10 @@ class Core:
                 ref = refs.of_name(self.loaded_of(repository), repository, name)
             except ValueError:      # a journal of no workflow of the settings: not the core's
                 continue
-            found.append((ref.text(), Journal(repository, name, self.state).read()))
+            try:
+                found.append((ref.text(), Journal(repository, name, self.state).read()))
+            except (ValueError, OSError) as error:      # one journal that cannot be read must not stop the others
+                self.log(f"core: {ref.text()}: the journal is not read: {error}")
         return found
 
     def generation_of(self, reference):
@@ -781,9 +791,17 @@ class Core:
         except (ValueError, OSError):
             return 3
 
-    def sort_key(self, reference):
-        named = events.with_repairs(list(self.value("queue.order")), [ref for found in list(self.repair_order.values()) for ref in found],
-                                    self.value("repairs.queue"))
+    def named_order(self):
+        """`queue.order`, joined by the tasks of a repair as the last passes found them, with each epic replaced by its tasks (`take.expanded`)."""
+        trees, epics = facts.queues(self.state), {}
+        for repository in sorted(self.pulled):
+            if (engine := self.engine(repository)) is not None:
+                epics.update(take.groups(engine.loaded, repository, trees.get(repository)))
+        repairs = [reference for found in list(self.repair_order.values()) for reference in found]
+        return take.expanded(take.order_of(self.loaded, repairs), epics, lambda name: self.loaded_of(name) if name in self.pulled else None)
+
+    def sort_key(self, reference, named=None):
+        named = self.named_order() if named is None else named
         workflow_order = self.value("queue.workflow_order")
         try:
             workflow = refs.parse(self.loaded_of(reference.rpartition("#")[0]), reference).workflow
@@ -793,7 +811,8 @@ class Core:
                 workflow_order.index(workflow) if workflow in workflow_order else len(workflow_order))
 
     def rank(self, items):
-        return order(items, self.class_of, self.sort_key)
+        named = self.named_order() if items else []
+        return order(items, self.class_of, lambda reference: self.sort_key(reference, named))
 
     def unheld_rank(self, items):
         """`rank` of the ready tasks whose journal is migrated: a task whose journal is not stays ready, and waits."""
@@ -844,7 +863,7 @@ class Core:
         """A ready task with an open question that holds it is not stepped (`daemon.gave_up`): the answer is an event that makes it ready again."""
         for item in self.store.ready(now):
             ref = self.parsed(item.reference) if item.repository in self.pulled else None
-            if ref is not None and daemon.gave_up(Journal(ref.repository, ref.name(), self.state).read()):
+            if ref is not None and not self.held_unmigrated(item.reference) and daemon.gave_up(Journal(ref.repository, ref.name(), self.state).read()):
                 with self.store.transaction() as tx:
                     tx.drop_ready(item.reference)
 
@@ -1146,7 +1165,7 @@ class Core:
                         **run.place_fields(flight.engine, error)})
         if self.give_up(flight, journal, name, repr(error)):
             return run.Outcome(Ask(name, {}), None, "gave up", own_failure=True)
-        return run.Outcome(Step(name), None, repr(error), own_failure=True)
+        return tried_again(run.Outcome(Step(name), None, repr(error), own_failure=True), now + self.value("daemon.poll_interval"))
 
     def count_refusal(self, flight, outcome):
         """A step that was refused or lost, or a `failed` result of a node tagged `retries`, is counted as `Daemon.settle` counts it."""
@@ -1160,7 +1179,7 @@ class Core:
         lost = outcome.result is None and daemon.just_again(entries, decision.name)
         if self.give_up(flight, journal, decision.name, outcome.note or outcome.result or "refused"):
             return run.Outcome(Ask(decision.name, {}), None, "gave up")
-        return replace(outcome, more=True) if lost else outcome      # a lost run is run again at once
+        return replace(outcome, more=True) if lost else tried_again(outcome, self.clock() + self.value("daemon.poll_interval"))      # a lost run is run again at once
 
     def give_up(self, flight, journal, name, reason):
         """For a round whose scheme says nothing of a failure: at `daemon.failures` failures of the step in a row (`daemon.lost_limit` runs of
@@ -1259,15 +1278,22 @@ class Core:
         is ready, and a repository named whole is read by a pass at once. What names a repository the core does not pull is dropped."""
         for process, params in bridge.take_changes():
             repository = process.repository
+            if (named := params.get("repository")) is not None and (named != repository or repository not in self.pulled):
+                self.log(f"core: adapter {process.name}: the poll of {named!r} is dropped: the process does not serve it")
+            found = []
+            for reference in map(str, params.get("refs") or ()):
+                if reference.rpartition("#")[0] != repository or repository not in self.pulled:
+                    self.log(f"core: adapter {process.name}: the reference {reference!r} is dropped: the process does not serve it")
+                else:
+                    found.append(reference)
             if repository not in self.pulled:
                 continue
             loaded = self.loaded_of(repository)
-            found = [str(reference) for reference in params.get("refs") or () if str(reference).rpartition("#")[0] == repository]
             scopes = [f"issue:{reference.rpartition('#')[2]}" for reference in found] + (["repo"] if params.get("repository") == repository else [])
             sources = [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")]
             readers = record_hook(self.intake.store, sources, scopes, repository=repository)
             known = {reference for reference, *_ in self.store.refs(repository)}
-            woken = [reference for reference in dict.fromkeys([*found, *readers]) if reference in known]
+            woken = [*dict.fromkeys([*found, *(reference for reference in readers if reference in known)])]     # a named task may be new to the core
             for reference in woken:
                 events.record_event(self.store, "changed", repository, reference, {"adapter": process.name}, now)
             if scopes and not woken:
@@ -1470,6 +1496,14 @@ class Core:
             held.sync(self.state, engine.repository, self.value("writes.notice_after"), self.clock(), problems.writes_count_from(engine))
         except (ledger.LedgerError, OSError) as error:
             self.log(f"core: {engine.repository}: the notices of the open writes were not written: {error}")
+
+    def notice_all_writes(self):
+        """The notices of the open writes of every pulled repository, now."""
+        for repository in sorted(self.pulled):
+            if (engine := self.engine(repository)) is not None:
+                self.notice_writes(engine)
+        if self.door is not None:
+            self.door.front.inbox_changed = True
 
     def watch_idle_queues(self, now):
         """The idle queue of each pulled repository; a runner's is its hub's to watch."""

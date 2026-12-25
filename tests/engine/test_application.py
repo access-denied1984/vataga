@@ -9,6 +9,7 @@ import pytest
 
 from vataga import cli
 from vataga.engine import api, application, daemon, inbox, run
+from tests.product.core_driver import CoreDriver, pull
 from vataga.engine.journal import Journal
 from tests.product.world import REF1, REPOSITORY, build, go
 
@@ -23,8 +24,10 @@ def serve(folder, verdicts=None, until=None, started=True):
     world, engine = build(folder, verdicts)
     (folder / "machine.toml").write_text("")
     (folder / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n')
-    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
-    found.poll()
+    pull(folder, REPOSITORY)
+    driver = CoreDriver(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine)
+    driver.poll()
+    found = driver.front
     if started:
         go(engine, 1, until)
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, folder=folder)
