@@ -18,6 +18,7 @@ from vataga.engine import refs
 from vataga.engine import api, daemon, inbox, run
 from vataga.engine.journal import Journal
 from tests.engine.test_daemon import settle
+from vataga.dispatch.adapters import serve as core_serve
 
 
 def load(name, file):
@@ -51,7 +52,7 @@ def open_qid(tmp_path):
 def test_cli_answer_without_daemon_runs_a_step(tmp_path, monkeypatch, capsys):
     world, engine = at_merge_question(tmp_path)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, fakes.TASK))
-    assert not daemon.running(engine.state)
+    assert not core_serve.running(engine.state)
     code = cli.run(["engine", "answer", REF, "yes"])
     assert code == 0 and "step merge" in capsys.readouterr().out and world.merged
     assert [e["result"] for e in journal(tmp_path).read() if e.get("source") == "owner"] == ["yes"]

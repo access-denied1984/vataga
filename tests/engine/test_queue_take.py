@@ -92,7 +92,7 @@ def test_order_mode_takes_only_named(machine):
     found = machine.core()
     found.tick()
     assert machine.calls == [3, 1]
-    assert "demo#2" not in found.known
+    assert "demo#2" not in {reference for reference, *_ in found.core.store.refs()}
 
 
 def test_order_mode_epic_expands_to_open_tasks_in_dependency_order(machine):

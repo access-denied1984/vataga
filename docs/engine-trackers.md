@@ -387,7 +387,7 @@ removed only when the last reference that keeps it ends its round.
 | `merge_via` | `host` | `host`: the code host merges and the target is checked after it (`merge: unchecked` when it moved meanwhile); `push`: the engine pushes the merge commit over the exact target head (`merge: refused` on a protected target) |
 | `daemon.lock_wait` | 600 | seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll |
 | `daemon.stop_grace` | 10 | seconds a Stop of the owner waits after SIGTERM before it sends SIGKILL to the task's processes that still run |
-| `daemon.orphan_grace` | 600 | seconds the agents and checks may go on after nobody holds the daemon's lock (a restart within it recovers them as always); after that the watcher gives them SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records each as lost, `daemon gone`; 0 stops them at once |
+| `daemon.orphan_grace` | 600 | does nothing and can be removed: no watcher stops the runs of a core that is gone |
 | `daemon.launch_wait` | 30 | seconds a started agent or check waits for the engine to record its process (the `go` file); after that it exits 125 without running the command |
 | `daemon.launch_grace` | 5 | seconds after `launch_wait` that a run whose process was never recorded still counts as running (a Stop waits them out); then it is finished and a retry is safe, the command never ran |
 | `daemon.setup_timeout` | 600 | seconds the step `setup` (the repository's `setup` command, run in the new worktree before any role) may run; then its process group is killed and the step fails |

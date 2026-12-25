@@ -139,7 +139,7 @@ def test_stop_runs_with_this_machine_is_the_local_stop(tmp_path, monkeypatch):
     assert stop_on(server, "box", settings.machine_name(server.loaded)) == (200, {"stopped": []})
 
 
-def test_stop_runs_tells_a_pulled_repository_the_stop_event_and_writes_no_wake_file(tmp_path, monkeypatch):
+def test_stop_runs_tells_a_pulled_repository_the_stop_event(tmp_path, monkeypatch):
     server = local(tmp_path, monkeypatch)
     monkeypatch.setattr(front, "is_pulled", lambda loaded, repository: repository == "a/b")
     Journal("a/b", "1", server.daemon.state).append(STARTED)
@@ -149,11 +149,5 @@ def test_stop_runs_tells_a_pulled_repository_the_stop_event_and_writes_no_wake_f
         assert [(kind, reference) for _, _, kind, reference, _, _ in reader.events()] == [("stop", "a/b#1")]
     finally:
         reader.close()
-    assert daemon.wakes(server.daemon.state) == []
 
 
-def test_stop_runs_leaves_a_daemon_served_repository_without_event_or_wake_file(tmp_path, monkeypatch):
-    server = local(tmp_path, monkeypatch)
-    Journal("a/b", "1", server.daemon.state).append(STARTED)
-    assert stop(server, "box") == (200, {"stopped": ["a/b#1"]})
-    assert daemon.wakes(server.daemon.state) == [] and not front.core_file(server.daemon.state).exists()

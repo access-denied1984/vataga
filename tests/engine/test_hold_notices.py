@@ -1,5 +1,7 @@
 """The notice of a hold: `open_ask_of` finds one token's notice in journal 0, and `model_wait` notes nothing of a task
 when every closed model of its role is closed by a hold."""
+from vataga.dispatch.adapters import notices
+from vataga.engine import holds
 from types import SimpleNamespace
 
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
@@ -81,7 +83,7 @@ def test_the_daemon_looks_at_the_holds_in_the_state_folder_of_the_machine(machin
     assert [line for line in lines if "holds" in line] == []
     state_root().mkdir(parents=True, exist_ok=True)
     (state_root() / "holds.json").write_text("{}")
-    assert found.core.holds_closed == {REPOSITORY} and daemon.holds_.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
+    assert found.core.holds_closed == {REPOSITORY} and holds.all_holds(None, machine.connect(found.loaded, REPOSITORY).now()) == []
 
 
 def test_a_wait_for_held_models_names_them():
@@ -94,7 +96,7 @@ def test_a_notice_of_a_hold_an_earlier_engine_left_open_is_closed(machine):  # n
     for entry in (DAEMON, HOLD):
         notices.append(entry)
 
-    machine.core().close_hold_notices(REPOSITORY, machine.state)
+    machine.core().watch_holds()
 
     assert inbox.open_ask_of(notices.read(), "hold:nous") is None
     assert inbox.open_ask_of(notices.read()) is not None
@@ -102,16 +104,17 @@ def test_a_notice_of_a_hold_an_earlier_engine_left_open_is_closed(machine):  # n
 
 def test_a_repository_whose_journals_cannot_be_read_does_not_stop_the_problems_of_another(machine, monkeypatch):  # noqa: F811
     lines, looked = [], []
-    found = machine.daemon()
+    found = machine.core()
     found.log = lines.append
-    monkeypatch.setattr(found, "engines", lambda: {name: SimpleNamespace(state=None) for name in ("broken", "fine")})
+    found.core.pulled = {"broken", "fine"}
+    monkeypatch.setattr(found.core, "engine", lambda repository: SimpleNamespace(state=None))
 
     def close(repository, state):
         if repository == "broken":
             raise OSError("unreadable")
         looked.append(repository)
 
-    monkeypatch.setattr(found, "close_hold_notices", close)
+    monkeypatch.setattr(notices, "close_hold_notices", close)
 
     found.watch_holds()
 

@@ -114,7 +114,7 @@ def put(found, name, body, listener_body=None):
 def test_put_one_repository_mode_leaves_other(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     found = two_machine(tmp_path)
-    engine = found.daemon()
+    engine = found.core()
     status, body, server = put(engine, "demo", {"mode": "pause"})
     assert status == 200 and body == {"name": "demo", "mode": "pause", "schedule": [], "parallel": 4, "in_use": 0}
     assert not engine.may_start("demo") and engine.may_start("other")

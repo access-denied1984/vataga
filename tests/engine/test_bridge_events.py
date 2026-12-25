@@ -107,7 +107,7 @@ def test_the_daemon_answers_a_tap_through_answer_tap_and_the_inbox(tmp_path, mon
     machine.engine_file.write_text(setup.toml())
     answered = []
     monkeypatch.setattr(inbox, "answer_qid", lambda engine, qid, option, text=None: answered.append((qid, option)))
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=test_daemon.Inline(),
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, pool=test_daemon.Inline(),
                           clock=lambda: machine.time, now=lambda: machine.clock_now, log=setup.logs.append)
     found.connect_notifier()
     assert found.tapped
@@ -146,7 +146,7 @@ def served(tmp_path, monkeypatch, setup):
     setup.extra = "[queue]\nparallel = 3\n[daemon]\nsafety_interval = 100000000\npoll_interval = 1000\n"
     machine.engine_file.write_text(setup.toml())
     machine.tracker.add(12, status="taken")
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=test_daemon.Inline(),
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, pool=test_daemon.Inline(),
                           clock=lambda: machine.time, now=lambda: machine.clock_now, log=setup.logs.append)
     process = bridge.process_for(found.loaded, "file", REPOSITORY)
 
@@ -182,19 +182,14 @@ def pulled(tmp_path, monkeypatch, setup):
     return SimpleNamespace(core=found, emit=emit, machine=machine, setup=setup, passes=passes)
 
 
-def test_changed_refs_wake_an_unknown_reference_at_the_next_tick_with_the_adapter_as_reason(served):
-    served.emit({"method": "changed", "params": {"refs": [f"{REPOSITORY}#12"]}})
-    served.read_adapter_events()
-    assert f"{REPOSITORY}#12" in served.known and served.woken[f"{REPOSITORY}#12"] == "adapter file"
-
-
-def test_changed_refs_reopen_an_ended_reference(served):
+def test_changed_refs_reopen_an_ended_reference(pulled):
     reference = f"{REPOSITORY}#12"
-    served.add(Ref(REPOSITORY, "task", "12", ""), "test")
-    served.known[reference].ended = True
-    served.emit({"method": "changed", "params": {"refs": [reference]}})
-    served.read_adapter_events()
-    assert served.known[reference].ended is False and served.woken[reference] == "adapter file"
+    store = pulled.core.core.store
+    with store.transaction() as tx:
+        tx.put_ref(reference, REPOSITORY, "task", True)
+    pulled.emit({"method": "changed", "params": {"refs": [reference]}})
+    pulled.core.core.read_changes(pulled.machine.time)
+    assert [(item.reference, item.reason) for item in store.ready()] == [(reference, "changed")]
 
 
 def test_a_tick_steps_the_reference_a_changed_event_named(pulled):
@@ -213,11 +208,11 @@ def test_a_repository_event_polls_that_repository_at_the_next_tick_once(pulled):
     assert pulled.passes == [REPOSITORY, REPOSITORY]
 
 
-def test_a_reference_of_another_repository_is_dropped_and_logged(served):
-    served.emit({"method": "changed", "params": {"refs": ["other#3", f"{REPOSITORY}#12"]}})
-    served.read_adapter_events()
-    assert "other#3" not in served.known and f"{REPOSITORY}#12" in served.known
-    assert any("other#3" in line and "dropped" in line for line in served.setup.logs)
+def test_a_reference_of_another_repository_is_dropped_and_logged(pulled):
+    pulled.emit({"method": "changed", "params": {"refs": ["other#3", f"{REPOSITORY}#12"]}})
+    pulled.core.core.read_changes(pulled.machine.time)
+    assert [item.reference for item in pulled.core.core.store.ready()] == [f"{REPOSITORY}#12"]
+    assert any("other#3" in line and "dropped" in line for line in pulled.setup.logs)
 
 
 def test_a_repository_the_process_does_not_serve_is_not_polled(pulled):

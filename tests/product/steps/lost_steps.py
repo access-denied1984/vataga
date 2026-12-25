@@ -93,6 +93,16 @@ def steps_until_it_waits(world):
 
 # ---- the processes of a run
 
+def alive(scene, handle):
+    """Whether a process of the real run `handle` is still there."""
+    info = json.loads((scene.update.tmp / "agents" / handle / "agent.json").read_text())
+    found = processes.owned(info["run_token"])
+    try:
+        return bool(found.fds)
+    finally:
+        found.close()
+
+
 def real_worker(world, handle, env=None):
     """The run `handle` of the fake agent becomes a real one: a wrapper, a shell and a sleep under the run's token; with `env`
     with live-check values."""

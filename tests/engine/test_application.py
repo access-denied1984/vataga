@@ -121,9 +121,8 @@ def test_a_refused_answer_raises_what_the_handler_says(tmp_path, answer):
 def test_stop_task_equals_api(tmp_path):
     one, two = pair(tmp_path, until="branch")
     status, expected = call(one, "POST", "/api/task/stop", body={"ref": REFERENCE})
-    two.daemon.kick.clear()
     assert status == 200 and application.stop_task(two, REFERENCE) == expected
-    assert recorded(two) == recorded(one) and two.daemon.kick.is_set()
+    assert recorded(two) == recorded(one)
     status, refused = call(two, "POST", "/api/task/stop", body={"ref": REFERENCE})
     with pytest.raises(inbox.AnswerError) as raised:
         application.stop_task(two, REFERENCE)

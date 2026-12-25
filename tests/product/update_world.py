@@ -254,6 +254,7 @@ class UpdateWorld:
         self.numbers, self.fake, self.tap, self.calls, self.steps = numbers or TASK_OF, fake, tap, [], []
         self.pulled, self.extras, self.core, self.cores = set(repositories if pulled is None else pulled), [], None, []
         self.skills = skills
+        self.log = lambda text: None
         self.safety_interval = safety_interval
         self.queue_reads, self.queue_slow = [], 0        # what the world was at each read of a queue; the seconds a read takes (the daemon's clock)
         self.state = self.tmp / "state"
@@ -338,14 +339,14 @@ class UpdateWorld:
     def _daemon(self):
         return daemon_module.Daemon(
             self.tmp / "machine.toml", state=self.state, connect=self._connect("daemon"),
-            step=self._step("daemon"), clock=self.clock, now=self.clock.now, log=lambda text: None,
+            clock=self.clock, now=self.clock.now, log=lambda text: None,
             pool=ThreadPoolExecutor(max_workers=8))
 
     def start_core(self, door=None):
         """A core starts over the world's state (a new epoch); a core before it is left as it is, as a killed one is."""
         from vataga.dispatch.adapters.serve import Core
         self.core = Core(self.tmp / "machine.toml", state=self.state, connect=self._connect("core"), step=self._step("core"), clock=self.clock,
-                         log=lambda text: None, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine",
+                         log=self.log, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine",
                          door=door or (lambda core: QuietDoor(core, self.daemon)))
         self.core.start()
         self.cores.append(self.core)

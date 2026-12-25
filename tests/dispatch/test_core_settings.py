@@ -27,10 +27,9 @@ def test_a_pulled_repository_that_is_handed_over_loads(tmp_path):
     assert loaded.value("repositories.alpha.core") == "pull"
 
 
-def test_a_pulled_repository_that_is_not_handed_over_is_refused(tmp_path):
-    with pytest.raises(settings.SettingsError) as refused:
-        load(tmp_path, '[repositories.alpha]\ncore = "pull"\n')
-    assert 'repositories.alpha.core = "pull" needs repositories.alpha.engine = "new"' in str(refused.value)
+def test_the_key_core_is_never_refused_and_hands_nothing_over(tmp_path):
+    loaded = load(tmp_path, '[repositories.alpha]\ncore = "pull"\n')
+    assert not settings.handed_over(loaded, "alpha") and [key for _, key in loaded.dead_keys()] == ["repositories.alpha.core"]
 
 
 def test_only_pull_is_a_value_of_core(tmp_path):

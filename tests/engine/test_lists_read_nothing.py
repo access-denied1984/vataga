@@ -17,6 +17,7 @@ from vataga.engine.journal import Journal
 from tests.engine.test_daemon import REPOSITORY, Machine, machine  # noqa: F401  (fixture)
 from tests.ports import free_port
 from tests.engine.test_daemon import settle
+from vataga.dispatch.adapters import serve as core_serve
 
 
 class Counting:
@@ -202,7 +203,7 @@ def test_the_cli_asks_the_running_daemon(machine, monkeypatch, capsys):
     server = api.Server(server_of(found), found.loaded, ports=(port, 0))
     server.start()
     try:
-        monkeypatch.setattr(daemon, "running", lambda state: True)
+        monkeypatch.setattr(core_serve, "running", lambda state: True)
         monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: found)
         assert cli.run_engine_lists(args_of(machine, "tasks")) == 0
         assert "task 1" in capsys.readouterr().out and calls == []

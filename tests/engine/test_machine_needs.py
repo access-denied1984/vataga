@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import shipped
+from vataga.dispatch.adapters import jobs
 from vataga.engine import describe, isolation, run, settings, settings_view
 from vataga.engine import machine_check
 from vataga.engine.fleet import routes
@@ -257,19 +258,19 @@ def test_a_check_of_the_needs_that_fails_does_not_stop_the_daemon(tmp_path, monk
 def test_the_needs_are_checked_for_a_pulled_repository_too(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(machine_check, "unmet", lambda loaded, repositories, *args: seen.append(list(repositories)) or [])
-    monkeypatch.setattr(settings, "pulled", lambda loaded, repository: True)
-    found = Machine(tmp_path).daemon()
-    found.check_needs(machine_check.needs(found.loaded))
-    assert seen == [found.served()] and seen[0]
+    found = Machine(tmp_path).core()
+    found.tick()
+    assert seen[-1:] == [found.served()] and seen[-1]
 
 
 @pytest.mark.parametrize("holder, used", [("here", True), ("elsewhere", False), (None, False)])
 def test_a_run_of_the_core_uses_a_need(tmp_path, monkeypatch, holder, used):
-    found = Machine(tmp_path).daemon()
+    found = Machine(tmp_path).core()
     here = settings.machine_name(found.loaded)
     lease = holder and SimpleNamespace(executor=SimpleNamespace(machine=here if holder == "here" else "other"))
-    monkeypatch.setattr(found, "pulled_rows", lambda: {"demo#1": SimpleNamespace(lease=lease)})
-    assert found.need_in_use(SimpleNamespace(condition="")) is used
+    held = [SimpleNamespace(reference="demo#1", executor=lease.executor)] if lease else []
+    monkeypatch.setattr(found.core.store, "leases", lambda: held)
+    assert jobs.in_use(found.core, SimpleNamespace(condition="")) is used
 
 
 @pytest.mark.parametrize("state, known, stopped, used", [
@@ -279,12 +280,12 @@ def test_a_run_of_the_core_uses_a_need(tmp_path, monkeypatch, holder, used):
 ])
 def test_a_command_that_runs_uses_a_need(tmp_path, monkeypatch, state, known, stopped, used):
     machine = Machine(tmp_path)
-    found = machine.daemon()
-    assert found.engine(REPOSITORY) is not None      # connected once
+    found = machine.core()
+    assert found.core.engine(REPOSITORY) is not None      # connected once
     if known:
         found.add(Ref(REPOSITORY, "task", "1"), "test")
     if stopped:
-        monkeypatch.setattr(found, "engine", lambda repository: None)
+        monkeypatch.setattr(found.core, "engine", lambda repository: None)
     Journal(REPOSITORY, 1, machine.state).append({"started": "checks", "handle": "c1", "runs": "command"})
     monkeypatch.setattr(run, "command_runner", lambda engine: SimpleNamespace(poll=lambda handle: state))
-    assert found.need_in_use(SimpleNamespace(condition="")) is used
+    assert jobs.in_use(found.core, SimpleNamespace(condition="")) is used

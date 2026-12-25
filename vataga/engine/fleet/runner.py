@@ -22,7 +22,6 @@ from ..agents import NAMES
 from ..journal import Journal
 from ..writes import ledger as write_ledger
 from . import begun as begun_, clock, keys, known as known_providers, ledger, reconcile, replica, store
-from .ports import Hold
 
 STATE_FILE = "runner.json"
 UPDATE_FILE = "update.json"             # the `update` command being carried out: {id, commit, state}; removed once its result is kept
@@ -51,10 +50,7 @@ def handle_wake(daemon, args):
     kind = "stop" if args.get("why") == "stop" else "answered"
     if isinstance(reference, str) and front.tell(daemon.state, daemon.loaded, kind, reference):      # the core's task
         return "ok", {}
-    if reference not in daemon.known:
-        return "unknown", {}
-    daemon.wake(reference, str(args.get("why") or "hub"))
-    return "ok", {}
+    return "unknown", {}
 
 
 def owner_action(daemon, args, act, refused):
@@ -73,7 +69,6 @@ def owner_action(daemon, args, act, refused):
         body = act(engine, ref)
     except inbox.AnswerError as error:
         return "ok", {"status": refused, "body": {"error": str(error)}}
-    daemon.kick.set()
     return "ok", {"status": 200, "body": body}
 
 
@@ -118,11 +113,10 @@ def handle_chat(daemon, args):
             except KeyError:
                 return "ok", {"status": 404, "body": {"error": "no such message"}}
         def admit():
-            found = chat.send(engine, ref, text, entry, args["command_id"], flush_now=False)      # the daemon loop sends it under the slot check
+            found = chat.send(engine, ref, text, entry, args["command_id"], flush_now=False)      # the core sends it under the slot check
             daemon.ask_chat(ref)
             return found
         sending = args["sending"] = daemon.pool.submit(admit)
-        sending.add_done_callback(lambda _: daemon.kick.set())
     if not sending.done():
         raise Pending()
     from .. import inbox
@@ -154,7 +148,6 @@ def handle_answer(daemon, args):
         if str(error) == "busy":
             raise Pending() from None
         return "ok", {"status": 409, "body": {"error": str(error)}}
-    daemon.kick.set()
     return "ok", {"status": 200, "body": {"ok": True, **found}}
 
 
@@ -383,17 +376,10 @@ class Runner:
 
     # the port
 
-    def discovers(self, repository):
-        """A runner does not look for work by itself: its core takes it from the hub."""
-        return False
-
     def notifies(self): return False
     def runner_problems(self): return {}        # a former hub has no runners
     def here(self, reference): return True
     def root_of(self, reference): return None
-
-    def place(self, daemon, reference, begun, local_slots):
-        return Hold("a runner takes only the tasks of a pulled repository")
 
     # the clock rule (C9)
 
@@ -648,20 +634,16 @@ class Runner:
                 answer = self.exchange()
             except Revoked:
                 self.answers.put(("revoked", None))
-                daemon.kick.set()
                 return
             except Moved:
                 self.log(f"fleet: following the hub of a higher term at {self.url}")
-                daemon.kick.set()
                 continue
             except Exception as error:
                 self.log(f"fleet: the hub's answer failed: {self.clean(error)}")
                 self.answers.put(("failed", None))
-                daemon.kick.set()
                 self.stopping.wait(self.loaded.value("hub.retry_wait"))
                 continue
             self.answers.put(("answer", answer))
-            daemon.kick.set()
             self.drained.wait(self.loaded.value("hub.poll_wait"))
             # The hub's long-poll wait is independent of our timeout and lease TTL.
             # Poll immediately at the hub, and pace heartbeats locally instead.

@@ -4,19 +4,19 @@ A real `Core` (`vataga/dispatch/adapters/serve.py`) runs in process, a turn at a
 `tests/product/update_world.py`. The step of a task is `run.step` where a scenario needs a task to go on, and a fake that returns at once where
 it needs only to count the steps. The clock is the world's: a test moves it, and never waits for it.
 """
+import os
 import re
 from concurrent.futures import wait
 
 from pytest_bdd import given, parsers, then, when
 
 from vataga.dispatch.application.ready import record_event
-from vataga.engine import inbox
+from vataga.engine import inbox, settings
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 from vataga.engine.run import Outcome
 from tests.product.steps import hold_notice_steps
-from tests.product.steps.gone_steps import alive, grace, start_watching
-from tests.product.steps.lost_steps import entries
+from tests.product.steps.lost_steps import alive, entries, real_worker, reap
 from tests.product.steps.update_steps import drive, recorded, world_of, worker_runs
 from tests.product.update_world import UpdateWorld
 
@@ -85,11 +85,6 @@ def _alpha_pulled(scene, monkeypatch):
     world.start_core()
 
 
-@when("the daemon and the core each run for a while")
-def _run_a_while(scene):
-    turns(scene.update)
-
-
 @then("the core found and stepped task 1 of alpha")
 def _core_stepped(scene):
     world = scene.update
@@ -97,66 +92,69 @@ def _core_stepped(scene):
     assert [kind for _, _, kind, reference, _, _ in world.core.store.events() if reference == "alpha#1"] == ["read"]
 
 
-@then("the daemon stepped task 1 of beta")
-def _daemon_stepped(scene):
-    assert ("daemon", "beta", "beta#1") in scene.update.steps
+# ---- every repository that is handed over is served
+
+@given("alpha and beta are handed over and their settings do not say core")
+def _say_nothing_of_the_core(scene):
+    assert "core =" not in (scene.update.tmp / "engine.toml").read_text()
+    scene.update.start_core()
 
 
-@then("the daemon made no request for alpha and stepped nothing of it")
-def _daemon_left_alpha(scene):
+@when("the core runs for a while")
+def _the_core_runs(scene):
+    turns(scene.update)
+
+
+@then("the core found and stepped task 1 of beta")
+def _core_stepped_beta(scene):
     world = scene.update
-    assert [call for call in world.calls if call[:2] == ("daemon", "alpha")] == []
-    assert [step for step in world.steps if step[:2] == ("daemon", "alpha")] == []
-    assert [call for call in world.calls if call[:2] == ("core", "beta")] == []      # nor does the core touch what is the daemon's
+    assert world.core_steps("beta") == ["beta#1"]
+    assert [kind for _, _, kind, reference, repository, _ in world.core.store.events() if (repository, reference) == ("beta", "beta#1")] == ["read"]
+
+
+# ---- a key that went with the loop of the daemon
+
+KEYS = {"repositories.alpha.core": ("repository_extra", 'core = "pull"\n'), "daemon.orphan_grace": ("engine_extra", "[daemon]\norphan_grace = 5\n")}
+
+
+@given(parsers.parse("the settings still say {key}"))
+def _still_say(scene, key):
+    attribute, text = KEYS[key]
+    world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=(), core=False, code=False)
+    if attribute == "engine_extra":      # the world's `[daemon]` table is written already
+        text = text.removeprefix("[daemon]\n")
+        world.write_settings()
+        file = world.tmp / "engine.toml"
+        file.write_text(file.read_text().replace("[daemon]\n", "[daemon]\n" + text))
+        world.write_settings = lambda: None
+    else:
+        setattr(world, attribute, text)
+        world.write_settings()
+    scene.key = key
+
+
+@when("the core starts and later reads the settings again")
+def _starts_and_reads_again(scene):
+    world, scene.said, scene.refused = scene.update, [], None
+    try:
+        world.log = scene.said.append
+        world.start_core()
+        file = world.tmp / "engine.toml"
+        stamp = file.stat().st_mtime_ns + 10 ** 9
+        file.write_text(file.read_text() + "\n# written again\n")
+        os.utime(file, ns=(stamp, stamp))
+        world.turn()
+    except settings.SettingsError as error:
+        scene.refused = error
+
+
+@then(parsers.re(r"the log of the core says once that (?P<key>\S+) does nothing and can be removed"))
+def _says_once(scene, key):
+    said = [line for line in scene.said if key in line and "does nothing and can be removed" in line]
+    assert len(said) == 1, scene.said
 
 
 # ---- a repository taken back from the core
-
-@given("task 1 of alpha was begun by the core and waits for its worker")
-def _begun_by_the_core(scene):
-    world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",), tap=True)
-    drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"), "the worker of task 1 to run, its step settled")
-    scene.handle = world.worker("alpha", 1)
-    assert world.core.store.lease("alpha#1") is not None, "the core holds the task while its worker runs"
-    assert (world.agent.home(scene.handle) / "core").exists(), "the run is marked as the core's"
-    assert world.daemon.looped() == []
-
-
-@when('the owner removes core = "pull" from the settings of alpha')
-def _unpull(scene):
-    world = scene.update
-    scene.core_steps = len(world.core_steps("alpha"))
-    world.unpull("alpha")
-
-
-@when("the core and the daemon each run for a while")
-def _each_runs(scene):
-    """A while is long enough for the worker to end: the daemon steps a task whose agent runs only to record its end."""
-    world = scene.update
-    world.agent.finish(scene.handle)
-    for _ in range(3):
-        world.advance(world.poll_interval + 1)
-        world.core.tick()
-        world.tick()
-        quiet(world)
-
-
-@then("the daemon steps task 1 of alpha from its journal")
-def _daemon_steps_it(scene):
-    assert ("daemon", "alpha", "alpha#1") in scene.update.steps
-
-
-@then("the core steps nothing of alpha")
-def _core_steps_nothing(scene):
-    assert len(scene.update.core_steps("alpha")) == scene.core_steps
-
-
-@then("the core holds no lease of alpha and no run of task 1 is marked as the core's")
-def _core_holds_nothing(scene):
-    world = scene.update
-    assert world.core.store.leases() == []
-    assert [home for home in (world.tmp / "runs").glob("*/core")] == []
-
 
 # ---- the daemon's death
 
@@ -164,36 +162,28 @@ def _core_holds_nothing(scene):
 def _pulled_in_work(scene, request):
     world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=("alpha",))
     drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"), "the worker of task 1 to run, its step settled")
-    start_watching(scene, request)                  # the daemon's lock, the watcher and the real processes of the worker
+    scene.handle = world.worker("alpha", 1)
+    agent, info = real_worker(world, scene.handle)      # real processes: what stops them is the seam checked
+
+    def end():
+        agent.stop(scene.handle, force=True)
+        reap(agent, scene.handle, info["pid"])
+    request.addfinalizer(end)
+    scene.real = agent
     world.advance(2)
     world.tick()                                    # the core looks at the run and marks it
     assert (world.agent.home(scene.handle) / "core").exists()
 
 
-@when("the daemon dies and nobody holds its lock for longer than daemon.orphan_grace")
-def _daemon_dies(scene):
-    gone, world = scene.gone, scene.update
-    gone.die()
-    gone.look_after()
-    gone.look_after(grace(world))
-
-
 @then("the worker of task 1 still runs")
 def _worker_still_runs(scene):
-    if getattr(scene, "gone", None) is not None:
+    if getattr(scene, "real", None) is not None:
         assert alive(scene, scene.handle)
     else:
         assert worker_runs(scene.update, "alpha", 1)
 
 
 # ---- a pulled repository that is not handed over
-
-@given('the settings of alpha say core = "pull" and do not say engine = "new"')
-def _not_handed_over(scene):
-    scene.tmp.mkdir(parents=True, exist_ok=True)
-    (scene.tmp / "machine.toml").write_text("")
-    (scene.tmp / "engine.toml").write_text('[repositories.alpha]\ncore = "pull"\n')
-
 
 @then(parsers.re(r'they are refused with "(?P<message>.*)"'))
 def _refused_with(scene, message):

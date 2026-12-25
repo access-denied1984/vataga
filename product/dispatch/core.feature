@@ -4,7 +4,7 @@ Feature: The core serves the repositories
 
   Rule: The core serves every repository that is handed over
 
-    @target @task-1298
+    @task-1298
     Scenario: A repository is served by the core with nothing said of it
       Given the repositories alpha and beta each have a queued task
       And alpha and beta are handed over and their settings do not say core
@@ -12,7 +12,7 @@ Feature: The core serves the repositories
       Then the core found and stepped task 1 of alpha
       And the core found and stepped task 1 of beta
 
-    @target @task-1298
+    @task-1298
     Scenario Outline: A key that went with the loop of the daemon is read and changes nothing
       Given the settings still say <key>
       When the core starts and later reads the settings again
@@ -208,7 +208,7 @@ Feature: The core serves the repositories
       Then the stand is taken down
       And the local models and the leftovers of runs are tended as the daemon did
 
-    @target @task-1298
+    @task-1298
     Scenario: No daemon loop is left
       Given the machine serves the repositories alpha and beta
       When the machine's engine is installed

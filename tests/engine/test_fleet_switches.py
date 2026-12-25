@@ -66,12 +66,6 @@ def test_on_and_off_round_trip(machine, server):
     assert switch(server, machine, "alpha", True)[0] == 200 and on(machine) == ["alpha"]
 
 
-def test_a_runner_is_not_switched_on_for_a_repository_that_is_not_pulled(machine, server):
-    allow(machine, server, 'machines = ["alpha", "beta"]\n')
-    status, found = switch(server, machine, "beta", True)
-    assert status == 400 and 'core = "pull"' in found["error"] and on(machine) is None
-
-
 def test_a_repository_name_with_a_slash_is_url_encoded(machine, server):
     machine.set(machine.hub + '[repositories."acme/app.example"]\ntracker = "github:acme/app"\n')
     server.daemon.reload(force=True)

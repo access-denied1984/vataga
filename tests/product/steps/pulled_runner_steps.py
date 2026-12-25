@@ -214,6 +214,21 @@ def _pulled(pulled_hub, beta):
         assert loaded.value("repositories.app.core") == "pull"
 
 
+@given("the hub and the runner beta are on for the repository app, whose settings do not say core")
+def _app_says_nothing(pulled_hub, scene):
+    assert "core =" not in pulled_hub.machine.parent.joinpath("engine.toml").read_text()
+    scene.tmp = pulled_hub.machine.parent      # the settings the hub loads
+    _on_app(pulled_hub)
+
+
+@then("a write of beta for task 1 is admitted")
+def _admitted(pulled_hub, beta, scene):
+    scene.branch = Branch(scene.tmp)
+    scene.branch.commit("beta")
+    scene.branch.push(pulled_hub, "beta", beta().holds()["app#1"].generation, None)
+    assert scene.branch.head() and tuple(ledger.fence_of(pulled_hub.state, "app", "app#1")) == pulled_hub.leases()["app#1"].generation
+
+
 @when("task 1 of app is ready and only beta has a free slot")
 def _only_beta(pulled_hub, beta):
     pulled_hub.ready(1)

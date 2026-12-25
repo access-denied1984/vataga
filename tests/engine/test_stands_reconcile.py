@@ -1,4 +1,5 @@
 """`stands down` and the reconcile: a slot is freed only after its `down` succeeded and no `up` can still run (real processes)."""
+from vataga.dispatch.adapters import jobs
 import json
 import shlex
 import signal
@@ -330,17 +331,20 @@ def test_one_runner_folder(context, tmp_path, monkeypatch):
     bring_up(ctx)
     up = claim(ctx).up
     end_round(ctx)
-    found = daemon_of(ctx, tmp_path, engines={})
-    daemon.Daemon.reconcile_stands(found)
+    found = daemon_of(ctx, tmp_path)
+    stands_job(found)
     down = claim(ctx).down
     assert (tmp_path / "default-checks" / up).is_dir() and (tmp_path / "default-checks" / down).is_dir()
 
 
 def daemon_of(ctx, tmp_path, engines=None, said=None, engine=None):
-    return SimpleNamespace(loaded=ctx.loaded, state=tmp_path, fleet=SimpleNamespace(root_of=lambda ref: None),
-                           log=(said if said is not None else []).append, clock=time.time,
-                           engines=lambda: {"owner/app": ctx.engine} if engines is None else engines,
-                           engine=engine or (lambda repository: ctx.engine))
+    """A core with these engines, as far as its stands job reads it."""
+    return SimpleNamespace(loaded=ctx.loaded, state=tmp_path, door=None, log=(said if said is not None else []).append, clock=time.time,
+                           engines={"owner/app": engine or ctx.engine} if engines is None else engines)
+
+
+def stands_job(core):
+    jobs.reconcile_stands(core, core.engines)
 
 
 def test_down_is_isolated_as_the_repository_layer_says(context, home, tmp_path, monkeypatch):
@@ -353,9 +357,9 @@ def test_down_is_isolated_as_the_repository_layer_says(context, home, tmp_path, 
     engine = SimpleNamespace(repository="owner/app", loaded=home.load("owner/app"), command=ctx.engine.command)
     monkeypatch.setattr(isolation, "check", lambda loaded, folder: "no boundary here")
     said = []
-    found = daemon_of(ctx, tmp_path, said=said, engine=lambda repository: engine)
+    found = daemon_of(ctx, tmp_path, said=said, engine=engine)
     for _ in range(3):
-        daemon.Daemon.reconcile_stands(found)
+        stands_job(found)
     assert claims(ctx) == {"app": "stopping"} and claim(ctx).down is None and log_of(tmp_path, "runs") == []
     assert len([line for line in said if "isolation required for owner/app: no boundary here" in line]) == 1
 
@@ -366,13 +370,13 @@ def test_down_waits_while_the_repository_engine_is_not_connected(context, tmp_pa
     bring_up(ctx)
     end_round(ctx)
     said = []
-    found = daemon_of(ctx, tmp_path, engines={}, said=said, engine=lambda repository: None)
+    found = daemon_of(ctx, tmp_path, engines={}, said=said)
     for _ in range(3):
-        daemon.Daemon.reconcile_stands(found)
+        stands_job(found)
     assert claims(ctx) == {"app": "stopping"} and claim(ctx).down is None and log_of(tmp_path, "runs") == []
     assert len(said) == 1 and REF in said[0]
     found = daemon_of(ctx, tmp_path)
-    until(lambda: claims(ctx) == {}, lambda: daemon.Daemon.reconcile_stands(found))
+    until(lambda: claims(ctx) == {}, lambda: stands_job(found))
     assert log_of(tmp_path, "runs") == ["down"]
 
 
@@ -384,7 +388,7 @@ def test_daemon_logs_a_claim_that_fails_and_reconciles_the_rest(context, tmp_pat
     Journal("owner/app", "13", tmp_path).path.write_text("not json\n{}\n")
     end_round(ctx)
     said = []
-    daemon.Daemon.reconcile_stands(daemon_of(ctx, tmp_path, said=said))
+    stands_job(daemon_of(ctx, tmp_path, said=said))
     assert claims(ctx) == {"other": "starting"}
     assert any("owner/app#13" in line for line in said)
 
@@ -405,7 +409,7 @@ def test_daemon_killed_during_qa(context, tmp_path):
     ctx.journal.append({"stopping": [{"step": "check", "handle": "agent"}], "reason": "daemon gone", "source": "engine"})
     ctx.journal.append({"action": "stop", "aborted": ["check"], "reason": "daemon gone", "source": "engine"})
     end_round(ctx)
-    until(lambda: claims(ctx) == {}, lambda: daemon.Daemon.reconcile_stands(daemon_of(ctx, tmp_path)))
+    until(lambda: claims(ctx) == {}, lambda: stands_job(daemon_of(ctx, tmp_path)))
     assert not answers(url)
 
 
@@ -421,14 +425,16 @@ def test_worktree_gone_uses_checkout(context, tmp_path):
     assert out.read_text() == context_of["checkout"] == str(tmp_path / "checkout")
 
 
-def test_release_wakes_waiters(context, tmp_path):
+def test_release_wakes_waiters(context, tmp_path, monkeypatch):
     ctx = context(down="")
     bring_up(ctx)
     stands.add_waiter(where(ctx), "app", "owner/app", "owner/app#13")
     end_round(ctx)
-    daemon.Daemon.reconcile_stands(daemon_of(ctx, tmp_path))
+    woken = []
+    monkeypatch.setattr(daemon, "wake", lambda state, reference, loaded: woken.append(reference))
+    stands_job(daemon_of(ctx, tmp_path))
     assert claims(ctx) == {}
-    assert sorted(daemon.wakes(tmp_path)) == [REF, "owner/app#13"]
+    assert sorted(woken) == [REF, "owner/app#13"]
     assert stands.take_waiters(where(ctx), "app") == []
 
 

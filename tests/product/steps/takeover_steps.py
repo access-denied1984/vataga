@@ -1,7 +1,7 @@
 """Steps of the `@task-1298` scenarios of `product/dispatch/core.feature` on what an earlier release left behind, and on a core that is gone.
 
-The watcher of an earlier release is a process of its own that runs the real `orphans.watch`; it reads its time from a file, so that a test
-moves it and never waits for its grace. The worker it could stop is a real process.
+The watcher of an earlier release is stood in for by a process of its own that holds its lock and stops the runs not marked as the core's; it
+reads its time from a file, so that a test moves it and never waits for its grace. The worker it could stop is a real process.
 """
 import os
 import subprocess
@@ -19,12 +19,22 @@ from tests.product.steps.update_steps import worker_runs
 from tests.product.update_world import UpdateWorld
 
 WATCHER = """
-import sys
+import sys, time
 from pathlib import Path
-from vataga.engine import orphans
-machine, state, agents, clock = sys.argv[1:]
-orphans.watch(Path(machine), Path(state), interval=0.02, roots=[Path(agents)], clock=lambda: float(Path(clock).read_text()))
+from vataga.engine import orphans, processes
+folder, agents, clock, grace = sys.argv[1:]
+since = float(Path(clock).read_text())
+with orphans.held(folder):
+    print("watching", flush=True)
+    while True:
+        if float(Path(clock).read_text()) - since > float(grace):
+            for home in Path(agents).glob("*"):
+                if not (home / orphans.CORE).exists() and processes.launch_info(home).get("run_token"):
+                    (home / processes.STOPPED_BY).write_text(processes.WATCHER)
+                    processes.stop_run({**processes.launch_info(home), "home": home}, True, time.time())
+        time.sleep(0.02)
 """
+GRACE = 600         # the shipped wait of that release
 
 
 def set_time(path, seconds):
@@ -63,25 +73,21 @@ def _earlier_watcher(scene, request):
     set_time(scene.watcher_clock, world.clock())
     root = Path(__file__).resolve().parents[3]
     watcher = scene.watcher = subprocess.Popen(
-        [sys.executable, "-c", WATCHER, str(world.tmp / "machine.toml"), str(world.state), str(world.tmp / "agents"), str(scene.watcher_clock)],
-        env={**os.environ, "PYTHONPATH": str(root)}, cwd=root)
+        [sys.executable, "-c", WATCHER, str(daemon.folder(world.state)), str(world.tmp / "agents"), str(scene.watcher_clock), str(GRACE)],
+        env={**os.environ, "PYTHONPATH": str(root)}, cwd=root, stdout=subprocess.PIPE, text=True)
 
     def end():
         watcher.kill()
         watcher.wait()
     request.addfinalizer(end)
-    end_at = time.monotonic() + 20      # it has looked once: it holds its lock and found no daemon
-    while orphans.gone_since(daemon.folder(world.state)) is None:
-        assert watcher.poll() is None and time.monotonic() < end_at, "the watcher did not look"
-        time.sleep(0.01)
+    assert watcher.stdout.readline() == "watching\n"
 
 
 @when("the core starts and serves for longer than the watcher waited")
 def _core_serves(scene):
     world = scene.update
     world.start_core()
-    waited = world.core.value("daemon.orphan_grace") + 1
-    world.advance(waited)
+    world.advance(GRACE + 1)
     set_time(scene.watcher_clock, world.clock())
     turns(world, 2)
 
@@ -89,7 +95,7 @@ def _core_serves(scene):
 @then("no watcher is left")
 def _no_watcher(scene):
     assert scene.watcher.wait(timeout=5) is not None
-    with orphans.held(daemon.folder(scene.update.state), orphans.WATCHER) as free:
+    with orphans.held(daemon.folder(scene.update.state)) as free:
         assert free
 
 
@@ -127,7 +133,12 @@ def _unit_gone(scene):
     assert (scene.units / daemon.CORE_UNIT).is_file()
 
 
+@then("the journal of task 1 holds no stop")
+def _no_stop(scene):
+    assert [e for e in entries(scene.update) if e.get("action") == "stop" or "stopping" in e] == []
+
+
 @then("no run was stopped")
 def _no_run_stopped(scene):
     no_run_stopped(scene)
-    assert [e for e in entries(scene.update) if e.get("action") == "stop" or "stopping" in e] == []
+    _no_stop(scene)

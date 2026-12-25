@@ -7,9 +7,11 @@ import os
 from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from vataga.dispatch.adapters.door import Door, wire
 from vataga.dispatch.adapters.serve import Core
+from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.ready import record_event
 from vataga.engine import daemon, run, settings
 
@@ -174,6 +176,23 @@ class CoreDriver:
         return outcome
 
     # -- what a step asks of the core
+
+    def add(self, ref, reason="added"):
+        """The core knows the task, as after a pass that found it."""
+        events.found(self.core.store, ref.repository, [(ref.text(), ref.workflow, True)], self._now())
+
+    def watch_holds(self):
+        """The problems of the held providers, whenever the last look was."""
+        self.core.next_holds = 0.0
+        self.core.watch_holds(self._now())
+
+    def show_problems(self):
+        """As the core's turn does them: on a hub the reports of the runners are taken through the door's front."""
+        door, self.core.door = self.core.door, self.core.door or SimpleNamespace(front=self.front)
+        try:
+            self.core.show_problems(self._now())
+        finally:
+            self.core.door = door
 
     @property
     def busy(self):

@@ -9,9 +9,11 @@ import socket
 import threading
 import urllib.request
 
+import pytest
 from pytest_bdd import given, then, when
 
 from vataga.dispatch.adapters.door import Door
+from vataga import cli
 from vataga.engine import api, daemon, inbox, notify, runtimes, stands
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.adapters import telegram_bot
@@ -99,6 +101,26 @@ def _installed_and_started(scene):
     world.start_core(door=Door)
     # the fake lists a start before it marks the run as running: wait for both, or `finish` is overwritten
     turn_until(world, lambda: worker_runs(world, "alpha", 1) and world.worker("alpha", 1) in world.agent.state, "the worker of task 1 to run")
+
+
+@when("the machine's engine is installed")
+def _installed(scene):
+    world = scene.update
+    scene.installed = daemon.install(world.tmp / "machine.toml", world.tmp / "units", state=world.state)
+
+
+@then("only the unit of the core is written")
+def _only_the_core(scene):
+    units = scene.update.tmp / "units"
+    assert [file.name for file in units.iterdir()] == [daemon.CORE_UNIT] and scene.installed == units / daemon.CORE_UNIT
+    assert "engine core" in scene.installed.read_text()
+
+
+@then("the command that ran the daemon's loop is gone")
+def _no_daemon_command(scene):
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["--config", str(scene.update.tmp / "machine.toml"), "engine", "daemon"])
+    assert refused.value.code == 2
 
 
 def get(world, path):

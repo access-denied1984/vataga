@@ -4,6 +4,7 @@ from vataga.engine import daemon, store
 from vataga.engine.journal import Journal
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  (fixture)
 from tests.engine.test_lists_read_nothing import args_of, rows_of
+from vataga.dispatch.adapters import serve as core_serve
 
 
 def node(number, state):
@@ -70,7 +71,7 @@ def test_engine_queue_hides_ended(machine, capsys, monkeypatch):
     machine.journal(8).append({"started": "worker", "handle": "a", "source": "engine"})
     fresh = machine.core()
     monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: fresh)
-    monkeypatch.setattr(daemon, "running", lambda state: False)
+    monkeypatch.setattr(core_serve, "running", lambda state: False)
     assert cli.run_engine_lists(args_of(machine, "queue")) == 0
     out = capsys.readouterr().out
     assert f"{REPOSITORY}#8" in out and f"{REPOSITORY}#7" not in out

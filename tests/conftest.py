@@ -166,19 +166,3 @@ def scan_sees_only_its_own_processes():
     yield
     patch.undo()
     libc.prctl(36, 0)
-
-
-@pytest.fixture(autouse=True)
-def loop_calls(request):
-    """The daemon's loop is refused to a test that is not on `tests/engine/loop_left.toml` (`loop_guard`). Yields the refused calls so far;
-    the test fails at its end when any is left."""
-    from tests import loop_guard
-    calls = []
-    if not loop_guard.holds_for(request.path, getattr(request.node, "originalname", None) or request.node.name):
-        yield calls
-        return
-    patch = pytest.MonkeyPatch()        # its own: a test's `monkeypatch.undo()` must not lift the guard
-    lift = loop_guard.refuse(patch, calls)
-    yield calls
-    lift()
-    assert not calls, f"the test drove the daemon's loop: {sorted(set(calls))} (tests/engine/loop_left.toml)"

@@ -16,6 +16,8 @@ import pytest
 
 from vataga import cli
 from vataga.adapters.github.issues_transport import GitHubError, Stats
+from vataga.dispatch.application import ready as events_of_core
+from vataga.intake.domain.cache import Key
 from vataga.engine import api, daemon, events, inbox, settings, webhooks
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
@@ -53,35 +55,54 @@ def facts(head, pr=None, base="main", target="main"):
     return Facts(task=None, head=head, base=base, pr=pr, checks="none", closed=False, target=target)
 
 
+def read(found, reference, *keys):
+    """What the core's cache holds after `reference` read `keys`, `(port, method, argument, answer)`."""
+    store = found.core.intake.store
+    for port, method, argument, answer in keys:
+        key = Key(port, method, (argument,), REPOSITORY)
+        store.put(key, "github", answer, None, 1.0)
+        store.add_reader(key, reference)
+
+
+def know(found, references):
+    """The core knows the references, and none of them is ready."""
+    events_of_core.found(found.core.store, REPOSITORY, [(reference, "task", True) for reference in references], found.core.clock())
+    drop_ready(found)
+
+
+def drop_ready(found):
+    with found.core.store.transaction() as tx:
+        for item in found.core.store.ready():
+            tx.drop_ready(item.reference)
+
+
+def woken(found):
+    return {item.reference for item in found.core.store.ready() if item.reason == "hook"}
+
+
 def known_world(found):
-    """Five references the daemon knows: task 28 (PR 30, the head after the push, target main), task 31 (no PR, the older head, delivers
-    into the PR's branch), our PR 30, a PR to review (7, head ddd4) and a mention."""
-    def know(text, ref, read, pr=None):
-        found.add(ref, "queued")
-        found.known[text].facts, found.known[text].pr = read, pr
-    know(TASK1, Ref(REPOSITORY, "task", "28"), facts(HEAD, 30), Pr(30, "open", HEAD, "main", BRANCH))
-    know(TASK2, Ref(REPOSITORY, "task", "31"), facts(OLD_HEAD, None, base=BRANCH, target=BRANCH))
-    know(OUR_PR, Ref(REPOSITORY, "pr comments", "30", "pr-"), facts(HEAD, 30))
-    know(REVIEW, Ref(REPOSITORY, "pr review", "7", "review-"), facts("ddd4", 7))
-    know(MENTION, Ref(REPOSITORY, "mention", "issue-9", "mention-"), facts(None))
-    found.woken.clear()
+    """Five references the core knows, with what each read: task 28 (PR 30, the head after the push, target main), task 31 (no PR, the older
+    head, delivers into the PR's branch), our PR 30, a PR to review (7, head ddd4) and a mention."""
+    know(found, [TASK1, TASK2, OUR_PR, REVIEW, MENTION])
+    pr = Pr(30, "open", HEAD, "main", BRANCH)
+    read(found, TASK1, ("tracker", "task", 28, None), ("host", "pr", 30, pr), ("host", "checks", HEAD, "none"))
+    read(found, TASK2, ("tracker", "task", 31, None), ("host", "checks", OLD_HEAD, "none"), ("host", "branch_head", BRANCH, OLD_HEAD))
+    read(found, OUR_PR, ("host", "pr", 30, pr), ("host", "checks", HEAD, "none"))
+    read(found, REVIEW, ("host", "pr", 7, Pr(7, "open", "ddd4", "main", "other")), ("host", "checks", "ddd4", "none"))
 
 
 @pytest.fixture
 def hooked(machine):  # noqa: F811
     machine.set(f'[queue]\nparallel = 1\n[webhooks]\nsecret_file = "{machine.root / "hook.secret"}"\n')
-    found = machine.daemon()
+    found = machine.core(cached=True)
     known_world(found)
-    found.polled_repositories = []
-    found.poll_repository = lambda repository, engine, *rest, **more: found.polled_repositories.append(repository)
     return found
 
 
 def woken_by(found, event):
     headers, payload = delivery(event)
     assert found.receive(event, headers["X-GitHub-Delivery"], payload)
-    found.read_hooks()
-    return set(found.woken)
+    return woken(found)
 
 
 # ---- the signature
@@ -136,65 +157,39 @@ def test_hook_events_list_has_issue_dependencies():
     assert "issue_dependencies" in webhooks.HOOK_EVENTS and "issue_dependencies" in webhooks.EVENTS
 
 
-# ---- the wake: exactly the references it concerns
+# ---- the wake: the references the delivery names, and those that read what it touched (a PR's branch is what a task delivering into it read)
 
 @pytest.mark.parametrize("event, expected", [
     ("issues", {TASK2}),
     ("sub_issues", {TASK2}),
     ("issue_dependencies", {TASK2}),
     ("issue_comment", {TASK1, OUR_PR}),
-    ("pull_request", {TASK1, OUR_PR}),
-    ("pull_request_review", {TASK1, OUR_PR}),
-    ("pull_request_review_comment", {TASK1, OUR_PR}),
-    ("pull_request_review_thread", {TASK1, OUR_PR}),
+    ("pull_request", {TASK1, TASK2, OUR_PR}),
+    ("pull_request_review", {TASK1, TASK2, OUR_PR}),
+    ("pull_request_review_comment", {TASK1, TASK2, OUR_PR}),
+    ("pull_request_review_thread", {TASK1, TASK2, OUR_PR}),
     ("check_run", {TASK1, OUR_PR}),
     ("check_suite", {TASK1, OUR_PR}),
     ("status", {TASK2}),
-    ("push", {TASK2}),
+    ("push", {TASK1, TASK2, OUR_PR}),
 ])
 def test_a_delivery_wakes_exactly_the_references_it_concerns(hooked, event, expected):
     assert woken_by(hooked, event) == expected
-    assert hooked.polled_repositories == []
 
 
-def pushed(found, reference, head):
-    """The journal of `reference` as a push leaves it: its head is newer than the facts of the last poll, and it has no PR yet."""
-    journal = found.journal(found.engine(REPOSITORY), found.known[reference].ref)
-    journal.append({"step": "branch", "result": "ok", "source": "engine"})
-    journal.append({"step": "push", "result": "ok", "head": head, "source": "engine"})
-    return journal
+def test_an_unknown_event_marks_the_whole_repository_stale_and_wakes_those_that_read_it(hooked):
+    assert woken_by(hooked, "release") == {TASK1, TASK2, OUR_PR, REVIEW}       # the mention has read nothing
+    assert (None, "polled") in [(e["ref"], e["what"]) for e in wakes(hooked)]
+    assert all(hooked.core.intake.store.entry(key).stale for key in hooked.core.intake.store.keys("github", REPOSITORY))
 
 
-@pytest.mark.parametrize("event", ["check_run", "check_suite"])
-def test_a_check_of_a_head_pushed_since_the_last_poll_wakes_its_task(hooked, event):
-    pushed(hooked, TASK2, HEAD)
-    hooked.settle(TASK2, Outcome(Wait("checks gate")))
-    hooked.woken.clear()
-    assert woken_by(hooked, event) == {TASK1, OUR_PR, TASK2}
-
-
-def test_a_check_of_a_head_pushed_before_a_restart_wakes_its_task(hooked):
-    pushed(hooked, TASK2, HEAD)
-    hooked.add_begun(hooked.engine(REPOSITORY), hooked.known[TASK2].ref)       # what a start does with each journal
-    hooked.woken.clear()
-    assert TASK2 in woken_by(hooked, "check_suite")
-
-
-def test_an_unknown_event_is_one_poll_of_that_repository_and_wakes_no_reference(hooked):
-    assert woken_by(hooked, "release") == set()
-    assert hooked.polled_repositories == [REPOSITORY]
-
-
-def test_a_burst_of_unknown_events_is_one_poll(hooked):
-    _, payload = delivery("release")
-    for n in range(3):
-        assert hooked.receive("release", f"burst-{n}", payload)
-    hooked.read_hooks()
-    assert hooked.polled_repositories == [REPOSITORY]
+def wakes(found):
+    return [e for e in events.Log(found.state, 100).after(0) if e["kind"] == "webhook"]
 
 
 def test_an_ended_reference_is_not_woken(hooked):
-    hooked.known[TASK2].ended = True
+    with hooked.core.store.transaction() as tx:
+        tx.put_ref(TASK2, REPOSITORY, "task", True)
     assert woken_by(hooked, "issues") == set()
 
 
@@ -202,27 +197,23 @@ def test_a_delivery_for_another_repository_wakes_nothing(hooked):
     headers, payload = delivery("issues")
     payload["repository"]["full_name"] = "acme/other"
     assert hooked.receive("issues", headers["X-GitHub-Delivery"], payload)
-    hooked.read_hooks()
-    assert hooked.woken == {} and hooked.polled_repositories == []
+    assert woken(hooked) == set() and wakes(hooked) == []
 
 
 def test_every_wake_goes_to_the_event_log(hooked):
     woken_by(hooked, "sub_issues")
-    log = events.Log(hooked.state, 100).after(0)
-    wakes = [e for e in log if e["kind"] == "webhook"]
-    assert sorted(e["ref"] for e in wakes) == [TASK2]
-    assert {e["event"] for e in wakes} == {"sub_issues"}
-    assert {e["delivery"] for e in wakes} == {delivery("sub_issues")[0]["X-GitHub-Delivery"]}
+    assert sorted(e["ref"] for e in wakes(hooked)) == [TASK2]
+    assert {e["event"] for e in wakes(hooked)} == {"sub_issues"}
+    assert {e["delivery"] for e in wakes(hooked)} == {delivery("sub_issues")[0]["X-GitHub-Delivery"]}
 
 
 def test_a_redelivery_wakes_nothing_twice(hooked):
     assert woken_by(hooked, "issues") == {TASK2}
-    hooked.woken.clear()
+    drop_ready(hooked)
     headers, payload = delivery("issues")
     assert not hooked.receive("issues", headers["X-GitHub-Delivery"], payload)
-    hooked.read_hooks()
-    assert hooked.woken == {}
-    assert len([e for e in events.Log(hooked.state, 100).after(0) if e["kind"] == "webhook"]) == 1
+    assert woken(hooked) == set()
+    assert len(wakes(hooked)) == 1
 
 
 def test_a_delivery_seen_before_a_restart_is_not_handled_again(hooked, machine):  # noqa: F811
@@ -232,21 +223,14 @@ def test_a_delivery_seen_before_a_restart_is_not_handled_again(hooked, machine):
     assert not again.receive("issues", headers["X-GitHub-Delivery"], payload)
 
 
-def test_a_new_task_found_by_the_hook_is_known_and_woken(hooked, machine):  # noqa: F811
-    hooked.poll_repository = daemon.Daemon.poll_repository.__get__(hooked)
+def test_a_new_task_named_by_a_hook_is_found_by_the_pass_it_brings_forward(hooked, machine):  # noqa: F811
+    hooked.tick()                                   # the passes of the start: the lists are in the cache
     machine.tracker.add(3)
     headers, payload = delivery("issues")
     payload["issue"]["number"] = 3
     hooked.receive("issues", headers["X-GitHub-Delivery"], payload)
-    hooked.read_hooks()
-    assert f"{REPOSITORY}#3" in hooked.woken
-
-
-def test_a_failed_read_of_the_sources_does_not_drop_the_wake_of_the_known_references(hooked):
-    def fail(repository, engine):
-        raise OSError("GET /issues: HTTP 502")
-    hooked.discover = fail
-    assert woken_by(hooked, "issue_comment") == {TASK1, OUR_PR}      # the references the comment concerns still wake
+    settle(hooked)
+    assert f"{REPOSITORY}#3" in {reference for reference, *_ in hooked.core.store.refs(REPOSITORY)}
 
 
 # ---- the route
@@ -608,59 +592,56 @@ def on_forgejo(machine, extra=""):  # noqa: F811
 
 
 def forgejo_world(machine, extra=""):  # noqa: F811
-    """The daemon of a repository that is on Forgejo, with the references of the recorded deliveries (issue 18, PR 19 on branch `rec-hooks`, a task 31 delivering into it)."""
+    """The core of a repository that is on Forgejo, with the references of the recorded deliveries (issue 18, PR 19 on branch `rec-hooks`, a task 31 delivering into it)."""
     on_forgejo(machine, extra)
-    found = machine.daemon()
-    for text, ref, read, pr in ((F_TASK_REF, Ref(REPOSITORY, "task", str(F_TASK)), facts(HEAD, F_PR), Pr(F_PR, "open", HEAD, "main", F_BRANCH)),
-                                (F_OTHER_REF, Ref(REPOSITORY, "task", "31"), facts(OLD_HEAD, None, base=F_BRANCH, target=F_BRANCH), None),
-                                (F_PR_REF, Ref(REPOSITORY, "pr comments", str(F_PR), "pr-"), facts(HEAD, F_PR), None)):
-        found.add(ref, "queued")
-        found.known[text].facts, found.known[text].pr = read, pr
-    found.woken.clear()
-    found.polled_repositories = []
-    found.poll_repository = lambda repository, engine, *rest, **more: found.polled_repositories.append(repository)
+    found = machine.core(cached=True)
+    know(found, [F_TASK_REF, F_OTHER_REF, F_PR_REF])
+    pr = Pr(F_PR, "open", HEAD, "main", F_BRANCH)
+    for reference, keys in ((F_TASK_REF, [("tracker", "task", F_TASK, None), ("host", "pr", F_PR, pr)]),
+                            (F_OTHER_REF, [("tracker", "task", 31, None), ("host", "branch_head", F_BRANCH, OLD_HEAD)]),
+                            (F_PR_REF, [("host", "pr", F_PR, pr)])):
+        store = found.core.intake.store
+        for port, method, argument, answer in keys:
+            key = Key(port, method, (argument,), REPOSITORY)
+            store.put(key, "forgejo", answer, None, 1.0)
+            store.add_reader(key, reference)
     return found
 
 
 def woken_by_forgejo(found, event):
     headers, payload = forgejo_delivery(event)
     assert found.receive(event, headers["X-Forgejo-Delivery"], payload, "forgejo")
-    found.read_hooks()
-    return set(found.woken)
+    return woken(found)
 
 
 @pytest.mark.parametrize("event, expected", [
     ("issues", {F_TASK_REF}),
     ("issue_comment", {F_TASK_REF}),
     ("pull_request_comment", {F_TASK_REF, F_PR_REF}),
-    ("pull_request", {F_TASK_REF, F_PR_REF}),
-    ("pull_request_sync", {F_TASK_REF, F_PR_REF}),
-    ("pull_request_review_approved", {F_TASK_REF, F_PR_REF}),
-    ("pull_request_review_rejected", {F_TASK_REF, F_PR_REF}),
-    ("pull_request_review_comment", {F_TASK_REF, F_PR_REF}),
-    ("push", {F_OTHER_REF}),
+    ("pull_request", {F_TASK_REF, F_PR_REF, F_OTHER_REF}),
+    ("pull_request_sync", {F_TASK_REF, F_PR_REF, F_OTHER_REF}),
+    ("pull_request_review_approved", {F_TASK_REF, F_PR_REF, F_OTHER_REF}),
+    ("pull_request_review_rejected", {F_TASK_REF, F_PR_REF, F_OTHER_REF}),
+    ("pull_request_review_comment", {F_TASK_REF, F_PR_REF, F_OTHER_REF}),
+    ("push", {F_TASK_REF, F_PR_REF, F_OTHER_REF}),
 ])
 def test_a_forgejo_delivery_wakes_exactly_the_references_it_concerns(machine, event, expected):  # noqa: F811
     found = forgejo_world(machine)
     assert woken_by_forgejo(found, event) == expected
-    assert found.polled_repositories == []
 
 
 def test_a_forgejo_redelivery_wakes_nothing_twice(machine):  # noqa: F811
     found = forgejo_world(machine)
     headers, payload = forgejo_delivery("pull_request")
     assert found.receive("pull_request", headers["X-Forgejo-Delivery"], payload, "forgejo") is True
-    found.read_hooks()
-    found.woken.clear()
+    drop_ready(found)
     assert found.receive("pull_request", headers["X-Forgejo-Delivery"], payload, "forgejo") is False
-    found.read_hooks()
-    assert found.woken == {}
+    assert woken(found) == set()
 
 
 def test_a_forgejo_delivery_for_a_repository_that_is_on_github_wakes_nothing(machine):  # noqa: F811
-    found = machine.daemon()          # `demo` is github:acme/demo
+    found = machine.core(cached=True)          # `demo` is github:acme/demo
     known_world(found)
-    found.poll_repository = lambda *a, **k: None
     assert woken_by_forgejo(found, "pull_request") == set()
 
 
@@ -668,8 +649,7 @@ def test_a_github_delivery_for_a_forgejo_repository_wakes_nothing(machine):  # n
     found = forgejo_world(machine)
     headers, payload = delivery("pull_request")
     assert found.receive("pull_request", headers["X-GitHub-Delivery"], payload)
-    found.read_hooks()
-    assert found.woken == {}
+    assert woken(found) == set()
 
 
 def forgejo_post(server, event, signature="valid", body=None, delivery_id="d-1", path="/api/hooks/forgejo"):

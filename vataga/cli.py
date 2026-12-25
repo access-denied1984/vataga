@@ -271,7 +271,7 @@ def run_engine_answer(args):
     An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer.
     With nothing asked, `retry` tries a task that waits for repair at once."""
     from types import SimpleNamespace
-    from .dispatch.adapters import front, serve
+    from .dispatch.adapters import serve
     from .engine import inbox, run as engine_run, settings
     from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
@@ -318,9 +318,7 @@ def run_engine_answer(args):
             if asked is None:
                 raise inbox.AnswerError(f"nothing is asked of the owner on {args.reference}")
             inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
-        if daemon.running(engine.state):        # the daemon moves the task on, under its queue
-            print(f"answered {args.reference}: the daemon moves it on")
-        elif front.is_pulled(engine.loaded, ref.repository) and serve.running(engine.state):
+        if serve.running(engine.state):        # the core moves the task on, under its queue
             print(f"answered {args.reference}: the core moves it on")
         else:
             print(engine_run.render(engine_run.step(engine, ref)))
@@ -334,7 +332,7 @@ def run_engine_answer(args):
 
 
 def run_engine_finding(args):
-    """`engine finding add <repository> <file:line> --seen T --why T`: enter a finding once; the daemon starts its workflow."""
+    """`engine finding add <repository> <file:line> --seen T --why T`: enter a finding once; the core starts its workflow."""
     from .engine import findings, run as engine_run, settings
     from .ports.tracker import TrackerError
     try:
@@ -459,17 +457,18 @@ def running_refs(loaded, state, engines):
 
 
 def owner_action(engine, ref, path, direct, doing, **given):
-    """An owner's action on a task: `POST path` to the running daemon's local listener, else `direct(engine, ref)` on the state.
+    """An owner's action on a task: `POST path` to the running core's local listener, else `direct(engine, ref)` on the state.
     Whether it only went to the task's machine, which has not answered yet."""
-    from .engine import api, daemon
-    if daemon.running(engine.state):
+    from .dispatch.adapters import serve
+    from .engine import api
+    if serve.running(engine.state):
         try:
             answer = api.ask_local(engine.loaded, path, {"ref": ref.text(), **given})
             return bool(answer) and answer.get("state") == "sent"
         except api.LocalRefused:
             raise
         except OSError as error:
-            print(f"engine: the daemon is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
+            print(f"engine: the core is running but does not answer ({error}): {doing} {ref.text()} on the state", file=sys.stderr)
     direct(engine, ref, **given)
     return False
 
@@ -530,21 +529,6 @@ def run_engine_stop(args):
         print(f"engine: {error}", file=sys.stderr)
         return 1
     return code
-
-
-def run_engine_daemon(args):
-    """`engine daemon`: keep the queue, notice changes and move workflows on, in the foreground until stopped."""
-    from .engine import daemon, settings
-    from .ports.tracker import TrackerError
-    try:
-        return daemon.run_daemon(args.config)
-    except daemon.AlreadyRunning as error:
-        print(error, file=sys.stderr)
-        return 1
-    except (settings.SettingsError, TrackerError, OSError) as error:
-        print(f"engine: {error}", file=sys.stderr)
-        return 1
-    return 0
 
 
 def run_engine_funnel(args):
@@ -843,8 +827,7 @@ def run_engine_core(args):
 
 
 def run_engine_install(args):
-    """`engine install`: write the user systemd units; nothing is enabled or started. When every repository is pulled only the core's is
-    written, and the daemon's is stopped, disabled and removed."""
+    """`engine install`: write the unit of the core and remove the daemon's of an earlier release; nothing is enabled or started."""
     from .engine import daemon
     try:
         file = daemon.install(args.config, args.unit_dir)
@@ -854,11 +837,7 @@ def run_engine_install(args):
     except daemon.CannotRemoveUnit as error:
         print(f"engine: the unit of the daemon is not removed: {error}", file=sys.stderr)
         return 1
-    if file.name == daemon.CORE_UNIT:
-        print(f"wrote {file}\nstart it with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.CORE_UNIT}")
-        return 0
-    print(f"wrote {file} and {file.with_name(daemon.CORE_UNIT)}\nstart them with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.UNIT}"
-          f"\nthe core (for repositories that say core = \"pull\"): systemctl --user enable --now {daemon.CORE_UNIT}")
+    print(f"wrote {file}\nstart it with: systemctl --user daemon-reload && systemctl --user enable --now {daemon.CORE_UNIT}")
     return 0
 
 
@@ -916,22 +895,23 @@ def run_engine_setup(args):
 
 
 def run_engine_lists(args):
-    """`engine tasks|queue|inbox|report`: the running daemon's local API answers; with none (or none that answers), the lists are built
+    """`engine tasks|queue|inbox|report`: the running core's local API answers; with none (or none that answers), the lists are built
     from the journals and `<state>/daemon/facts.json` (with the time of the last read). Neither asks the tracker or the code host."""
     from .engine import api, daemon, inbox, journal, settings, store, take
     from .engine import run as engine_run
     from .engine.daemon import Row
     from .ports.tracker import TrackerError
+    from .dispatch.adapters import serve
     try:
         found = daemon.Daemon(args.config, log=lambda text: print(text, file=sys.stderr))
         asked = None
-        if daemon.running(found.state):
+        if serve.running(found.state):
             path = {"tasks": "/api/tasks", "queue": "/api/queue", "inbox": "/api/inbox",
                     "report": "/api/report" + (f"?week={week}" if (week := getattr(args, "week", None)) else "")}[args.action]
             try:
                 asked = api.ask_local(found.loaded, path)
             except OSError as error:
-                print(f"engine: the daemon is running but does not answer ({error}): listing from the files", file=sys.stderr)
+                print(f"engine: the core is running but does not answer ({error}): listing from the files", file=sys.stderr)
         if asked is not None:
             tasks = lambda rows: [Row(r["ref"], r["title"], r["step"], r["state"], r["since"] or "", r["last_output"] or "", r["pr"] or "none",
                                       r["workflow"], r["id"], r["number"]) for r in rows]
@@ -1044,8 +1024,6 @@ def run_engine_command(args):
             return run_engine_tracker(args)
         if args.action == "step":
             return run_engine_step(args)
-        if args.action == "daemon":
-            return run_engine_daemon(args)
         if args.action == "core":
             return run_engine_core(args)
         if args.action == "install":
@@ -1151,8 +1129,7 @@ def run(argv=None):
     eng_tracker.add_argument("reference", metavar="REPOSITORY#TASK")
     eng_step = eng_actions.add_parser("step", help="read the facts and the journal, decide, do one step of the task and record it")
     eng_step.add_argument("reference", metavar="REPOSITORY#TASK")
-    eng_actions.add_parser("daemon", help="keep the queue, notice changes and move workflows on (foreground; the unit runs this)")
-    eng_actions.add_parser("core", help="step the repositories whose settings say core = \"pull\" (foreground; the unit vataga-core.service runs this)")
+    eng_actions.add_parser("core", help="keep the queue, notice changes and move workflows on (foreground; the unit vataga-core.service runs this)")
     eng_funnel = eng_actions.add_parser("funnel", help="the Tailscale Funnel in front of the public listener: on, off or status")
     eng_funnel.add_argument("funnel_action", choices=["on", "off", "status"])
     eng_adapter = eng_actions.add_parser("adapter", help="an adapter program (adapters.<name>) against the ports it serves")
@@ -1172,7 +1149,7 @@ def run(argv=None):
     eng_endpoint = eng_actions.add_parser("endpoint", help="print where the local API is and the token file's path, as JSON (never the token)")
     eng_endpoint.add_argument("--json", action="store_true", help="accepted for symmetry: the output is always JSON")
     eng_actions.add_parser("open", help="open the page in the default browser, signed in to the local daemon")
-    eng_install = eng_actions.add_parser("install", help="write the user systemd units vataga-engine.service and vataga-core.service (nothing is started); when every repository is pulled, only the core's, and the daemon's is removed")
+    eng_install = eng_actions.add_parser("install", help="write the user systemd unit vataga-core.service and remove the vataga-engine.service of an earlier release (nothing is started)")
     eng_install.add_argument("--unit-dir", default=None, help="where to write it (default: ~/.config/systemd/user)")
     eng_isolation = eng_actions.add_parser("isolation", help="the boundary a role runs in (`isolation.*`)")
     eng_isolation.add_argument("isolation_action", choices=["probe"], help="probe: try it on this machine and print one JSON object")

@@ -30,6 +30,7 @@ from vataga.accounts import endpoint
 from vataga.common import versions
 from vataga.engine import api, chat, daemon, inbox, isolation, pin, problems, processes, providers, queue_tree, refs, run, settings, store, works_on
 from vataga.dispatch.adapters import facts as core_facts, serve as core_serve
+from vataga.dispatch.application import ready as core_events
 from vataga.engine.adapters.command_check import CommandCheck
 from vataga.engine.agent import FINISHED, RUNNING, UNKNOWN
 from vataga.engine.decisions import End, Wait, Step
@@ -238,8 +239,7 @@ class Machine:
 
     def daemon(self, **options):
         options.setdefault("pool", Inline())
-        options.setdefault("needs_pool", Inline())
-        found = daemon.Daemon(self.machine, state=self.state, connect=self.connect, step=self.step,
+        found = daemon.Daemon(self.machine, state=self.state, connect=self.connect,
                               clock=lambda: self.time, now=lambda: self.clock_now, log=lambda text: None, **options)
         return found
 
@@ -360,14 +360,6 @@ def test_after_a_restart_a_task_asking_the_owner_goes_after_one_that_can_move(ma
 
 
 # ---- a start: the results of finished runs are recorded before the queue is read
-
-def test_a_task_with_no_started_step_is_not_added_at_a_start(machine):
-    machine.tracker.add(1)
-    machine.journal(1).append({"step": "take task", "result": "ok", "source": "engine"})
-    found = machine.core()
-    found.add_unfinished()
-    assert found.known == {}
-
 
 def test_the_classes_of_a_pass(machine):
     machine.set("[queue]\nparallel = 3\n")
@@ -722,9 +714,9 @@ def test_one_task_failing_does_not_stop_the_others(machine):
 
 # ---- the commands
 
-def test_the_unit_runs_the_daemon_of_this_machines_settings():
-    text = daemon.unit_text(Path("/home/x/machine.toml"), python="/usr/bin/python3", path="/home/x/.local/bin:/usr/bin")
-    assert "ExecStart=/usr/bin/python3 -m vataga --config /home/x/machine.toml engine daemon" in text
+def test_the_unit_runs_the_core_of_this_machines_settings():
+    text = daemon.core_unit_text(Path("/home/x/machine.toml"), python="/usr/bin/python3", path="/home/x/.local/bin:/usr/bin")
+    assert "ExecStart=/usr/bin/python3 -m vataga --config /home/x/machine.toml engine core" in text
     assert "Restart=on-failure" in text and "WantedBy=default.target" in text
     assert "PATH=/home/x/.local/bin:/usr/bin" in text           # the agents' commands (hermes) are found
 
@@ -733,8 +725,8 @@ def test_install_writes_the_unit_and_installs_nothing(machine, tmp_path, capsys,
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
     code = cli.run(["--config", str(machine.machine), "engine", "install", "--unit-dir", str(tmp_path / "units")])
-    unit = tmp_path / "units" / "vataga-engine.service"
-    assert code == 0 and unit.is_file() and "engine daemon" in unit.read_text()
+    unit = tmp_path / "units" / "vataga-core.service"
+    assert code == 0 and unit.is_file() and "engine core" in unit.read_text()
     assert calls == [] and "systemctl --user" in capsys.readouterr().out
 
 
@@ -756,9 +748,9 @@ def test_the_answer_signals_the_core_instead_of_running_a_step_when_it_runs(mach
 
 
 def test_a_second_daemon_is_refused(machine):
-    with daemon.serving(machine.state):
-        with pytest.raises(daemon.AlreadyRunning):
-            with daemon.serving(machine.state):
+    with core_serve.serving(machine.state):
+        with pytest.raises(core_serve.AlreadyRunning):
+            with core_serve.serving(machine.state):
                 pass
 
 
@@ -970,7 +962,7 @@ def test_a_package_not_in_a_git_checkout_is_logged_and_never_restarts(machine):
 
 
 def test_the_unit_restarts_the_service_on_the_restart_code():
-    text = daemon.unit_text(Path("/home/x/machine.toml"), python="/usr/bin/python3", path="/usr/bin")
+    text = daemon.core_unit_text(Path("/home/x/machine.toml"), python="/usr/bin/python3", path="/usr/bin")
     assert "RestartForceExitStatus=75" in text
 
 
@@ -1169,58 +1161,6 @@ def test_an_ended_reference_found_again_with_a_new_version_is_woken_and_with_the
     assert machine.refs == [f"{REPOSITORY}#pr-3"] * 2   # a new round
 
 
-def test_a_cleaned_last_round_ends_a_closed_reference_but_a_cleanup_before_a_later_ended_does_not(machine, prs, monkeypatch):
-    machine.set(PR_WORKFLOW)
-    journal = Journal(REPOSITORY, "pr-3", machine.state)
-    for entry in ({"step": "cleanup", "result": "ok"}, {"step": "worker", "result": "done"}, {"ended": "done", "again": ""}):
-        journal.append({**entry, "source": "engine"})
-    found = machine.core()
-    engine = found.engine(REPOSITORY)
-    ref = Ref(REPOSITORY, "pr comments", "3", "pr-")
-    monkeypatch.setattr(run, "read", lambda *a, **k: Facts(None, None, "main", None, "none", True))
-    found.add_begun(engine, ref)
-    assert not found.known[ref.text()].ended            # its cleanup is of an earlier round
-
-
-def begin_from(machine, prs, monkeypatch, entries, reads, ref=Ref(REPOSITORY, "pr comments", "3", "pr-")):
-    """add_begun over a journal made of `entries` of `ref`; `reads` collects the tracker reads it makes."""
-    machine.set(PR_WORKFLOW)
-    journal = Journal(REPOSITORY, ref.name(), machine.state)
-    for entry in entries:
-        journal.append({"source": "engine", **entry})
-    found = machine.daemon()
-    engine = found.engine(REPOSITORY)
-
-    def read(*a, **k):
-        reads.append(1)
-        return Facts(None, None, "main", None, "none", True)
-    monkeypatch.setattr(run, "read", read)
-    found.add_begun(engine, ref)
-    return found.known[ref.text()]
-
-
-def test_ended_journal_not_read(machine, prs, monkeypatch):
-    reads = []
-    known = begin_from(machine, prs, monkeypatch, [{"step": "merge", "result": "ok"}, {"ended": "done", "again": ""},
-                                              {"step": "cleanup", "result": "ok"}], reads, Ref(REPOSITORY, "task", "3"))
-    assert known.ended and not reads
-
-
-def test_cleaned_but_not_ended_is_read_once(machine, prs, monkeypatch):
-    reads = []
-    known = begin_from(machine, prs, monkeypatch, [{"step": "worker", "result": "done"}, {"ended": "done", "again": ""},
-                                              {"step": "cleanup", "result": "ok"}], reads)
-    assert known.ended and len(reads) == 1
-
-
-def test_again_when_ended_entry(machine, prs, monkeypatch):
-    reads = []
-    known = begin_from(machine, prs, monkeypatch, [{"step": "merge", "result": "ok"}, {"ended": "done", "again": ""},
-                                              {"step": "cleanup", "result": "ok"}, {"step": "worker", "result": "done"},
-                                              {"ended": "done", "again": ""}], reads, Ref(REPOSITORY, "task", "3"))
-    assert not known.ended and not reads        # the merge belongs to an earlier round; no cleanup after the last ended
-
-
 JOURNALS = Path(__file__).parent / "fixtures" / "journals"
 
 
@@ -1290,11 +1230,12 @@ def test_epic_snapshot_counts(machine):
 
 
 def test_a_task_row_taken_as_an_epic_keeps_the_labels(machine):
-    found = machine.daemon()
-    task = Task(10, "task 10", "open", "queue", labels=("qa",), subtasks=1)
-    engine = SimpleNamespace(tracker=SimpleNamespace(epic_members=lambda id: []))
-    entries, _ = found.queue_entries(engine, [QueueEntry("task", task=task)], None)
-    assert entries[0].epic.labels == ("qa",)
+    machine.tracker.add(10)
+    machine.tracker.members = {10: []}
+    machine.tracker.tasks[10] = Task(10, "task 10", "open", "queue", labels=("qa",), subtasks=1)
+    engine = machine.core().engine(REPOSITORY)
+    [entry] = core_serve.read_queue(engine, machine.time).entries
+    assert entry.kind == "epic" and entry.epic.labels == ("qa",)
 
 
 def test_epic_entry_from_tree(machine):
@@ -1401,13 +1342,7 @@ def test_facts_mapping_unchanged(machine):
     (machine.state / "daemon").mkdir(parents=True)
     (machine.state / "daemon" / "facts.json").write_text(FLAT.read_text())
     flat = daemon.store.load(machine.state).references
-    found = machine.daemon()
-    assert found.facts() == flat
-    found.save_facts()                                      # nothing differs: the file stays as it was
-    found.epic_snap = {"x#e": snapshot_of_nothing()}
-    found.save_facts()
-    assert machine.daemon().facts() == flat
-    assert set(machine.daemon().epics_stored()) == {"x#e"}
+    assert machine.core().facts() == flat
 
 
 def snapshot_of_nothing():
@@ -1704,115 +1639,43 @@ def tree_world(machine):
     tracker.add(12, 1, 1)
     tracker.queued, tracker.members = [1, 2, 10], {10: [11, 12]}
     tracker.blocked = {2: [3], 12: [11]}
-    found = machine.daemon()
+    found = machine.core()
     return tracker, found, found.engine(REPOSITORY)
 
 
 def test_read_queue_counts(machine):
     tracker, found, engine = tree_world(machine)
-    tree = found.read_queue(engine, REPOSITORY)
+    tracker.calls.clear()
+    tree = core_serve.read_queue(engine, machine.time).tree
     assert tracker.count("queue") == 1 and tracker.count("epic_members") == 1
     assert sorted(c[1] for c in tracker.calls if c[0] == "blockers") == [2, 12]     # no read for a node with no open blocker
     assert [c[1] for c in tracker.calls if c[0] == "task"] == [3]                   # the blocker outside the queue
-    assert found.trees[REPOSITORY] == tree and tree.nodes[2].blockers == (3,) and tree.nodes[10].members == (11, 12)
-
-
-def test_blockers_read_only_when_totals_change(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    found.read_queue(engine, REPOSITORY)
-    assert tracker.count("blockers") == 0
-    tracker.add(2, 2, 2)                                    # an edge was added
-    tracker.blocked[2] = [3, 1]
-    found.read_queue(engine, REPOSITORY)
-    assert [c for c in tracker.calls if c[0] == "blockers"] == [("blockers", 2)]
-    assert found.trees[REPOSITORY].nodes[2].blockers == (3, 1)
-
-
-def test_outside_blocker_read_once(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    found.read_queue(engine, REPOSITORY)
-    assert tracker.count("task") == 1 and found.trees[REPOSITORY].nodes[3].outside
-
-
-def test_list_failure_keeps_tree(machine):
-    tracker, found, engine = tree_world(machine)
-    kept = found.read_queue(engine, REPOSITORY)
-    for down in ("queue", "epic_members"):
-        tracker.down = {down}
-        assert found.read_queue(engine, REPOSITORY) == kept and found.trees[REPOSITORY] == kept
-        tracker.add(2, 5, 5)                                # the row changes meanwhile: nothing of it is taken
-        assert found.read_queue(engine, REPOSITORY).nodes[2].open_blockers == 1
-        tracker.add(2, 1, 1)
-
-
-def test_failed_blockers_read_keeps_old_blockers(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.add(2, 2, 2)
-    tracker.down = {"blockers"}
-    assert found.read_queue(engine, REPOSITORY).nodes[2].blockers == (3,)
-
-
-def test_failed_blockers_read_is_tried_again(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.add(2, 2, 2)
-    tracker.blocked[2] = [3, 1]
-    tracker.down = {"blockers"}
-    found.read_queue(engine, REPOSITORY)
-    tracker.down = set()
-    tracker.calls.clear()
-    found.read_queue(engine, REPOSITORY)                    # the edge is still unread: the next poll reads it
-    assert [c for c in tracker.calls if c[0] == "blockers"] == [("blockers", 2)]
-    assert found.trees[REPOSITORY].nodes[2].blockers == (3, 1)
+    assert tree.nodes[2].blockers == (3,) and tree.nodes[10].members == (11, 12)
 
 
 def test_tree_survives_restart(machine):
     tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    found.save_facts()
-    tracker.calls.clear()
-    again = machine.core()
-    assert again.trees == found.trees
-    again.read_queue(again.engine(REPOSITORY), REPOSITORY)
-    assert tracker.count("blockers") == 0 and tracker.count("task") == 0
+    found.poll()
+    kept = machine.core().queue_trees()[REPOSITORY]
+    assert kept.nodes[2].blockers == (3,) and kept.nodes[10].members == (11, 12)
 
 
-def test_queue_refresh_rebuilds(machine):
+def test_a_pass_that_cannot_read_the_queue_keeps_the_tree(machine):
     tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    machine.time += 1799
-    found.read_queue(engine, REPOSITORY)
-    assert tracker.count("blockers") == 0
-    machine.time += 1
-    found.read_queue(engine, REPOSITORY)
-    assert sorted(c[1] for c in tracker.calls if c[0] == "blockers") == [2, 12]
-    assert found.trees[REPOSITORY].read_at == machine.time
+    found.poll()
+    kept = found.queue_trees()[REPOSITORY]
+    tracker.add(2, 5, 5)                                    # the row changes meanwhile: nothing of it is taken
+    for down in ("queue", "epic_members", "blockers"):
+        tracker.down = {down}
+        found.poll()
+        assert found.queue_trees()[REPOSITORY] == kept, down
 
 
 def test_members_are_noted_listed(machine):
     machine.set('[queue]\nparallel = 1\n')
     tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
+    found.poll()
     assert {f"{REPOSITORY}#11", f"{REPOSITORY}#12"} <= set(found.listed())
-
-
-def test_epic_answer_kept_until_row_updated(machine):
-    tracker, found, engine = tree_world(machine)
-    tracker.add(4, subtasks=None)                           # the tracker does not say whether it is an epic
-    tracker.queued.append(4)
-    tree = found.read_queue(engine, REPOSITORY)
-    assert tracker.count("epic_tasks") == 1 and not tree.nodes[4].epic
-    found.read_queue(engine, REPOSITORY)
-    assert tracker.count("epic_tasks") == 1
-    tracker.add(4, subtasks=None, updated="later")
-    tracker.members[4] = [11]
-    tree = found.read_queue(engine, REPOSITORY)
-    assert tracker.count("epic_tasks") == 2 and tree.nodes[4].epic and tree.nodes[4].members == (11,)
 
 
 # ---- waiting tasks rest; an engine close frees and wakes
@@ -1846,130 +1709,6 @@ def test_a_waiting_task_starts_on_the_pr_its_begun_blocker_opened(machine):
 
 
 # ---- the hooks that name a node (handle_hook reads that node, not the sources)
-
-def hook(found, event, **payload):
-    found.receive(event, f"d-{len(found.hooks)}-{event}", {"repository": {"full_name": "acme/demo"}, **payload})
-    found.read_hooks()
-
-
-def test_issue_hook_rereads_one_node(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    tracker.add(1, 1, 1, updated="later")
-    tracker.blocked[1] = [3]
-    hook(found, "issues", issue={"number": 1})
-    assert tracker.calls == [("task", 1), ("blockers", 1)]
-    assert found.trees[REPOSITORY].nodes[1].blockers == (3,) and found.trees[REPOSITORY].nodes[1].updated == "later"
-
-
-def test_issue_hook_for_a_closed_task_frees_its_dependents(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    tracker.rows[3] = replace(tracker.rows[3], state="closed")
-    hook(found, "issues", issue={"number": 3})
-    assert tracker.calls == [("task", 3)] and queue_tree.free(found.trees[REPOSITORY], 2)
-
-
-def test_label_hook_reads_list(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    tracker.add(4)
-    tracker.queued.append(4)
-    hook(found, "issues", issue={"number": 4})                  # no node for 4: the (conditional) list is read once
-    assert tracker.count("queue") == 1 and tracker.count("task") == 0 and 4 in found.trees[REPOSITORY].nodes
-
-
-def send(found, batch, *hooks):
-    for event, payload in hooks:
-        found.receive(event, f"{batch}-{len(found.hooks)}", {"repository": {"full_name": "acme/demo"}, **payload})
-    found.read_hooks()
-
-
-def test_a_burst_of_hooks_for_unknown_tasks_reads_the_list_once(machine):
-    """Every hook of the batch came before the read, so one read of the list has seen what each is about."""
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    unknown = [("issues", {"issue": {"number": n}}) for n in (97, 98, 99)] + [("issue_dependencies", {"blocked_issue": {"number": 99}})]
-    send(found, "first", *unknown, ("issues", {"issue": {"number": 1}}))
-    assert tracker.count("queue") == 1
-    assert ("task", 1) in tracker.calls                         # a node the tree has is still read on its own
-    send(found, "second", unknown[0])                           # a later batch is news again
-    assert tracker.count("queue") == 2
-
-
-def test_a_read_of_the_list_that_failed_is_tried_by_the_next_hook_of_the_burst(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    reads = []
-
-    def discover(repository, engine):
-        reads.append(repository)
-        if len(reads) == 1:
-            raise OSError("no route")
-        return {}, set()
-    found.discover = discover
-    send(found, "burst", *[("issues", {"issue": {"number": n}}) for n in (97, 98, 99)])
-    assert len(reads) == 2
-
-
-def test_sub_issues_hook_reads_members(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    tracker.add(13)
-    tracker.members[10] = [11, 12, 13]
-    hook(found, "sub_issues", parent_issue={"number": 10}, sub_issue={"number": 13})
-    assert tracker.calls == [("epic_members", "10")]
-    assert found.trees[REPOSITORY].nodes[10].members == (11, 12, 13) and 13 in found.trees[REPOSITORY].nodes
-
-
-def test_sub_issues_hook_keeps_the_nodes_an_earlier_hook_updated(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.rows[3] = replace(tracker.rows[3], state="closed")
-    hook(found, "issues", issue={"number": 3})
-    tracker.add(13)
-    tracker.members[10] = [11, 12, 13]
-    before = found.trees[REPOSITORY]
-    hook(found, "sub_issues", parent_issue={"number": 10}, sub_issue={"number": 13})
-    after = found.trees[REPOSITORY]
-    assert after.nodes[3].state == "closed" and queue_tree.free(after, 2)
-    assert all(after.nodes[n] == before.nodes[n] for n in before.nodes if n not in (10, 11, 12, 13))
-    assert after.entries == before.entries
-
-
-def test_issue_dependencies_hook_rereads_blockers(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    tracker.calls.clear()
-    tracker.blocked[2] = [3, 1]
-    hook(found, "issue_dependencies", blocked_issue={"number": 2}, blocking_issue={"number": 1})
-    assert tracker.calls == [("blockers", 2)]
-    assert found.trees[REPOSITORY].nodes[2].blockers == (3, 1)
-
-
-def test_dependencies_and_sub_issues_hooks_for_an_unknown_node_read_the_sources(machine):
-    tracker, found, engine = tree_world(machine)
-    found.read_queue(engine, REPOSITORY)
-    for event, payload in (("issue_dependencies", {"blocked_issue": {"number": 99}}), ("sub_issues", {"parent_issue": {"number": 98}})):
-        tracker.calls.clear()
-        hook(found, event, **payload)
-        assert tracker.count("queue") == 1 and tracker.count("blockers") == 0
-
-
-def test_a_failed_node_read_keeps_the_tree(machine):
-    tracker, found, engine = tree_world(machine)
-    kept = found.read_queue(engine, REPOSITORY)
-    tracker.down = {"task", "blockers", "epic_members"}
-    for event, payload in (("issues", {"issue": {"number": 1}}), ("issue_dependencies", {"blocked_issue": {"number": 2}}),
-                           ("sub_issues", {"parent_issue": {"number": 10}})):
-        hook(found, event, **payload)
-    assert found.trees[REPOSITORY] == kept
-
 
 # ---- a restart keeps the facts of the tasks whose list row did not change
 
@@ -2046,16 +1785,6 @@ def test_with_one_slot_the_second_branch_waits_for_the_first(machine):
     machine.agent.state["a"] = FINISHED
     settle(found)
     assert fork.started() == ["a", "b"]
-
-
-def test_the_drop_rule_still_holds_with_one_token(machine):
-    machine.set("[queue]\nparallel = 3\n")
-    machine.tracker.add(1)
-    found = machine.core()
-    found.tick()
-    found.wake(f"{REPOSITORY}#1", "again")
-    found.tick()
-    assert machine.calls == [1] and not found.woken
 
 
 def test_an_exit_of_one_of_two_agents_wakes_the_reference(machine):
@@ -2149,7 +1878,7 @@ def pause(machine, found):
 def test_reload_logs_the_old_key_it_reads_as_the_new_one(machine):
     machine.set('[repository_defaults]\nworkflows = ["task"]\n')
     logs = []
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step,
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, 
                           pool=Inline(), clock=lambda: machine.time, now=lambda: machine.clock_now,
                           log=logs.append)
     found.reload(force=True)
@@ -2495,14 +2224,6 @@ def test_update_wait_is_a_setting(machine, remote):
     pool.release()
 
 
-def test_leave_stops_bridges_and_exits_with_the_code(machine, monkeypatch):
-    seen = []
-    monkeypatch.setattr(daemon.bridge, "stop_all", lambda: seen.append("stopped"))
-    monkeypatch.setattr(daemon.os, "_exit", lambda code: seen.append(code))
-    machine.core().leave(75)
-    assert seen == ["stopped", 75]
-
-
 def test_install_clones_runtime_at_ref(machine, remote, tmp_path, monkeypatch):
     git(remote.work, "tag", "v1")
     git(remote.work, "push", "origin", "v1")
@@ -2522,18 +2243,18 @@ def test_unit_pythonpath_is_runtime_path(machine, remote, tmp_path, monkeypatch)
     assert f"Environment=PYTHONPATH={remote.runtime}\n" in unit
 
 
-def test_start_line_and_report_name_running_commit(machine, remote, monkeypatch):
+def test_the_report_names_the_running_commit(machine, remote, monkeypatch):
     remote.clone()
     machine.set(remote.settings())
     lines = []
-    monkeypatch.setattr(daemon.Daemon, "serve", lambda self, stop: None)
-    monkeypatch.setattr(daemon.orphans, "spawn", lambda *args: None)
-    monkeypatch.setattr(daemon.signal, "signal", lambda *args: None)
-    monkeypatch.setattr(daemon.Daemon, "leave", lambda self, code: None)
+    async def serve(self, stop):
+        pass
+    monkeypatch.setattr(core_serve.Core, "serve", serve)
+    monkeypatch.setattr(core_serve.signal, "signal", lambda *args: None)
     monkeypatch.setenv("HOME", str(machine.root))
     monkeypatch.setenv("XDG_STATE_HOME", str(machine.state))
-    daemon.run_daemon(machine.machine, log=lines.append)
-    assert any("daemon started" in line and remote.first in line for line in lines)
+    core_serve.run_core(machine.machine, log=lines.append)
+    assert any("core started" in line for line in lines)
     found = machine.core()
     status, report = api.get_report(SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
     assert status == 200 and report["commit"] == remote.first
@@ -2727,15 +2448,15 @@ def chat_of(machine, found, monkeypatch, number=7):
 
 
 def test_chat_takes_slot(machine, monkeypatch):
-    pool = Deferred()
-    found = machine.daemon(pool=pool)
+    pool = HeldSteps()
+    found = machine.core(pool=pool)
     engine, ref, sent = chat_of(machine, found, monkeypatch)
     message = chat.send(engine, ref, "hi", flush_now=False)
     assert message["state"] == "queued" and sent == [] and found.held_slots() == 0
     found.ask_chat(ref)
-    found.flush_waiting_chats()
+    found.tick()
     assert found.held_slots() == 1 and found.held_slots(REPOSITORY) == 1 and found.free_for(REPOSITORY) == 0     # `parallel` is 1
-    pool.run()
+    pool.release()
     assert found.held_slots() == 0 and chat.get(engine, ref, message["id"])["state"] == "replied"
 
 
@@ -3207,7 +2928,7 @@ def test_the_notice_of_a_cause_an_earlier_engine_left_is_closed(machine):
                                          ("[daemon]\nlost_limit = 10\nfailures = 10\n", ["daemon.failures", "daemon.lost_limit"])])
 def test_the_load_says_once_that_new_rounds_do_not_read_a_set_failure_limit(tmp_path, text, named):
     machine, lines = Machine(tmp_path, text), []
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=Inline(), log=lines.append)
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, pool=Inline(), log=lines.append)
     found.engine(REPOSITORY)        # the repository's own load reads the same file
     found.reload(force=True)
     found.engine(REPOSITORY)

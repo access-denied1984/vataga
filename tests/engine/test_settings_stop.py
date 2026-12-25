@@ -1,4 +1,5 @@
 """A workflow that does not load stops its repository, not the engine."""
+from vataga.dispatch.adapters import jobs
 import ast
 import json
 import subprocess
@@ -14,6 +15,7 @@ from vataga import cli, shipped
 from tests.product.core_driver import CoreDriver, pull
 from vataga.dispatch.adapters.serve import Core
 from vataga.dispatch.application.ready import record_event
+from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine import api, daemon, inbox, problems, refs, settings, settings_view
 from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
@@ -271,8 +273,11 @@ def running(machine, kind):
     """A daemon or a core over settings that load."""
     if kind == "daemon":
         return machine.daemon()
-    return Core(machine.file, state=machine.state, connect=lambda loaded, repository: SimpleNamespace(loaded=loaded),
-                log=machine.logs.append, clock=lambda: 0.0)
+    found = Core(machine.file, state=machine.state, connect=lambda loaded, repository: SimpleNamespace(loaded=loaded),
+                 log=machine.logs.append, clock=lambda: 0.0)
+    found.pulled = set(found.loaded.names("repositories"))      # what a start sets, with a store and no watcher to end
+    found.store = Store(machine.state / "core.db", ttl=60, keep=10)
+    return found
 
 
 def read_again(found):
@@ -297,15 +302,13 @@ def test_a_workflow_that_breaks_at_work_stops_its_repository_and_is_told(machine
         found.shutdown()
 
 
-def test_a_step_in_flight_uses_its_original_engine_when_the_workflow_breaks(machine):
-    found = machine.daemon()
+def test_a_run_in_flight_is_watched_through_its_original_engine_when_the_workflow_breaks(machine):
+    found = running(machine, "core")
     original = found.engine("alpha")
     machine.set(BROKEN)
-    found.reload(force=True)
-    found.known["alpha#1"] = SimpleNamespace(repository="alpha")
-    found.ran["alpha#1"] = original
+    found.loaded, found.cache = found.load(None, machine.file), {}
     assert found.engine("alpha") is None
-    assert found.engine_of_step("alpha#1") is original
+    assert found.engine_of_runs("alpha") is original
 
 
 @pytest.mark.parametrize("ref", ["release", None])
@@ -333,7 +336,7 @@ class Agents:
         self.root, self.running, self.scrubbed, self.pending = root, set(), [], []
 
     def poll(self, handle):
-        return daemon.RUNNING if handle in self.running else daemon.FINISHED
+        return RUNNING if handle in self.running else FINISHED
 
     def home(self, handle):
         return self.root / handle
@@ -371,7 +374,7 @@ def with_a_running_agent(machine, kind):
     return found, agents
 
 
-@pytest.mark.parametrize("kind", ["daemon", "core"])
+@pytest.mark.parametrize("kind", ["core"])
 def test_the_running_agents_of_a_stopped_repository_hold_their_slots_until_they_end(machine, kind):
     found, agents = with_a_running_agent(machine, kind)
     machine.set(BROKEN, pulled=kind == "core")
@@ -395,22 +398,15 @@ def test_the_running_agents_of_a_stopped_repository_hold_their_slots_until_they_
         found.shutdown()
 
 
-@pytest.mark.parametrize("kind", ["daemon", "core"])
-def test_a_slotless_workflow_stays_slotless_when_its_repository_stops(machine, kind):
+def test_a_slotless_workflow_stays_slotless_when_its_repository_stops(machine):
     machine.set("[repositories.alpha.workflows.task]\ntakes_slot = false\n")
-    agents = Agents(machine.file.parent / "runs")
-    connect = lambda loaded, repository: SimpleNamespace(loaded=loaded)
-    found = (daemon.Daemon if kind == "daemon" else Core)(machine.file, state=machine.state, connect=connect, log=machine.logs.append)
+    found = running(machine, "core")
     assert found.engine("alpha") is not None
     ref = refs.parse(found.loaded_of("alpha"), "alpha#1")
     machine.set(BROKEN)
     read_again(found)
-    if kind == "daemon":
-        found.known["alpha#1"] = SimpleNamespace(repository="alpha", ref=ref)
-        assert found.takes_slot("alpha#1") is False
-    else:
-        assert found.takes_slot("alpha", ref) is False
-        found.shutdown()
+    assert found.takes_slot("alpha", ref) is False
+    found.shutdown()
 
 
 def test_the_core_keeps_the_stop_of_a_task_while_its_repository_does_not_load(machine):
@@ -428,12 +424,13 @@ def test_the_leftover_scrub_keeps_the_runs_of_a_stopped_repository(machine):
     agents = Agents(machine.file.parent / "runs")
     agents.pending = ["a1", "old"]
     Journal("alpha", 1, machine.state).append({"started": "worker", "handle": "a1"})
-    found = daemon.Daemon(machine.file, state=machine.state, log=machine.logs.append,
-                          connect=lambda loaded, repository: SimpleNamespace(loaded=loaded, repository=repository, state=machine.state, agent=agents))
-    found.add(refs.parse(found.loaded_of("beta"), "beta#1"), "test")
+    found = Core(machine.file, state=machine.state, log=machine.logs.append,
+                 connect=lambda loaded, repository: SimpleNamespace(loaded=loaded, repository=repository, state=machine.state, agent=agents))
+    found.pulled = set(found.loaded.names("repositories"))
     assert found.engine("alpha") is None
-    found.scrub_leftovers()
+    jobs.scrub_leftovers(found)
     assert agents.scrubbed == ["old"]
+
 
 @pytest.mark.parametrize("kind", ["daemon", "core"])
 def test_reload_rejects_non_workflow_error_even_if_repository_was_unloaded(machine, kind, monkeypatch):

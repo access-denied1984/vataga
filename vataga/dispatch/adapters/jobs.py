@@ -1,14 +1,12 @@
 """The machine's duties as the core's timed jobs: the stands, the local models, the leftovers of runs and the legacy writes.
 
-The stands, the models and the leftovers are the machine's, not one repository's: while a repository is left to the daemon they stay the daemon's,
-and the core takes them when it serves alone. The runs without isolation belong to a repository, so the core sweeps those of every one it pulls.
-The duties themselves are the engine's, the same the daemon calls.
+The stands, the models and the leftovers are the machine's, not one repository's. The runs without isolation belong to a repository, so
+the core sweeps those of every one it serves. The duties themselves are the engine's.
 """
 import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from vataga.dispatch.adapters import front
 from vataga.dispatch.application import needs as need_cases, problems as problem_cases
 from vataga.engine import daemon, machine_check, model_use, problems, run, runtimes, stands
 from vataga.engine.journal import Journal
@@ -16,8 +14,6 @@ from vataga.engine.journal import Journal
 
 def tend_machine(core, now):
     """Start the jobs of the machine that are due, while the core serves alone."""
-    if not front.alone(core.loaded):
-        return
     scrub_leftovers(core)
     # on this thread: `Core.engine` is not for the pool
     engines = {name: engine for name in core.loaded.names("repositories") if (engine := core.engine(name)) is not None}
@@ -158,8 +154,6 @@ def sweep_legacy(core, engine):
 def stop_models(core):
     """A stop of the core that serves alone unloads the model units no run uses; a unit that does not answer never holds the stop past
     `daemon.stop_wait`."""
-    if not front.alone(core.loaded):
-        return
     unload = threading.Thread(target=runtimes.stop_idle_all, daemon=True, name="stop-models",
                               args=(core.loaded, core.state, lambda provider: model_use.running(core.state, provider), core.log))
     unload.start()

@@ -71,8 +71,10 @@ def test_a_role_without_a_model_is_held(machine, monkeypatch):
 
 
 def test_the_hub_discovers_and_notifies(machine):
+    machine.tracker.add(1)
     found = machine.core()
-    assert found.fleet.discovers(REPOSITORY) and found.fleet.notifies()
+    found.poll()
+    assert [reference for reference, *_ in found.core.store.refs()] == [f"{REPOSITORY}#1"] and found.fleet.notifies()
 
 
 def test_start_makes_its_row_and_term(machine):
@@ -97,17 +99,6 @@ def test_the_holder_of_a_pulled_task_is_the_machine_of_its_lease(machine):
     assert hub.holder(REF) == "beta" and not hub.here(REF) and hub.root_of(REF) == replica.root_of(machine.state, "beta")
     held_leases.hold(machine.state, REF, "alpha")
     assert hub.here(REF) and hub.root_of(REF) is None
-
-
-def test_the_hubs_daemon_writes_above_every_grant_and_at_a_fence_recorded_for_the_task(machine):
-    hub = machine.daemon().fleet
-    earlier = (*hub.term(), store.next_seq(machine.state))
-    found = hub.generation(REF)
-    assert found > earlier and hub.generation(f"{REPOSITORY}#2") == found
-    assert found != context.NO_GENERATION
-    fence = (found[0], found[1], found[2] + 5)          # what a lease of an earlier release, or of the core, left
-    ledger.fence(machine.state, REPOSITORY, REF, fence)
-    assert hub.generation(REF) == fence and hub.generation(f"{REPOSITORY}#2") == found
 
 
 def test_the_hubs_daemon_writes_a_pulled_task_only_at_the_generation_of_its_own_lease(machine):
@@ -445,8 +436,8 @@ def test_a_runner_that_went_offline_reports_no_problem(machine):
 
 
 def test_a_task_another_machine_holds_waits_for_no_runner_any_more(machine):
-    machine.set('core = "pull"\n' + HUB)
-    found = machine.daemon()
+    machine.set(HUB)
+    found = machine.core()
     FakeRunner(machine).poll([problem_row(machine)])
     assert turned(found)
 

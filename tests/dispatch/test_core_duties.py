@@ -43,7 +43,7 @@ DUTIES = {
 
 
 def a_core(tmp_path, monkeypatch, *, engine_extra="", **options):
-    file = machine(tmp_path, core_b='core = "pull"\n')
+    file = machine(tmp_path)
     engine = tmp_path / "engine.toml"
     engine.write_text(engine.read_text() + '[queue]\nmode = "always"\n' + engine_extra)
     said = []

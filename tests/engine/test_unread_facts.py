@@ -117,50 +117,6 @@ def test_a_hub_writes_no_failed_read_of_a_task_another_machine_holds(tmp_path, m
     assert entries_of(engine) == []
 
 
-def polling(error, woken=None):
-    """A daemon of stubbed collaborators that polls tasks 1 and 2: the read of task 1 raises `error`."""
-    d = object.__new__(Daemon)
-    d.known = {f"{REPOSITORY}#{number}": SimpleNamespace(repository=REPOSITORY, ref=number, ended=False, read_at=0.0, confirmed_at=0.0, facts=None,
-                                                         held=False, quiet=False, rested=False, retry=False, retry_at=None) for number in (1, 2)}
-    d.looks, d.busy, d.flying, d.woken = None, set(), set(), {f"{REPOSITORY}#1": woken} if woken else {}
-    d.clock, d.value, d.log = lambda: 1000.0, lambda name: 60, lambda text: None
-    d.journal = lambda engine, ref: SimpleNamespace(read=lambda: [])
-    d.waits_in_tree = lambda repository, engine, known: False
-    d.retried = []
-    d.retry_later = d.retried.append
-
-    def changed(engine, known):
-        if known.ref == 1:
-            raise error
-        return True
-    d.changed = changed
-    return d
-
-
-def test_the_poll_retries_a_task_that_cannot_be_read_and_goes_on_to_the_next():
-    d = polling(LookupError("404"), woken="changed on the host")
-    d.read_known(REPOSITORY, None, {}, set())
-    first = d.known[f"{REPOSITORY}#1"]
-    assert d.retried == [first] and first.read_at == 1000.0
-    assert d.woken == {f"{REPOSITORY}#2": "changed on the host"}
-
-
-def test_a_failed_read_of_the_poll_keeps_the_owners_answer_woken():
-    d = polling(LookupError("404"))
-    known = d.known[f"{REPOSITORY}#1"]
-    d.woken[f"{REPOSITORY}#1"] = "inbox answer"
-    d.read_failed(f"{REPOSITORY}#1", known, LookupError("404"))
-    assert d.woken == {f"{REPOSITORY}#1": "inbox answer"} and d.retried == [known]
-
-
-@pytest.mark.parametrize("error", [gate.WriteHeld("held", ()), gate.WriteRefused("refused")])
-def test_the_poll_does_not_take_a_write_gate_exception_for_a_failed_read(error):
-    d = polling(error)
-    with pytest.raises(type(error)):
-        d.read_known(REPOSITORY, None, {}, set())
-    assert not d.retried
-
-
 @pytest.mark.parametrize("error", [gate.WriteHeld("held", ()), gate.WriteRefused("refused")])
 def test_write_gate_exceptions_are_not_recorded_as_failed_reads(tmp_path, monkeypatch, error):
     engine, ref, _broken = world_of(tmp_path, monkeypatch, error)
@@ -169,16 +125,6 @@ def test_write_gate_exceptions_are_not_recorded_as_failed_reads(tmp_path, monkey
     with pytest.raises(type(error)):
         run.read_counted(engine, ref, journal, [])
     assert not any(entry.get("error") == "facts" for entry in journal.read())
-
-
-def test_the_poll_wakes_a_task_with_a_failed_read_that_waits_with_no_due_time(monkeypatch):
-    d = polling(LookupError("404"))
-    monkeypatch.setattr("vataga.engine.daemon.failed_steps.unread", lambda entries: True)
-    waiting, due = d.known[f"{REPOSITORY}#1"], d.known[f"{REPOSITORY}#2"]
-    waiting.retry = due.retry = True      # `waiting`: a busy lock, which `try_again` never wakes
-    due.retry_at = 2000.0
-    d.read_known(REPOSITORY, None, {}, set())
-    assert d.woken == {f"{REPOSITORY}#1": "facts not read"}
 
 
 def behind_a_cache(engine):

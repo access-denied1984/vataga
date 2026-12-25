@@ -20,7 +20,6 @@ from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
 from . import channel, claims, clock, placement, reconcile, remote_writer, replica, store, writers
-from .ports import Here, Hold
 
 FORMER_FILE = "former-hub.json"     # {term, url}: the hub this machine replaced, told the term until it answers
 
@@ -123,7 +122,6 @@ class Hub:
 
     # the port
 
-    def discovers(self, repository): return True
     def notifies(self): return True
 
     def stop(self):
@@ -355,22 +353,11 @@ class Hub:
         return self.loaded.derived(f"fleet.writer.{repository}", lambda: settings.load(
             repository, machine_file=self.loaded.files[settings.MACHINE], shipped=self.loaded.shipped, others_stop=True))
 
-    def place(self, daemon, reference, begun, local_slots):
-        holder = self.holder(reference)
-        if holder is not None:
-            return Here() if holder == self.name else Hold(f"on {holder}")
-        if begun:
-            return Here()       # begun here stays here, whatever was switched since
-        try:
-            return self.choose(daemon, reference, local_slots)
-        except SettingsError as error:
-            return Hold(str(error))
-
     # what it decides with
 
     def holder(self, reference):
         """The machine that holds the lease of the task; only a task of a pulled repository is leased."""
-        if not settings.pulled(self.loaded, reference.rpartition("#")[0]):
+        if not settings.handed_over(self.loaded, reference.rpartition("#")[0]):
             return None
         from ...dispatch.adapters import hub as leasing       # which imports this package
         return leasing.holder(self.state, self.loaded, reference)
@@ -388,7 +375,7 @@ class Hub:
         so a write at another holder's fence is refused. Any other task: the fence recorded for it (a lease of an earlier release left one),
         else one newer than every grant before this process wrote."""
         repository = reference.rpartition("#")[0]
-        if settings.pulled(self.loaded, repository):
+        if settings.handed_over(self.loaded, repository):
             from ...dispatch.adapters import hub as leasing       # which imports this package
             held = leasing.generations_held(self.state, self.loaded).get(reference)
             return held if held is not None and self.holder(reference) == self.name else context.NO_GENERATION
@@ -398,17 +385,6 @@ class Hub:
         if self.baseline is None:
             self.baseline = (*self.term(), store.next_seq(self.state))
         return self.baseline
-
-    def choose(self, daemon, reference, local_slots):
-        ref = daemon.known[reference].ref
-        engine = daemon.engine(ref.repository)
-        roles = self.roles_models(engine, ref, daemon)
-        # A workflow that takes no slot runs however many are taken.
-        slots = local_slots if daemon.takes_slot(reference) else max(local_slots, 1)
-        here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
-                                   frozenset(model for models in roles.values() for model in models
-                                             if model.partition(":")[0] in engine.loaded.names("providers")))
-        return placement.choose(engine.loaded, self.name, ref, roles, [here])
 
     def runners(self):
         """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is

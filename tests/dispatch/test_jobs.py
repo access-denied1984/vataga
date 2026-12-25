@@ -26,8 +26,8 @@ class Now:
         pass
 
 
-def a_core(tmp_path, monkeypatch, *, alone=True, agent=None):
-    file = machine(tmp_path, core_b='core = "pull"\n' if alone else "")
+def a_core(tmp_path, monkeypatch, *, agent=None):
+    file = machine(tmp_path)
     engine = tmp_path / "engine.toml"
     engine.write_text(engine.read_text() + LOCAL)
     said = []
@@ -48,7 +48,7 @@ def turn(core, now):
     core.run_jobs(now)
 
 
-def test_the_machine_is_tended_on_its_intervals_while_the_core_serves_alone(tmp_path, monkeypatch):
+def test_the_machine_is_tended_on_its_intervals_by_the_core(tmp_path, monkeypatch):
     core, done = a_core(tmp_path, monkeypatch)
     jobs.tend_machine(core, 0)
     assert done == ["stands", "models"]
@@ -60,20 +60,13 @@ def test_the_machine_is_tended_on_its_intervals_while_the_core_serves_alone(tmp_
     assert done[3:] == ["stands", "models"]
 
 
-def test_the_stands_and_models_are_the_daemons_while_a_repository_is_left_to_it(tmp_path, monkeypatch):
-    core, done = a_core(tmp_path, monkeypatch, alone=False)
-    jobs.tend_machine(core, 0)
-    jobs.stop_models(core)
-    assert done == []
-
-
-def test_the_runs_without_isolation_of_each_pulled_repository_are_swept(tmp_path, monkeypatch):
-    core, done = a_core(tmp_path, monkeypatch, alone=False)
+def test_the_runs_without_isolation_of_each_repository_are_swept(tmp_path, monkeypatch):
+    core, done = a_core(tmp_path, monkeypatch)
     turn(core, 0)
     turn(core, daemon.LEGACY_EVERY - 1)
-    assert [entry for entry in done if entry.startswith("legacy")] == ["legacy a"]
+    assert [entry for entry in done if entry.startswith("legacy")] == ["legacy a", "legacy b"]
     turn(core, daemon.LEGACY_EVERY)
-    assert [entry for entry in done if entry.startswith("legacy")] == ["legacy a", "legacy a"]
+    assert [entry for entry in done if entry.startswith("legacy")] == ["legacy a", "legacy b", "legacy a", "legacy b"]
 
 
 def scrubbing(scrubbed, running=()):
@@ -103,7 +96,7 @@ def test_the_leftovers_wait_for_the_journals_that_are_not_migrated(tmp_path, mon
     assert scrubbed == []
 
 
-def test_a_stop_of_the_core_that_serves_alone_unloads_the_idle_models(tmp_path, monkeypatch):
+def test_a_stop_of_the_core_unloads_the_idle_models(tmp_path, monkeypatch):
     core, done = a_core(tmp_path, monkeypatch)
     jobs.stop_models(core)
     assert done == ["stop models"]
@@ -117,7 +110,7 @@ def at(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc)
 
 
-def test_a_core_that_serves_alone_marks_the_open_problems_as_shown(tmp_path, monkeypatch):
+def test_a_core_marks_the_open_problems_as_shown(tmp_path, monkeypatch):
     core, _ = a_core(tmp_path, monkeypatch)
     a_cause_that_waits(core, "a#1")
     later = 24 * 3600          # past the `show` time of every place
@@ -125,16 +118,8 @@ def test_a_core_that_serves_alone_marks_the_open_problems_as_shown(tmp_path, mon
     assert [problem.key for problem in problems.visible(core.state, "queue")] == ["service:github"]
 
 
-def test_a_core_that_serves_alone_drops_the_tasks_of_a_repository_no_longer_served(tmp_path, monkeypatch):
+def test_a_core_drops_the_tasks_of_a_repository_no_longer_served(tmp_path, monkeypatch):
     core, _ = a_core(tmp_path, monkeypatch)
     a_cause_that_waits(core, "gone#1")
     core.show_problems(0)
     assert not any("gone#1" in problem.waiting for problem in problems.open_problems(core.state))
-
-
-def test_the_problems_are_the_daemons_to_mark_while_a_repository_is_left_to_it(tmp_path, monkeypatch):
-    core, _ = a_core(tmp_path, monkeypatch, alone=False)
-    a_cause_that_waits(core, "gone#1")
-    core.show_problems(24 * 3600)
-    assert problems.visible(core.state, "queue") == []
-    assert [problem.waiting for problem in problems.open_problems(core.state)] == [("gone#1",)]

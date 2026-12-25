@@ -130,7 +130,7 @@ requests = 3000
 window = 3600
 writes_reserve = 150
 
-# The daemon (`vataga engine daemon`): what it reads and when. Seconds.
+# The core (`vataga engine core`): what it reads and when. Seconds.
 [daemon]
 python = "python3"               # the unit's interpreter: a name = the first on PATH outside a virtual environment (it outlives the one that ran the install); a path is used as given
 poll_interval = 60               # the trackers and code hosts are read; a task whose facts changed is woken
@@ -148,7 +148,7 @@ watch_interval = 2               # the agents' exits, the owner's answers and th
 failures = 3                     # the same step failing this many times in a row: an inbox entry, no more tries; read only for a round whose scheme says nothing of a failure (an older pin)
 lock_wait = 600                  # seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll
 stop_grace = 10                  # seconds a Stop waits after SIGTERM before it sends SIGKILL to what still runs
-orphan_grace = 600               # seconds the runs go on after nobody holds the daemon's lock (a restart within it recovers them); then the watcher stops them and the next daemon records them lost, `daemon gone`; 0 = at once
+orphan_grace = 600               # does nothing and can be removed
 launch_wait = 30                 # seconds a started process waits for the engine to record it (its `go` file) before it exits 125 without running the command
 launch_grace = 5                 # seconds after `launch_wait` a run with no recorded pid still counts as running (the Stop waits them out)
 setup_timeout = 600              # seconds the step `setup` may run; then its process group is killed and the step fails

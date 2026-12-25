@@ -6,6 +6,7 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import cli
+from vataga.dispatch.adapters import serve
 from vataga.engine import api, application, daemon, run as engine_run
 from tests.product.steps.workflow_steps import REFERENCE, ctx_of, journal
 
@@ -32,7 +33,7 @@ def command(scene, monkeypatch, capsys, *words):
 @given("the daemon runs")
 def _daemon_runs(scene, monkeypatch, request):
     ctx = prepared(scene, monkeypatch)
-    lock = daemon.serving(ctx.engine.state)
+    lock = serve.serving(ctx.engine.state)
     lock.__enter__()
     request.addfinalizer(lambda: lock.__exit__(None, None, None))
 

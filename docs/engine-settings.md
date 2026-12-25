@@ -116,36 +116,9 @@ in that checkout (the ref's branch, or a detached tag), leaving whatever was che
 whose `PYTHONPATH` is the clone. An existing clone is left as it is. Changing `runtime_path` needs a new `engine install` and
 `systemctl --user daemon-reload`.
 
-When every handed-over repository is pulled, `vataga engine install` writes only `vataga-core.service`, and stops, disables and
-removes `vataga-engine.service` where it finds it; no run is stopped by it. A core that starts ends the orphan watcher an earlier
-release left (the holder of `daemon/watcher.lock`) before it does anything else.
-
-At each poll the daemon reads the ref's commit with `git ls-remote`. When it is not the commit the daemon started on, no new
-step starts; once the steps in flight have ended (at most `daemon.update_wait` seconds, shipped `120`, from the moment the code moved) the clone is brought to
-the ref (a branch is fast-forwarded, a tag checked out detached) and the daemon exits 75, which systemd starts again. A
-daemon that finds another commit at its start (first install, a manual checkout, a restart after the ref moved) dispatches
-nothing until it has done so. The start line of the log and `GET /api/report` (`commit`) name the running commit.
-
-A chat turn in flight is a run like any other and is not waited for: the next daemon reads its reply, and the send gate covers
-only the start of the send (recording the turn's handle and starting its agent), not the turn itself. A step in flight is waited
-for at most `daemon.update_wait` seconds (shipped `120`, from the moment the code moved), then the daemon exits 75 with it cut
-off; a message that comes during the update stays queued for the next daemon, and when the update fails and there is no restart
-the running daemon sends it then. An agent or a command that outlives its step is not waited for either; the next daemon finds
-it by its handle, and a command past its timeout is killed by the recover of its step. Turning
-`daemon.restart_on_update` off drops a due update.
-
-`git ls-remote` and `git fetch` are cut off after `daemon.code_git_timeout` seconds (shipped `120`). A `git ls-remote`
-that fails or is cut off is logged, not put in the inbox, and tried again at the next poll. When it fails at the daemon's
-start, the daemon dispatches on the commit it has until the ref can be read. A `git fetch` that fails or is cut off while
-`git ls-remote` answers is a failed update: it is the notice below, dispatching goes on, and the update is tried again at
-the next poll (new steps are held again until it has run).
-
-A ref the remote does not have, or an update that fails (uncommitted changes, a diverged branch, git failing during the update), is one inbox
-notice, `daemon: cannot update`, naming the ref and the error; the daemon keeps its commit and goes on. A failed update,
-other than a failed fetch, is tried again when the ref moves or the daemon restarts; the notice closes when the daemon is on the ref again.
-
-Before a new commit is checked out, its own loader reads the machine's settings. When it cannot, the engine stays on the
-commit it runs, and the notice of the refused update names the problem.
+`vataga engine install` writes `vataga-core.service`, and stops, disables and removes the `vataga-engine.service` of an earlier
+release where it finds it; no run is stopped by it. A core that starts ends the orphan watcher an earlier release left (the holder
+of `daemon/watcher.lock`) before it does anything else.
 
 ## `queue.take`: which cards make the queue
 
@@ -1208,9 +1181,9 @@ A message the owner sends to a task's role (`POST /api/chat`) resumes the sessio
 `RunSpec.kind = "chat"`, `resume` = the session, the repository's hooks, a handle the outbox records (the owner's Stop of the task reads it there and interrupts the client) and its own temporary folder. It holds a slot of
 `queue.parallel` (and of the repository's `parallel`) while it runs, and no result schema is sent: the reply is the last message the client said. A client that cannot
 run the turn (its `describe` fails, it cannot run a hook of the repository, it cannot be isolated where the repository requires it, the Hermes gate is not
-installed) fails the message with the reason, as it would close a model for a role. Inside the daemon (the API, the hub's relay to another machine) the call only
-admits the message and answers `202` `queued`; the daemon's loop sends it while a slot is free and `GET /api/chat` shows `replied` or `failed`. A message that finds every slot busy stays
-`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a daemon that restarts reads that run's outcome (or waits for the run) and never sends the message again. Such a turn goes on after a restart without asking for a slot (it holds one already), so chat runs can briefly exceed `queue.parallel` right after it.
+installed) fails the message with the reason, as it would close a model for a role. Inside the core (the API, the hub's relay to another machine) the call only
+admits the message and answers `202` `queued`; the core sends it while a slot is free and `GET /api/chat` shows `replied` or `failed`. A message that finds every slot busy stays
+`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a core that restarts reads that run's outcome (or waits for the run) and never sends the message again. Such a turn goes on after a restart without asking for a slot (it holds one already), so chat runs can briefly exceed `queue.parallel` right after it.
 
 | Key | Shipped | Meaning |
 |---|---|---|
@@ -1228,20 +1201,14 @@ environment drops the token, which the engine cannot see without OS isolation; a
 cannot be read leaves the ownership `unknown` (nothing is signalled, the task shows «can't confirm the process stopped»).
 
 A run started before this version has no token. It is not signalled: the Stop waits for its leader to end, then keeps it
-`unknown` until the service cgroup (`/sys/fs/cgroup/<ControlGroup>/cgroup.procs`, the daemon runs as a systemd user service
-with `KillMode=process`) holds only the daemon, the orphan watcher (marked `VATAGA_WATCHER`) and processes carrying a token. Without a readable service cgroup (not under
+`unknown` until the service cgroup (`/sys/fs/cgroup/<ControlGroup>/cgroup.procs`, the core runs as a systemd user service
+with `KillMode=process`) holds only the core and processes carrying a token. Without a readable service cgroup (not under
 systemd) such a run stays `unknown` until the owner restarts the machine or stops its processes by hand.
 
-## A daemon stopped for good leaves nothing running
+## The runs of a core that is gone
 
-`daemon.orphan_grace` (seconds, shipped 600): the unit runs with `KillMode=process`, so a restart finds its agents and checks and
-recovers them. A daemon is gone only when nobody holds its lock (`daemon/lock` in the state folder), whatever its ticks do. A small
-watcher process (`vataga/engine/orphans.py`, one per machine, started by the daemon in a session of its own so that stopping the unit
-leaves it running, and never ending by itself) looks at the lock: the first time it finds it free it writes `daemon/gone_since`, which
-the next daemon that takes the lock removes. When no daemon holds the lock for `daemon.orphan_grace` seconds since then, the watcher
-marks each run `stopped_by = watcher` in its state folder and gives its processes SIGTERM, SIGKILL after `daemon.stop_grace`, and goes on
-watching. It writes no journal: the next daemon records each of those runs as lost, `daemon gone`, and the task goes on (a lost run, see
-above). A restart within the grace changes nothing. With `0` the runs are stopped as soon as the watcher sees the lock free.
+The unit runs with `KillMode=process`, so a restart finds its agents and checks and recovers them. Nothing stops them while no core
+runs. `daemon.orphan_grace` does nothing and can be removed.
 
 ## `provider_defaults` and the runtime of a `local` provider
 
@@ -1383,13 +1350,11 @@ models = ["local:big"]
 `lease.ttl` (any layer; at least 10, shipped 120) is the seconds a lease of a task lasts without a renewal; its executor renews
 it every third of that while it holds the task. Two executors never hold one task: a grant is one transaction of the core's store.
 
-## `core`: the process that steps the repositories that are pulled
+## `core`: the process that serves the repositories
 
-A repository whose settings say `repositories.<r>.core = "pull"` (machine layer only; it needs `engine = "new"`, and no runner may be on for
-it: `on` names no machine but this one) is stepped and read by the core, `vataga engine core` (the unit `vataga-core.service`, written by
-`vataga engine install`), and by nobody else. The daemon still answers the API for it; its loop skips it in every phase. Removing the key
-gives the repository back to the daemon at once: the core lets go of its leases and of the marks on its runs, and the daemon steps its tasks
-from their journals.
+The core, `vataga engine core` (the unit `vataga-core.service`, written by `vataga engine install`), steps and reads every repository
+that is handed over (`engine = "new"`), and serves the API, the bot and the chats. `repositories.<r>.core` does nothing and can be
+removed: the core's log says so once per start.
 
 | Key | Shipped | Meaning |
 |---|---|---|

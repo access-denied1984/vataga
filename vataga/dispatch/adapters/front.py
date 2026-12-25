@@ -9,7 +9,6 @@ from pathlib import Path
 from vataga.dispatch.adapters.store import HELD_SLOTS, Store
 from vataga.dispatch.application.ready import record_event
 from vataga.dispatch.application.rows import rows
-from vataga.dispatch.domain import serving
 from vataga.engine import settings, trackers
 from vataga.engine.journal import state_root
 from vataga.intake.application.hooks import record_hook
@@ -23,13 +22,7 @@ def core_file(state) -> Path:
 
 
 def is_pulled(loaded, repository: str) -> bool:
-    return bool(repository) and settings.handed_over(loaded, repository) and settings.pulled(loaded, repository)
-
-
-def alone(loaded) -> bool:
-    """Whether no repository of the machine is left to the daemon."""
-    served = [name for name in loaded.names("repositories") if settings.handed_over(loaded, name)]
-    return serving.alone(served, [name for name in served if settings.pulled(loaded, name)])
+    return bool(repository) and settings.handed_over(loaded, repository)
 
 
 def opened(state, loaded) -> Store:
@@ -48,8 +41,8 @@ def core_held(state, loaded) -> int:
 
 
 def tell(state, loaded, kind: str, reference: str, body: dict | None = None, now: float | None = None) -> bool:
-    """Write the event `kind` of the task `reference` into the core's store when its repository is pulled; False (nothing written) when it is not,
-    so the caller does what it does for a repository the daemon serves."""
+    """Write the event `kind` of the task `reference` into the core's store when its repository is handed over; False (nothing written) when
+    it is not."""
     repository = reference.rpartition("#")[0]
     if not is_pulled(loaded, repository):
         return False
@@ -72,15 +65,16 @@ def scopes_of(found) -> list[str]:
     return scopes
 
 
-def hook(state, loaded, repository: str, found, event: str, delivery: str | None, now: float | None = None) -> None:
+def hook(state, loaded, repository: str, found, event: str, delivery: str | None, now: float | None = None) -> list[str]:
     """A delivery of a pulled repository, written and not read: what it touched in the cache is stale, and the tasks it names, or that read what
-    it touched, are made ready by a `hook` event. A task the core does not know yet is no event of its own: the pass it brings forward finds it."""
+    it touched, are made ready by a `hook` event, and returned. A task the core does not know yet is no event of its own: the pass it brings
+    forward finds it."""
     now = time.time() if now is None else now
     intake = open_intake(core_file(state), lambda: now, lambda text: None)
     store = opened(state, loaded)
     try:
         readers = record_hook(intake.store, [trackers.source_name(loaded, repository, port) for port in ("tracker", "host")], scopes_of(found), found.heads, repository)
-        known = {reference for reference, *_ in store.refs(repository)}
+        known = {reference for reference, _repository, _workflow, over in store.refs(repository) if not over}
         named = [f"{repository}#{number}" for number in (*found.tasks, *found.dependencies)]
         body = {"event": event, "delivery": delivery}
         woken = [reference for reference in dict.fromkeys([*named, *readers]) if reference in known]
@@ -91,6 +85,7 @@ def hook(state, loaded, repository: str, found, event: str, delivery: str | None
     finally:
         store.close()
         intake.store.close()
+    return woken
 
 
 def holds(state, loaded, repositories, now: float, machine: str = "") -> dict:

@@ -6,6 +6,7 @@ import pytest
 from tests.engine import held_leases
 from tests.engine.test_daemon import machine, REPOSITORY, settle
 from tests.product.core_driver import CoreDriver, pull
+from vataga.dispatch.adapters import jobs
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 
@@ -36,39 +37,6 @@ def test_solo_is_default(machine):
     assert isinstance(machine.core().fleet, Solo)
 
 
-def test_not_here_is_not_watched_or_flushed(machine, monkeypatch):
-    fleet = FakeFleet(remote=True)
-    found = machine.daemon(fleet=fleet)
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    found.add(ref, 'test')
-    monkeypatch.setattr(found, 'handles_in', lambda *a: pytest.fail('remote watched'))
-    monkeypatch.setattr('vataga.engine.daemon.chat.pending', lambda *a: pytest.fail('remote flushed'))
-    found.watch_agents()
-    found.flush_chat(ref)
-
-
-def test_no_discovery_when_fleet_says_so(machine, monkeypatch):
-    fleet = FakeFleet(discovery=False)
-    found = machine.daemon(fleet=fleet)
-    monkeypatch.setattr(found, 'discover', lambda *a: pytest.fail('discovery called'))
-    called = []
-    monkeypatch.setattr(found, 'read_known', lambda *a: called.append(a))
-    found.poll_repository(REPOSITORY, found.engine(REPOSITORY))
-    assert len(called) == 1
-
-
-def test_hook_respects_discovery_permission_and_wakes_known_task(machine, monkeypatch):
-    found = machine.daemon(fleet=FakeFleet(discovery=False))
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    found.add(ref, 'test')
-    found.woken.clear()
-    monkeypatch.setattr(found, 'discover', lambda *a: pytest.fail('discovery called'))
-    found.handle_hook('issue_comment', 'delivery', {
-        'repository': {'full_name': 'acme/demo'}, 'issue': {'number': 1},
-    })
-    assert ref.text() in found.woken
-
-
 def test_read_only_journal_for_remote(machine):
     from vataga.engine.journal import ReplicaWrite
     machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
@@ -90,29 +58,6 @@ def test_runner_has_no_notifier(machine, monkeypatch):
     monkeypatch.setattr('vataga.engine.daemon.notify.ready', lambda *a: pytest.fail('notifier accessed'))
     found.connect_notifier()
     found.notify_owner()
-
-
-def test_remote_agent_is_not_woken_after_placement_changes(machine):
-    fleet = FakeFleet()
-    found = machine.daemon(fleet=fleet)
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    found.add(ref, 'test')
-    found.woken.clear()
-    found.flying[ref.text()] = 1
-    fleet.remote = True
-    found.watch_agents()
-    assert ref.text() not in found.woken
-
-
-def test_not_here_is_not_scrubbed(machine):
-    fleet = FakeFleet(remote=True)
-    found = machine.daemon(fleet=fleet)
-    found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
-    machine.journal(1).append({'started': 'worker', 'handle': 'old', 'source': 'engine'})
-    machine.agent.pending = ['left-over']
-    found.scrub_leftovers()
-    assert not any('stopping' in entry for entry in machine.journal(1).read())
-    assert machine.agent.scrubs == []
 
 
 # ---- the lease machine in task rows
@@ -303,8 +248,7 @@ def test_a_daemon_with_a_hub_port_uses_the_hub(machine):
 def test_the_start_scrub_leaves_the_folders_of_a_pulled_repository(machine):
     machine.set('[repositories.other]\nengine = "new"\ntracker = "github:acme/other"\ncore = "pull"\n')
     found = machine.core()
-    found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
     Journal('other', 1, machine.state).append({'started': 'worker', 'handle': 'pulled-run', 'source': 'engine'})
     machine.agent.pending = ['pulled-run', 'left-over']
-    found.scrub_leftovers()
+    jobs.scrub_leftovers(found.core)
     assert machine.agent.scrubs == [('left-over', None)]      # a run the core has not recorded yet keeps its result

@@ -40,7 +40,6 @@ ENV_CONFIG = "VATAGA_CONFIG"
 SHIPPED, REPOSITORY, FLEET, MACHINE = "shipped", "repository", "fleet", "machine"
 END = "end"
 HANDED = "new"            # the value of `repositories.<name>.engine` that hands a repository over
-PULLED = "pull"           # the value of `repositories.<name>.core` that makes the core serve a repository
 WINDOW = re.compile(r"\d\d:\d\d-\d\d:\d\d")
 # IPv6 alternatives count the 16-bit groups on either side of a single compression.
 _H16 = r"[0-9A-Fa-f]{1,4}"
@@ -690,7 +689,7 @@ SPEC = Table({
         "failures": Leaf("int", minimum=1),             # the same step failing this many times in a row goes to the inbox
         "lock_wait": Leaf("int", minimum=0, description="Seconds a merge into a target waits for the integration lock another merge holds; after that the step is `locked` and tried again at the next poll."),
         "stop_grace": Leaf("int", minimum=0, description="Seconds a Stop waits after SIGTERM before it sends SIGKILL to the processes of the task that still run."),
-        "orphan_grace": Leaf("int", minimum=0, description="Seconds a run of the engine (agent or check) may go on after nobody holds the daemon's lock (counted from `daemon/gone_since`, which the watcher writes); after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records it as lost, `daemon gone`. 0: at once."),
+        "orphan_grace": Leaf("int", minimum=0, description="Does nothing and can be removed: no watcher stops the runs of a core that is gone."),
         "launch_wait": Leaf("int", minimum=1, description="Seconds a started agent or check waits for the engine to record its process before it exits 125 without running the command."),
         "launch_grace": Leaf("int", minimum=0, description="Seconds after `daemon.launch_wait` that a run whose process was never recorded still counts as running."),
         "setup_timeout": Leaf("int", minimum=1, description="Seconds the step `setup` may run; after that its process group is killed and the step fails."),
@@ -770,7 +769,7 @@ SPEC = Table({
         "parallel": Leaf("int", minimum=1, own=True, description="Most of the `queue.parallel` slots the repository's agents hold at once; unset: no cap of its own."),
         "host_url": Leaf("str", machine=True, description="The Forgejo server (`https://host[:port]`) of a repository whose tracker is `forgejo:owner/name`."),
         "forgejo": Table({"parent_line": Leaf("str", description="The body line that names a task's epic on Forgejo, whole: {number} is the epic's number (shipped `Part of #{number}`).")}),
-        "core": Leaf("str", machine=True, enum=(PULLED,), description="`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."),
+        "core": Leaf("str", machine=True, enum=("pull",), description="Does nothing and can be removed: the core serves every repository that is handed over (`engine = \"new\"`)."),
         "engine": Leaf("str", machine=True, enum=(HANDED,),   # the handover: the engine serves this repository, the old code leaves it
                        description="`new`: the engine serves this repository and the old code starts no work for it."),
         "webhooks": Table({name: Leaf("bool", description=f"true: the repository's {label} webhook is on (`engine webhook on`); the core then reads it only every `sources.<adapter>.webhook_poll_interval`.")
@@ -1397,6 +1396,11 @@ class Settings:
         return [(self.files[layer], key) for key in ("daemon.failures", "daemon.lost_limit")
                 for layer, _ in self.history.get(key, ()) if layer != SHIPPED]
 
+    def dead_keys(self):
+        """`(file, key)` of each key a file sets that went with the daemon's loop: it is read and does nothing."""
+        keys = ["daemon.orphan_grace", *(f"repositories.{repository}.core" for repository in self.names("repositories"))]
+        return [(self.files[layer], key) for key in keys for layer, _ in self.history.get(key, ()) if layer != SHIPPED]
+
     def fail(self, path, message, repository=None, layer=None):
         raise SettingsError(f"{self.where(path, layer)}: {path} {message}", path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
@@ -1682,8 +1686,6 @@ class Settings:
         self.check_shown()
         self.check_needs()
         self.check_no_progress_roles()
-        self.check_pulled()
-        self.check_runners_pull()
         self.check_budgets()
         self.check_rules()
         self.check_role_effort()
@@ -1807,26 +1809,6 @@ class Settings:
                         self.fail(path, f"names the tool {tool!r}, which is not one of {', '.join(TOOLS)}")
             elif parts[0] == "agents" and len(parts) == 5 and parts[2] == "tools" and parts[3] not in TOOLS:
                 self.fail(path, f"names the tool {parts[3]!r}, which is not one of {', '.join(TOOLS)}")
-
-    def check_pulled(self):
-        """A pulled repository is handed over (`engine = "new"`)."""
-        for repository in self.names("repositories"):
-            path = f"repositories.{repository}.core"
-            if self.values.get(path, (None,))[0] != PULLED:
-                continue
-            if not handed_over(self, repository):
-                self.fail(path, f'= "{PULLED}" needs repositories.{repository}.engine = "{HANDED}"', repository)
-
-    def check_runners_pull(self):
-        """On a hub a runner is on only for a pulled repository: it takes its tasks under a lease, from the core's store."""
-        if not self.value("hub.port") or self.value("hub.url"):
-            return
-        hub_name = machine_name(self)
-        for repository in self.names("repositories"):
-            path = f"repositories.{repository}.on"
-            if any(name != hub_name for name in self.value(path) or ()) and not pulled(self, repository):
-                raise SettingsError(f'{self.where(path)}: {path}: a runner takes tasks only of a repository that says core = "{PULLED}"',
-                                    path, toml_key(self.segments.get(path) or path.split(".")), repository)
 
     def check_budgets(self):
         """A budget keeps room for reads: `writes_reserve` is below `requests`, else no read could ever be sent."""
@@ -2163,11 +2145,6 @@ def repository_table(loaded, repository):
 def handed_over(loaded, repository):
     """Whether the machine's settings hand `repository` over to the engine."""
     return loaded.value(f"repositories.{repository}.engine") == HANDED
-
-
-def pulled(loaded, repository):
-    """Whether the core serves `repository` (`core = "pull"`): the daemon's loop skips it."""
-    return loaded.value(f"repositories.{repository}.core") == PULLED
 
 
 def require_handed_over(loaded, repository):

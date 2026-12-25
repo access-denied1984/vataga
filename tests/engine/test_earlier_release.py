@@ -63,14 +63,6 @@ def machine(tmp_path):
     return write
 
 
-def test_an_install_keeps_the_daemons_unit_while_a_repository_is_the_daemons(tmp_path, machine, monkeypatch):
-    calls = []
-    monkeypatch.setattr(daemon, "systemctl", lambda *args: calls.append(args))
-    machine_file, units = machine("")
-    assert daemon.install(machine_file, units, state=tmp_path / "state") == units / daemon.UNIT
-    assert calls == [] and "engine daemon" in (units / daemon.UNIT).read_text()
-
-
 def test_an_install_that_cannot_stop_the_daemons_unit_keeps_it(tmp_path, machine, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda command, **kw: subprocess.CompletedProcess(command, 1, "", "no user bus"))
     machine_file, units = machine('core = "pull"\n')

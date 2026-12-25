@@ -172,7 +172,7 @@ def take(state, loaded, executor: Executor, slots: dict[str, int], repositories:
         back = [lease for reference, _ in earlier if (lease := store.lease(reference)) is not None and lease.executor == executor]
         lost = loss.blocked(state, executor.machine)         # a machine being lost is given nothing new
         free = {} if lost else {repository: count for repository, count in slots.items()
-                if repository in repositories and repository in loaded.names("repositories") and settings.pulled(loaded, repository)}
+                if repository in repositories and repository in loaded.names("repositories") and settings.handed_over(loaded, repository)}
         found = problems.open_problems(state)
 
         def may(reference, taken):

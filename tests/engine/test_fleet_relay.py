@@ -162,7 +162,6 @@ def test_online_runner_stops_and_answers_for_itself(world):
     journal.append(RUNNING)
     assert relayed(world, daemon, "/api/task/stop", "ref") == (200, {"ok": True})
     assert journal.read()[-1]["stopping"] == [{"step": "worker", "handle": "h1"}]
-    assert daemon.kick.is_set()
 
 
 @pytest.mark.parametrize("path, key, status, reason", [("/api/task/stop", "ref", 409, "no running round"),

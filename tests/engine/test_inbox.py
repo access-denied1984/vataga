@@ -17,6 +17,7 @@ from vataga.engine import api_json, inbox, run, settings
 from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.ports import read_facts
+from vataga.dispatch.adapters import serve as core_serve
 
 def shared_fakes():
     """The fakes of test_run.py, loaded by path: tests/engine is no package."""
@@ -753,7 +754,7 @@ def test_the_listing_of_a_running_daemon_shows_the_options_the_role_offered(tmp_
     found = inbox.find(engine, TASK)
     sent = json.loads(json.dumps([api_json.item(found, found.qid)]))       # what /api/inbox carries over the wire
     monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: SimpleNamespace(loaded=engine.loaded, state=tmp_path))
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, *a, **k: sent)
     assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
     out = capsys.readouterr().out.splitlines()
@@ -773,7 +774,7 @@ def test_answer_accepts_an_option_the_role_offered(tmp_path, monkeypatch, capsys
     from vataga.engine import daemon, refs
     world, agent, engine = at_worker_question(tmp_path)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(engine.loaded, args.reference)))
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
     before = journal(tmp_path).read()
     assert cli.main(["engine", "answer", REF, "nope"]) == 2
     assert "worker-runs" in capsys.readouterr().err

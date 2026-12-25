@@ -35,7 +35,7 @@ class RunnerWorld:
         self.machine = folder / "machine.toml"
         self.machine.write_text("")
         (folder / "engine.toml").write_text('[machine]\nname = "beta"\n[hub]\nurl = "http://127.0.0.1:1"\n[queue]\nparallel = 1\n'
-                                            '[repositories.app]\nengine = "new"\ncore = "pull"\n')
+                                            '[repositories.app]\nengine = "new"\n')
         (folder / "fleet.toml").write_text(      # what the hub sends
             '[repositories.app]\ntracker = "fake:app"\ncode_host = "github"\nbase = "main"\nmachines = ["alpha", "beta"]\n')
         self.hub, self.state, self.reachable, self.agent, self.steps = hub, folder / "state", True, Agent(), []

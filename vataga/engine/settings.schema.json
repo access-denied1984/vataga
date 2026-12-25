@@ -2814,7 +2814,7 @@
         "orphan_grace": {
           "type": "integer",
           "minimum": 0,
-          "description": "Seconds a run of the engine (agent or check) may go on after nobody holds the daemon's lock (counted from `daemon/gone_since`, which the watcher writes); after that it gets SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records it as lost, `daemon gone`. 0: at once."
+          "description": "Does nothing and can be removed: no watcher stops the runs of a core that is gone."
         },
         "launch_wait": {
           "type": "integer",
@@ -3742,7 +3742,7 @@
             "enum": [
               "pull"
             ],
-            "description": "`pull`: the core (`vataga engine core`) steps and reads this repository; the daemon's loop skips it. Needs `engine = \"new\"`."
+            "description": "Does nothing and can be removed: the core serves every repository that is handed over (`engine = \"new\"`)."
           },
           "engine": {
             "type": "string",

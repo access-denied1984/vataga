@@ -204,7 +204,7 @@ class Core:
     # ---- the start
 
     def pulled_in(self, loaded):
-        return [name for name in loaded.names("repositories") if settings.handed_over(loaded, name) and settings.pulled(loaded, name)]
+        return [name for name in loaded.names("repositories") if settings.handed_over(loaded, name)]
 
     def start(self):
         """End the watcher an earlier release left (it would stop the runs, as no daemon holds its lock), take the epoch, open the store, make it again from the journals when it is gone, and take back the leases of the machine's earlier
@@ -263,6 +263,9 @@ class Core:
                 ref = refs.of_name(self.loaded_of(repository), repository, name)
             except ValueError:      # a journal of no workflow of the settings: not the core's
                 continue
+            engine = self.engine(repository)
+            if engine is not None and getattr(engine, "workflow", None) is None and engine.loaded.scheme(repository, ref.workflow) is None:
+                continue        # a workflow of old `steps` only runs nothing: its leftover journal is no task
             try:
                 found.append((ref.text(), Journal(repository, name, self.state).read()))
             except (ValueError, OSError) as error:      # one journal that cannot be read must not stop the others
@@ -380,13 +383,10 @@ class Core:
     # ---- the front door
 
     def tend_door(self, now):
-        """While every repository is pulled the core answers the API, the bot and the chats itself; when one is the daemon's again, so is the door."""
+        """The core answers the API, the bot and the chats itself."""
         if self.make_door is None:
             return
         try:
-            if not front.alone(self.loaded):
-                self.close_door()
-                return
             if self.door is None:
                 self.door = self.make_door(self)
             self.door.turn(now)
@@ -458,7 +458,7 @@ class Core:
             self.next_pass[item.repository] = self.busy_until.get(item.repository, 0.0)
 
     def take_back(self, repository):
-        """The daemon serves the repository again from its journal: no lease of it is held, no run is marked as the core's."""
+        """The repository is handed over no longer: no lease of it is held, no run is marked as the core's."""
         for reference, ref_repository, _workflow, _ended in self.store.refs(repository):
             self.unmark(reference)
         for reference in [r for r in (*self.flights, *self.flying) if r.rpartition("#")[0] == repository]:
@@ -1004,7 +1004,7 @@ class Core:
                     self.notify_pool()
             if reference in self.dropped:       # the lease went to another machine while the step ran
                 continue
-            if flight.ref.repository not in self.pulled:        # the owner took it back meanwhile: the daemon serves it from its journal
+            if flight.ref.repository not in self.pulled:        # the owner took it back meanwhile
                 self.store.connection().execute("DELETE FROM hung WHERE reference = ?", (reference,))
                 continue
             try:
@@ -1068,7 +1068,7 @@ class Core:
     def watch_holds(self, now):
         """While the core serves alone, every `core.watch_interval` seconds: one problem of the store for each provider whose hold tasks wait for
         (`notices.held_providers`), and the notices of holds an earlier engine left are closed once."""
-        if now < self.next_holds or not front.alone(self.loaded):
+        if now < self.next_holds:
             return
         self.next_holds = now + self.value("core.watch_interval")
         state = self.state if self.state is not None else state_root()
@@ -1123,12 +1123,12 @@ class Core:
                 self.log(f"core: {repository}: the notices of the waits for the tracker were not kept: {error}")
 
     def show_problems(self, now):
-        """While the core serves alone, mark the places each open problem has reached (`problems.show_by`), which the queue, the inbox and
-        Telegram read, and let go of the repositories no longer served; else the daemon does."""
-        if not front.alone(self.loaded):
-            return
+        """On a hub, take in the problems its runners report; mark the places each open problem has reached (`problems.show_by`), which
+        the queue, the inbox and Telegram read, and let go of the repositories no longer served."""
         moment = datetime.fromtimestamp(now, timezone.utc)
         try:
+            if self.door is not None and problems.reported(self.state, self.loaded, self.door.front.fleet.runner_problems(), moment):
+                self.door.front.inbox_changed = True
             problems.keep_served(self.state, self.pulled, moment)
             if problems.show_by(self.state, self.loaded, moment) and self.door is not None:
                 self.door.front.inbox_changed = True

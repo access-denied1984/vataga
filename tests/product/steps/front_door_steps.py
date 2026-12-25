@@ -16,8 +16,7 @@ from vataga.engine.run import Outcome
 from vataga.engine.writes import ledger, scopes
 from vataga.dispatch.adapters import jobs
 from tests.product.steps.core_steps import drive_core, idle
-from tests.product.steps.gone_steps import alive
-from tests.product.steps.lost_steps import context, entries, stop_in_world
+from tests.product.steps.lost_steps import alive, context, entries, stop_in_world
 from tests.product.steps.update_steps import drive, recorded, worker_runs
 from tests.product.update_world import UpdateWorld
 
@@ -86,7 +85,7 @@ def _store_holds_event(scene, kind):
 
 @then("no wake file of task 1 is left")
 def _no_wake_file(scene):
-    assert daemon.wakes(scene.update.state) == []
+    assert list((daemon.folder(scene.update.state) / "wake").glob("*")) == []
 
 
 @then("the core steps task 1 with the answer")

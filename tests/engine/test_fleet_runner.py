@@ -149,9 +149,9 @@ def test_runner_discovers_and_notifies_nothing(world):
     daemon = world.daemon()
     fleet = daemon.fleet
     assert isinstance(fleet, runner_.Runner)
-    assert not fleet.discovers(REPOSITORY) and not fleet.notifies()
+    daemon.poll()
+    assert not daemon.core.passing and not daemon.core.next_pass and not fleet.notifies()
     assert fleet.here(f"{REPOSITORY}#1") and fleet.root_of(f"{REPOSITORY}#1") is None
-    assert fleet.place(daemon, f"{REPOSITORY}#1", False, 1) == Hold("a runner takes only the tasks of a pulled repository")
 
 
 def test_heartbeat_capabilities(world, hub):

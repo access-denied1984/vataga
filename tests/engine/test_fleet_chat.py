@@ -183,9 +183,7 @@ def test_a_slow_reply_does_not_hold_the_runner_and_is_read_as_the_command(moved)
     deliver(moved, finish=False)
     deliver(moved, finish=False)                            # delivered again while it runs: one send only
     assert moved.daemon.fleet.results == [] and len(moved.world.runner.pool.waiting) == 1
-    moved.daemon.kick.clear()
     deliver(moved)
-    assert moved.daemon.kick.is_set()
     status, found = validated("GET /api/commands/{id}",
                               *api.ROUTES[("GET", "/api/commands/{id}")](moved.world.server, {}, {":name": sent["command"]}, b""))
     assert (found["status"], found["body"]["state"]) == (202, "queued")

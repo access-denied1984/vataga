@@ -157,16 +157,14 @@ def read_rows(server):
 
 
 def with_holds(daemon_, rows, pulled=None, facts=None):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`) and the core's hold of a task it serves (`rows.hold`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
-    waits = {**getattr(daemon_, "fleet_waits", {}),
-             **{reference: row.hold for reference, row in (pulled or {}).items() if row.hold}}
+    """`rows` with the core's hold of each task (`rows.hold`); a queued or newly restarted row the core read as blocked is replaced by a waiting row whose step is that blocked reason."""
+    waits = {reference: row.hold for reference, row in (pulled or {}).items() if row.hold}
     from .ports import blocked_reason
     from . import rounds, run
     found = []
     for row in rows:
-        known = getattr(daemon_, "known", {}).get(row.reference)
-        ref, held = (known.ref, known.held) if known is not None else (None, ())
-        if known is None and row.reference in (pulled or {}):       # the core's task: what blocks it is in the facts the core read
+        ref, held = None, ()
+        if row.reference in (pulled or {}):       # what blocks it is in the facts the core read
             entry = (facts or {}).get(row.reference)
             if entry is not None and entry.facts is not None and entry.facts.blocked:
                 repository = row.reference.rpartition("#")[0]
@@ -378,7 +376,6 @@ def post_writes_recheck(server, query, headers, body):
             server.daemon.notice_writes()
     except ledger.LedgerError:
         return 500, {"error": f"{repository}: ledger unreadable"}
-    server.daemon.kick.set()
     return 200, {"settled": found}
 
 
@@ -400,7 +397,6 @@ def post_stop(server, query, headers, body):
         inbox.stop_task(engine, ref)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    server.daemon.kick.set()
     return 200, {"ok": True}
 
 
@@ -423,7 +419,6 @@ def post_restart(server, query, headers, body):
         inbox.restart_task(engine, ref, keep)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    server.daemon.kick.set()
     return 200, {"ok": True}
 
 
@@ -1239,9 +1234,6 @@ def set_queue_status(server, query, headers, ref, event):
         if getattr(error, "reason", None) == "invalid":      # no status for the event: the message names the setting
             return 409, {"error": str(error)}
         raise
-    kick = getattr(server.daemon, "kick", None)
-    if kick is not None:
-        kick.set()
     status, found = get_queue(server, {}, headers, b"")
     server.events.append("queue", {"queue": found})
     return status, found
