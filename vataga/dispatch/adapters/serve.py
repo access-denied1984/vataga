@@ -1189,7 +1189,8 @@ class Core:
             self.log(f"core: the problems of the held providers were not kept: {error}")
 
     def watch_rules_waits(self, now):
-        """Every `core.watch_interval` seconds, per pulled repository: the notices of the long waits for the tracker (`notices.RulesWaits`)."""
+        """Every `core.watch_interval` seconds, per pulled repository: the notices of the long waits for the tracker (`notices.RulesWaits`) and
+        of the waits that say why (`notices.reason_waits`)."""
         if now < self.next_rules_waits:
             return
         self.next_rules_waits = now + self.value("core.watch_interval")
@@ -1207,13 +1208,17 @@ class Core:
             if engine is None:
                 continue
             try:
-                if watch.watch(repository, engine, state, [(reference, ref) for reference, ref in tasks if ref.repository == repository], now) \
-                        and self.door is not None:
+                mine = [(reference, ref) for reference, ref in tasks if ref.repository == repository]
+                changed = watch.watch(repository, engine, state, mine, now)
+                unknown = [ref for reference, ref in mine if self.unreadable(reference)]
+                changed |= notices.reason_waits(repository, state, ((reference, ref, self.entries_of(ref)) for reference, ref in mine), unknown,
+                                                "core", self.value("inbox.answer_wait"), lambda text: self.log(f"core: {text}"))
+                if changed and self.door is not None:
                     self.door.front.inbox_changed = True
             except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next turn
                 pass
             except Exception as error:      # a notice that cannot be written must not stop the queue
-                self.log(f"core: {repository}: the notices of the waits for the tracker were not kept: {error}")
+                self.log(f"core: {repository}: the notices of the waits were not kept: {error}")
 
     def show_problems(self, now):
         """On a hub, take in the problems its runners report; mark the places each open problem has reached (`problems.show_by`), which

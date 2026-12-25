@@ -542,6 +542,26 @@ merge conflict are counted by neither limit. The core counts them with the funct
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
 records `error`, which counts as a failure of the step.
 
+## A wait that says why
+
+A `wait` node with `why` (a text), `why_from` (a fact of a text or a list of texts) or both tells why it holds:
+
+```toml
+[workflows.task.nodes.gate]
+kind = "wait"
+until = "'go' in labels"
+why = "not marked to go"
+why_from = "labels"
+notice = true            # also a notice in the inbox
+next = "stopped"
+```
+
+The journal gets one waiting entry with the text and the reasons, once per change of them, also as the first entry of a task
+never started, and the row of the queue shows them: `waits: gate: not marked to go: red`. With `notice = true` the engine also
+opens one notice in journal 0 of the repository (token `wait:<name of the reference>`, option `seen`). Other reasons close it and
+open another; `seen` puts it away until the reasons change; it closes when the task no longer waits at such a node, is closed
+or stopped.
+
 ## A step that keeps failing
 
 The scheme of the workflow says what a failure does. Each shipped workflow has the interrupt `step fails`, of the phase `first`

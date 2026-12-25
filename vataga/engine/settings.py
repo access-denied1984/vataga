@@ -362,6 +362,7 @@ NODE = Table({
     "approves": Leaf("str", enum=("head", "target")),
     "interruptible": Leaf("bool", description="A `wait` node an interrupt may leave."),
     "join": Table({"of": _words("The id of the `fork` this join collects.")}),
+    "notice": Leaf("bool", description="true: a `wait` node with `why` or `why_from` also opens a notice in the inbox while it holds."),
     "disabled": Leaf("bool", description="true: the node of a lower layer is removed."),
 })
 EDGE = Table({

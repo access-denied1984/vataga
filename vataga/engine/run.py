@@ -3867,6 +3867,39 @@ def tracker_waits(entries):
     return waits_in_force(entries, "tracker_read")
 
 
+def reason_waits(entries):
+    """`{token: (index, entry)}` of the waits that say why they hold (`keep_reason_waits`) and that the journal does not show as left."""
+    found = {}
+    for index, item in enumerate(entries):
+        if item.get("action") == "stop" or "stopping" in item or "ended" in item:
+            found.clear()
+        elif "reasons" in item:
+            found[entries_module.token_of(item)] = (index, item)
+        elif item.get("left") or "step" in item or "asked" in item or "aborted" in item or ("started" in item and item.get("handle")):
+            found.pop(entries_module.token_of(item), None)
+    return found
+
+
+def keep_reason_waits(ctx, decisions):
+    """The waiting entry of each branch that stands at a wait with reasons, once per change of them, and the end of one a branch has left."""
+    if not isinstance(ctx.flow, SchemeFlow):
+        return
+    standing = reason_waits(ctx.journal.read())
+    wanted = {}
+    for decision in decisions:
+        if isinstance(decision, Wait) and (said := ctx.flow.reasons_of(decision.step, ctx.facts)) is not None:
+            text, reasons, notice_too = said
+            wanted[decision.token] = {"waiting": decision.step, "reason": text, "reasons": reasons, **({"inbox": True} if notice_too else {}),
+                                      "source": "engine", **({"token": decision.token} if decision.token else {})}
+    for token, (_, entry) in standing.items():
+        if token not in wanted:
+            ctx.journal.append({"waiting": entry["waiting"], "left": True, "source": "engine", **({"token": token} if token else {})})
+    for token, entry in wanted.items():
+        last = standing.get(token)
+        if last is None or any(last[1].get(key) != entry.get(key) for key in ("waiting", "reason", "reasons", "inbox")):
+            ctx.journal.append(entry)
+
+
 def journal_waiting(ctx, step, note, wait={}):
     """A step held back with a `note` (a wait for a model, a busy lock) is journalled once per change of the note."""
     hide = stand_actions.mask(ctx, ctx.args["role"]) if stand_action(ctx) else lambda value: value
@@ -4440,6 +4473,7 @@ def advance_step(ctx):
         if refused is not None:
             return refused
     decisions = workflow.decisions(facts, entries)
+    keep_reason_waits(ctx, decisions)
     tokens = len(workflow.active_tokens(facts, entries))
     launchable = [d for d in decisions if isinstance(d, Step) and d.token not in busy_tokens]
     if engine.hold:
@@ -4523,6 +4557,9 @@ def idle(ctx, decision, record_only=False):
         return None
     if isinstance(decision, Wait) and ask_stands(ctx.engine.loaded, ctx.engine.repository, workflow, decision.step):
         return pass_owner_yes(ctx, decision.step)
+    if isinstance(decision, Wait) and isinstance(workflow, SchemeFlow) and (said := workflow.reasons_of(decision.step, facts)) is not None:
+        release_branch(ctx)     # the wait is journalled with its reasons (`keep_reason_waits`): no `notice` entry
+        return Outcome(decision, None, said[0])
     if isinstance(decision, Wait) and workflow.waits_on_fact(decision) and not workflow.waiting(decision):      # a holding gate has its row's note instead
         notice(ctx, decision.step)
         release_branch(ctx)

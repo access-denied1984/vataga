@@ -1,4 +1,5 @@
-"""The notices of what holds tasks back, over their journals: a held provider, a long wait for the tracker and a journal that cannot be read.
+"""The notices of what holds tasks back, over their journals: a held provider, a long wait for the tracker, a wait that says why and a journal
+that cannot be read.
 
 The daemon calls them for the tasks it looked at, the core for the tasks of its store.
 """
@@ -8,6 +9,7 @@ from vataga.engine import holds, inbox, problems, refs, run
 from vataga.engine import entries as entries_module
 from vataga.engine.journal import Journal
 from ..application.journals import READABLE, UNREADABLE, notice_changes
+from ..application.wait_notices import ENDED, WAIT, wait_notice_changes
 
 RULES_WAIT = "rules-wait:"            # the token of the notice of a long wait for the tracker: `rules-wait:<journal>:<index of the wait>`
 
@@ -58,6 +60,34 @@ def unreadable_journals(repository, state, unread, source, answer_wait, log) -> 
             log(f"{reference}: its journal cannot be read: {why}")
         for ask in closed:
             notices.append(inbox.closing_step(ask, source, READABLE))
+    return bool(opened or closed)
+
+
+def reason_waits(repository, state, journals, unknown, source, answer_wait, log) -> bool:
+    """One notice in journal 0 of the repository for each task held at a wait that says why and has `notice`, as
+    `wait_notice_changes` says. `journals`: `(reference, ref, entries)` of the tasks that have not ended; `unknown`: the refs of those whose
+    journal cannot be read. Whether one was opened or closed."""
+    standing, told = {}, {}
+    for reference, ref, entries in journals:
+        held = [(index, entry) for index, entry in run.reason_waits(entries).values() if entry.get("inbox")]
+        if held:
+            token = f"{WAIT}{ref.name()}"
+            standing[token] = sorted(index for index, _ in held)
+            told[token] = (reference, [entry for _, entry in sorted(held, key=lambda one: one[0])])
+    kept = {f"{WAIT}{ref.name()}" for ref in unknown}
+    notices = Journal(repository, 0, state)
+    if not any(wait_notice_changes(notices.listed(), standing, kept)):
+        return False
+    with inbox.step_lock(notices, answer_wait):
+        opened, closed = wait_notice_changes(notices.read(), standing, kept)
+        for ask in closed:
+            notices.append(inbox.closing_step(ask, source, ENDED))
+        for token in opened:
+            reference, entries = told[token]
+            reason = "; ".join(entry["reason"] for entry in entries)
+            notices.append({"asked": f"{reference} waits: {', '.join(entry['waiting'] for entry in entries)}", "reason": reason,
+                            "options": [inbox.SEEN], "head": None, "token": token, "waits": standing[token], "source": source})
+            log(f"{reference}: waits: {reason}")
     return bool(opened or closed)
 
 

@@ -1547,6 +1547,10 @@
                     }
                   }
                 },
+                "notice": {
+                  "type": "boolean",
+                  "description": "true: a `wait` node with `why` or `why_from` also opens a notice in the inbox while it holds."
+                },
                 "disabled": {
                   "type": "boolean",
                   "description": "true: the node of a lower layer is removed."
@@ -3524,7 +3528,7 @@
             "notice_lines": {
               "type": "integer",
               "minimum": 1,
-              "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+              "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
             },
             "tests": {
               "type": "string",
@@ -4429,7 +4433,7 @@
               "notice_lines": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+                "description": "The findings the notice `findings not looked into` lists before `\u2026 and <n> more`."
               },
               "tests": {
                 "type": "string",
@@ -4958,6 +4962,10 @@
                             "description": "The id of the `fork` this join collects."
                           }
                         }
+                      },
+                      "notice": {
+                        "type": "boolean",
+                        "description": "true: a `wait` node with `why` or `why_from` also opens a notice in the inbox while it holds."
                       },
                       "disabled": {
                         "type": "boolean",
