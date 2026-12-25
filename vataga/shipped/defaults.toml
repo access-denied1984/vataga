@@ -7600,9 +7600,9 @@ checks_from = "codehost"           # codehost: the code host's checks | command:
 
 # How a failed check is looked at test by test: only with `repositories.<r>.rerun` set.
 [repository_defaults.checks]
-failures_from = '^(?:FAILED|ERROR) (\S+?)(?: - .*)?$'    # one group per line of the whole output: the id of a failed test
+failures_from = '^(?:FAILED|ERROR) (\S+?(?:\[.*?\])?)(?: - .*)?$'    # one group per line of the whole output: the id of a failed test
 failed_count_from = ["(\\d+) failed", "(\\d+) errors?"]      # one group each; every match is summed
-outcome_from = '^(PASSED|FAILED|ERROR) (\S+?)(?: - .*)?$'   # groups outcome and id, per line of a rerun's output; a skipped test has no id
+outcome_from = '^(PASSED|FAILED|ERROR) (\S+?(?:\[.*?\])?)(?: - .*)?$'   # groups outcome and id, per line of a rerun's output; a skipped test has no id
 rerun_max = 20                       # most failed tests run again; more (or 0): the check is `failed` as before
 rerun_timeout = 900                  # seconds a rerun, or the setup of the base before it, may take
 test_place_from = '^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)'    # groups file and name over a test id: the place of the test (`::` in the name is a `.`)

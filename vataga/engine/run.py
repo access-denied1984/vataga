@@ -1559,8 +1559,15 @@ def step_tests_run(ctx, step):
     return Pending(f"command {handle}", started=True)
 
 
+def reported_outcome(test, reported):
+    """The outcome of the test a plan names: an id without brackets stands for every reported test of that name, so it passed when at least one
+    was reported and all of them passed; an id with brackets is itself alone."""
+    found = [outcome for one, outcome in reported.items() if one == test or ("[" not in test and one.startswith(test + "["))]
+    return next((outcome for outcome in found if outcome != checks.PASSED), checks.PASSED) if found else "not reported"
+
+
 def step_tests_recover(ctx, step, started):
-    """The tests a started entry names: going (killed after `checks.rerun_timeout`) or ended: `passed` when each id was reported PASSED."""
+    """The tests a started entry names: going (killed after `checks.rerun_timeout`) or ended: `passed` when each id passed (`reported_outcome`)."""
     begun = [e for e in started if e.get("handle")]
     if not begun:
         return None
@@ -1586,7 +1593,7 @@ def step_tests_recover(ctx, step, started):
     output = runner.output(handle) if ran else found.get("tail") or ""
     reported = checks.outcomes(output, repository_value(ctx, "checks.outcome_from")) if ran else {}
     after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
-    tests = {test: reported.get(test, "not reported") for test in info["tests"]}
+    tests = {test: reported_outcome(test, reported) for test in info["tests"]}
     lines = ctx.loaded.value("daemon.output_tail_lines")
     data = {"plan_step": info["plan_step"], "plan": info["plan"], "commit": info["commit"], "tests": tests,
             "tail": "\n".join(output.splitlines()[-lines:]),
