@@ -24,7 +24,7 @@ other tests: its steps change what is outside of the engine, let time pass and l
 
 - Whoever writes the promise writes its test: the architect in the design, triage for a finding. The worker changes neither:
   `product/`, `tests/contract/` and `tests/bugs/` are rules. The machine's `check` command runs the suite first, on the
-  commit alone: `git archive` puts `vataga/` and these folders into an empty one, so that no other file has a say.
+  commit alone: `vataga/` and these folders are checked out into an empty one, so that no other file has a say.
 - Here a `@target` example has to fail in the assertion of a `Then` step. An error in a step fails the suite.
 - Each example runs once for each engine in `SERVING` of `tests/contract/stand.py`. Another implementation is added there,
   and passes, before a machine can choose it; `test_serving.py` fails when `vataga engine core` starts any other.
