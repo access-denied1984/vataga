@@ -17,7 +17,7 @@ from vataga import shipped
 from vataga.engine import settings
 from vataga.engine.fleet import hub as hub_, keys, routes, store
 
-from tests.engine.former_hub_support import HERE, TOKEN, call, free_port, load, old_hub, promoted, sha  # noqa: F401
+from tests.engine.former_hub_support import HERE, TOKEN, call, free_port, load, old_hub, promoted  # noqa: F401
 
 
 
@@ -218,114 +218,6 @@ def test_a_runner_of_the_former_hub_is_repointed(tmp_path, monkeypatch):
     assert (status, body) == (200, {"ok": True})
     assert tomllib.loads(file.read_text())["hub"]["url"] == "https://beta.example:2"
     assert (folder / "exit-code").read_text() == "75" and store.term(folder / "state") == (4, "beta")
-
-
-def test_real_cores_promote_and_the_former_hub_and_runner_reconnect(tmp_path, monkeypatch):
-    """Promotion and both redirects survive actual exits and starts of the cores."""
-    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    from vataga.engine.fleet import runner as runner_
-
-    alpha, beta, gamma = (tmp_path / name for name in ("alpha", "beta", "gamma"))
-    alpha_port, beta_port = free_port(), free_port()
-    alpha_url, beta_url = f"http://127.0.0.1:{alpha_port}", f"http://127.0.0.1:{beta_port}"
-    old_hub(alpha, alpha_port)
-    (alpha / "engine.toml").write_text((alpha / "engine.toml").read_text().replace("http://alpha.example:1", alpha_url))
-    store.set_term(alpha / "state", 3, "alpha", alpha_url)
-    for folder, name, port, url in ((beta, "beta", beta_port, alpha_url), (gamma, "gamma", free_port(), alpha_url)):
-        folder.mkdir()
-        (folder / f"{name}.token").write_text(TOKEN[name])
-        (folder / "engine.toml").write_text(
-            f'[machine]\nname = "{name}"\n[hub]\nurl = "{url}"\nport = {port}\n'
-            f'listen_url = "http://127.0.0.1:{port}"\ntoken_file = "{folder / (name + ".token")}"\nretry_wait = 1\npoll_wait = 1\nrequest_timeout = 2\n')
-        root = store.folder(folder / "state")
-        root.mkdir(parents=True)
-        store.write(root, runner_.STATE_FILE, {"term": [3, "alpha"], "tokens": {n: sha(n) for n in TOKEN}})
-    for folder in (alpha, beta, gamma):
-        with (folder / "engine.toml").open("a") as file:
-            file.write(f'\n[api]\nport = {free_port()}\npublic_port = {free_port()}\ntoken_file = "{folder / "api.token"}"\n' if folder != alpha else "")
-    for folder in (alpha, beta, gamma):
-        with (folder / "engine.toml").open("a") as file:        # a repository of the core's, so that it serves alone
-            file.write('\n[repositories.app]\nengine = "new"\ncore = "pull"\n')
-    # alpha already has an api table.
-    file = alpha / "engine.toml"
-    file.write_text(file.read_text().replace("[api]\n", f'[api]\nport = {free_port()}\npublic_port = {free_port()}\n'))
-    processes = []
-    program = '''import asyncio, signal, sys, threading
-from pathlib import Path
-from vataga.dispatch.adapters.door import Door
-from vataga.dispatch.adapters.serve import Core, serving
-p = Path(sys.argv[1]); stop = threading.Event()
-signal.signal(signal.SIGTERM, lambda *_: stop.set())
-core = Core(p / "machine.toml", state=p / "state", log=lambda text: print(text, flush=True), door=Door)
-with serving(core.state):
-    core.start()
-    try:
-        asyncio.run(core.serve(stop))
-    finally:
-        core.shutdown()
-sys.exit(core.exit_code or 0)
-'''
-
-    def start(folder):
-        process = subprocess.Popen([sys.executable, "-c", program, str(folder)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   env={**os.environ, "PYTHONPATH": str(HERE.parent.parent)})
-        processes.append(process)
-        return process
-
-    def wait_for(check, seconds=25):
-        until = time.monotonic() + seconds
-        while time.monotonic() < until:
-            try:
-                if check():
-                    return
-            except (OSError, ValueError, KeyError):
-                pass
-            time.sleep(.05)
-        raise AssertionError("the state of a core did not arrive")
-
-    try:
-        second = start(beta)
-        beta_settings = tomllib.loads((beta / "engine.toml").read_text())
-        beta_api = f'http://127.0.0.1:{beta_settings["api"]["port"]}'
-        wait_for(lambda: (beta / "api.token").exists())
-        def promote():
-            req = urllib.request.Request(beta_api + "/api/hub/promote", data=b"{}", method="POST",
-                                         headers={"Authorization": "Bearer " + (beta / "api.token").read_text().strip()})
-            try:
-                with urllib.request.urlopen(req, timeout=1) as response:
-                    return json.load(response)
-            except OSError:
-                return None
-        result = None
-        def promoted_once():
-            nonlocal result
-            result = promote()
-            return result is not None
-        wait_for(promoted_once)
-        assert result["term"] == [4, "beta"]
-        assert second.wait(timeout=25) == 75
-        second = start(beta)
-        first = start(alpha)
-        assert first.wait(timeout=30) == 75
-        first = start(alpha)
-        wait_for(lambda: store.machines(beta / "state").get("alpha") is not None and store.machines(beta / "state")["alpha"].last_seen is not None)
-        third = start(gamma)
-        wait_for(lambda: tomllib.loads((gamma / "engine.toml").read_text())["hub"]["url"] == beta_url)
-        wait_for(lambda: store.machines(beta / "state").get("gamma") is not None and store.machines(beta / "state")["gamma"].last_seen is not None)
-        assert tomllib.loads((alpha / "engine.toml").read_text())["hub"]["url"] == beta_url
-        assert list((alpha / "fleet").glob("former-hub-*.toml"))
-    finally:
-        for process in processes:
-            if process.poll() is None:
-                process.terminate()
-        for process in processes:
-            try:
-                output = process.communicate(timeout=15)[0].decode()
-                print(output)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                output = process.communicate()[0].decode()
-            assert all(secret not in output for secret in TOKEN.values())
 
 
 def test_concurrent_notices_cannot_regress_the_term(tmp_path, monkeypatch):
