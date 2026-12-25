@@ -12,6 +12,11 @@ def rule(table, name, holds="steps > 0", says="the task has no plan", more=""):
     return "\n".join(lines) + "\n"
 
 
+def planned(text):
+    """`text` in settings that name the parser `steps` for every repository."""
+    return f'[{DEFAULTS}.task_filing]\nparser = "steps"\n' + text
+
+
 def names_of(loaded, repository="o/r"):
     return [one.name for one in loaded.filing_contract(repository)]
 
@@ -21,7 +26,7 @@ def test_without_a_contract_nothing_is_asked(home):
 
 
 def test_the_rules_are_those_of_every_layer_in_the_order_of_the_settings(home):
-    home.repository_layer(rule(DEFAULTS, "z plan") + rule(DEFAULTS, "a small plan", "steps <= 4", "{steps} steps") + rule(OWN, "one.size", "size != ''", "no size"))
+    home.repository_layer(planned(rule(DEFAULTS, "z plan") + rule(DEFAULTS, "a small plan", "steps <= 4", "{steps} steps") + rule(OWN, "one.size", "size != ''", "no size")))
     home.machine_layer(f'[{OWN}.task_filing.contract."z plan"]\nsays = "file a plan"\n')
     loaded = home.load()
     assert loaded.filing_contract("o/r") == (
@@ -30,7 +35,7 @@ def test_the_rules_are_those_of_every_layer_in_the_order_of_the_settings(home):
 
 
 def test_a_disabled_rule_is_not_asked(home):
-    home.repository_layer(rule(DEFAULTS, "a plan") + rule(DEFAULTS, "a size", "size != ''") + f'[{OWN}.task_filing.contract."a plan"]\ndisabled = true\n')
+    home.repository_layer(planned(rule(DEFAULTS, "a plan") + rule(DEFAULTS, "a size", "size != ''") + f'[{OWN}.task_filing.contract."a plan"]\ndisabled = true\n'))
     loaded = home.load()
     assert names_of(loaded) == ["a size"]
     assert names_of(loaded, "o/other") == ["a plan", "a size"]
@@ -43,7 +48,7 @@ def test_a_higher_layer_drops_a_rule_of_a_lower_file(home):
 
 
 def test_a_rule_may_read_the_labels(home):
-    home.repository_layer(rule(OWN, "no draft", "!('draft' in labels)", "{labels}"))
+    home.repository_layer(planned(rule(OWN, "no draft", "!('draft' in labels)", "{labels}")))
     assert names_of(home.load()) == ["no draft"]
 
 
@@ -62,7 +67,7 @@ def test_a_rule_may_read_the_labels(home):
     ({"says": ""}, "has no says"),
 ])
 def test_a_rule_that_cannot_be_answered_is_refused(home, table, fields, problem):
-    home.repository_layer(rule(table, "a plan", **fields))
+    home.repository_layer(planned(rule(table, "a plan", **fields)))
     with pytest.raises(settings.SettingsError, match=problem):
         home.load()
 

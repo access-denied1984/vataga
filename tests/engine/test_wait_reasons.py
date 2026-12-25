@@ -99,7 +99,7 @@ def test_the_same_reasons_after_the_task_left_the_wait_are_told_again(tmp_path):
     scene = held(tmp_path, notice=True)
     application.answer_option(scene, inbox(scene)[0]["qid"], "seen", None)
     reasons = journal(scene)
-    Journal(REPOSITORY, "13", scene.folder / "state").append({"waiting": "gate", "left": True, "source": "engine"})
+    Journal(REPOSITORY, "13", scene.folder / "state").append({"waiting": "gate", "gone": True, "source": "engine"})
     Journal(REPOSITORY, "13", scene.folder / "state").append(next(e for e in reasons if "reasons" in e))
     scene.daemon.tick()
     assert len(inbox(scene)) == 1
@@ -122,7 +122,7 @@ def test_the_notice_closes_when_the_task_is_closed(tmp_path):
 @pytest.mark.parametrize("after, left", [
     ([], True),
     ([{"notice": "gate"}], True),
-    ([{"waiting": "gate", "left": True, "source": "engine"}], False),
+    ([{"waiting": "gate", "gone": True, "source": "engine"}], False),
     ([{"waiting": "worker", "waiting_for": "pool", "reason": "no model"}], True),
     ([{"started": "worker", "handle": "h"}], False),
     ([{"step": "worker", "result": "done"}], False),
@@ -160,3 +160,12 @@ def test_why_from_names_a_text_fact(tmp_path, table, problem):
 def test_only_a_wait_has_a_notice(tmp_path):
     with pytest.raises(settings.SettingsError, match="only a wait"):
         serve(tmp_path, extra=f'[workflows.task.nodes.worker]\nnotice = true\n')
+
+
+def test_the_end_of_a_wait_is_no_line_of_the_history_a_role_is_told(tmp_path):
+    scene = held(tmp_path, notice=False)
+    scene.world.task_labels[13] = ("go",)
+    step(scene)
+    entries = journal(scene)
+    assert any(e.get("gone") for e in entries)
+    assert not any(run.kept_line(e) for e in entries if "waiting" in e)

@@ -600,8 +600,19 @@ works_on = "task"                            # the registry entry its references
 starts_from = "tracker queue"                # where its references come from: a source that yields what it works on
 base_from = "remote"                         # where the target branch is read from: remote (<remote>/<target>) | local (the local branch)
 fetch = true                                 # false: the workflow runs no `git fetch`
-start = "taking"
+start = "filing contract"
 on_end = "cleanup"
+
+# A task is not started until it keeps the repository's filing contract (`task_filing.contract`). The wait takes no slot, no branch and
+# no status; the queue shows what is missing, and with `notice` the inbox does too.
+[workflows."task".nodes."filing contract"]
+kind = "wait"
+until = "filing_kept"
+why = "not started until it keeps the filing contract"
+why_from = "filing_problems"
+interruptible = true
+notice = true
+next = "taking"
 
 # A task taken again while its PR is open goes back to the status for review, any other one is taken. `optional`: a repository
 # whose `statuses` do not map the event keeps the status it has.
@@ -1954,8 +1965,19 @@ starts_from = "tracker queue"
 base_from = "local"
 fetch = false
 checks_from = "command"
-start = "take task"
+start = "filing contract"
 on_end = "cleanup"
+
+# A task is not started until it keeps the repository's filing contract (`task_filing.contract`). The wait takes no slot, no branch and
+# no status; the queue shows what is missing, and with `notice` the inbox does too.
+[workflows."task local".nodes."filing contract"]
+kind = "wait"
+until = "filing_kept"
+why = "not started until it keeps the filing contract"
+why_from = "filing_problems"
+interruptible = true
+notice = true
+next = "take task"
 
 [workflows."task local".nodes."take task"]
 kind = "action"
@@ -7732,7 +7754,7 @@ confirm = "owner"                 # owner: the owner confirms the cards a role p
 size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
 [repository_defaults.task_filing]
-parser = "steps"                  # what reads a task: steps (the plan is the section `## Steps`) | "" (no plan, no fields) | an entry point of the group `vataga.plan.parsers`
+parser = ""                       # what reads a task: steps (the plan is the section `## Steps`) | "" (no plan, no fields) | an entry point of the group `vataga.plan.parsers`
 
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`

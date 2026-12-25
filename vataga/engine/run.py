@@ -3875,7 +3875,7 @@ def reason_waits(entries):
             found.clear()
         elif "reasons" in item:
             found[entries_module.token_of(item)] = (index, item)
-        elif item.get("left") or "step" in item or "asked" in item or "aborted" in item or ("started" in item and item.get("handle")):
+        elif item.get("gone") or "step" in item or "asked" in item or "aborted" in item or ("started" in item and item.get("handle")):
             found.pop(entries_module.token_of(item), None)
     return found
 
@@ -3893,7 +3893,7 @@ def keep_reason_waits(ctx, decisions):
                                       "source": "engine", **({"token": decision.token} if decision.token else {})}
     for token, (_, entry) in standing.items():
         if token not in wanted:
-            ctx.journal.append({"waiting": entry["waiting"], "left": True, "source": "engine", **({"token": token} if token else {})})
+            ctx.journal.append({"waiting": entry["waiting"], "gone": True, "source": "engine", **({"token": token} if token else {})})
     for token, entry in wanted.items():
         last = standing.get(token)
         if last is None or any(last[1].get(key) != entry.get(key) for key in ("waiting", "reason", "reasons", "inbox")):

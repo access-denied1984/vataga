@@ -775,7 +775,8 @@ A `push` and a `post review` wait only in a workflow that has their ask. `merge_
 
 ## `task_filing.parser`: what reads a task
 
-`repositories.<r>.task_filing.parser` (also `repository_defaults.task_filing.parser`, shipped `"steps"`) names the task parser of a repository.
+`repositories.<r>.task_filing.parser` (also `repository_defaults.task_filing.parser`, shipped `""`) names the task parser of a repository.
+A repository whose tasks carry a plan names `steps`.
 Everything that reads a plan asks it: the facts, the step a run is given, `step tests`, the body without its plan and the sizes the hub counts
 with. Why a plan cannot be read is said by the parser.
 
@@ -826,6 +827,11 @@ says = "the plan has {steps} steps, and a task has at most 4"
 Both read the fields of the repository's parser (`task_filing.parser`) and `labels` (the task's labels, a `list<string>`). The settings are
 refused when the repository names no parser, when `holds` or `says` reads any other name, when a rule lacks one of the two, or when `holds` is
 no condition or `says` no template.
+
+The shipped workflows `task` and `task local` begin with the wait `filing contract` (`until = "filing_kept"`, interruptible,
+`notice = true`): a task that breaks a rule is not started, takes no slot, branch or status, and starts by itself once it is mended.
+The facts are `filing_kept` and `filing_problems` (the `says` of each broken rule, in the order of the settings). `notice = false`
+on that node tells it in the queue alone.
 
 ## `cards`: how the cards a role proposes are filed
 

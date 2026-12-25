@@ -478,7 +478,7 @@ REF1 = Ref(REPOSITORY, "task", "1", "")
 def no_skills_machine():
     """A machine file whose engine.toml turns the skill set off: these tests do not depend on what this machine has installed."""
     folder = Path(tempfile.mkdtemp(prefix="engine-test-"))
-    (folder / "engine.toml").write_text('[skills]\nadapter = "none"\n')
+    (folder / "engine.toml").write_text('[skills]\nadapter = "none"\n[repository_defaults.task_filing]\nparser = "steps"\n')
     return folder / "machine.toml"
 
 
