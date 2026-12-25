@@ -3,8 +3,10 @@ import pytest
 
 from vataga.engine import plan_steps, run, settings
 from vataga.engine.fleet.hub import Hub
+from vataga.engine.works_on import WORKS_ON
 from vataga.plan.adapters import StepsParser
-from vataga.plan.domain import Filed, Plan, Step
+from vataga.plan.domain import Filed, Plan, Progress, Step
+from tests.engine import test_works_on as works
 from tests.engine.test_settings import home  # noqa: F401  (fixture)
 from tests.engine.test_task_facts_choice import sized_ctx
 
@@ -41,6 +43,14 @@ def test_step_tests_checks_the_step_of_the_parser(boxes, home, tmp_path):
     ctx.round = [{"step": "worker", "result": "step", "role": "worker", "data": {"plan": "boxes", "plan_step": 1}}]
     plan, current = run.step_to_check(ctx)
     assert plan.key == "boxes" and current.goal == "First"
+
+
+def test_a_run_given_a_step_reads_the_body_as_the_parser_leaves_it(boxes, tmp_path):
+    _, _, engine = works.base.build(tmp_path, works.SCRIPT)
+    ctx = run.Ctx(engine, works.TASK, works.base.journal(tmp_path), [], WORKS_ON["task"].facts(engine, works.TASK, []))
+    step = Step(1, "First", (), ("t.py::a",), "s")
+    prompt = run.role_prompt(ctx, "worker", "/f", given=(Plan((step,), "boxes"), Progress((), step)))
+    assert "without boxes" in prompt and "the body" not in prompt
 
 
 def test_why_a_plan_cannot_be_read_is_what_the_parser_says(boxes, home, tmp_path):
