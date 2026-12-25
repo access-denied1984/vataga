@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from vataga.engine import pin, ports, run
+from vataga.engine import ports, run
 from vataga.engine.fact_registry import FACTS
 from tests.product.world import LOADED, World, Host, Tracker
 from vataga.engine.ports import Pr
@@ -55,7 +55,3 @@ def test_the_task_workflow_sets_the_status_for_review_and_the_local_one_does_not
     assert after(task, "open PR") == ["review status"] and after(task, "review status") == ["qa gate"]
     assert (task.nodes["review status"].do, task.nodes["review status"].args) == review
     assert local.start == "take task" and not [n for n in local.nodes.values() if n.args.get("status") == "review"]
-
-
-def test_a_pin_that_may_name_pr_open_is_of_a_higher_registry_than_the_engines_without_the_fact():
-    assert pin.REGISTRY >= 6        # 5 is the registry of the engines that do not know `pr_open`

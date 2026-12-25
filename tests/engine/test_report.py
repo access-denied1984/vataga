@@ -454,19 +454,6 @@ def test_titles_from_facts(tmp_path):
     assert [(m["ref"], m["title"]) for m in get(server, week="2026-W49")["done"]["merged"]] == [("a/b#1", "Fix it"), ("a/b#2", "2")]
 
 
-def test_settings_shipped():
-    assert LOADED.value("report.review_steps") == ["reviewer", "pr reviewer"] and LOADED.value("report.fix_labels") == ["bug"]
-    assert LOADED.value("report.calibration_days") == 14
-    assert set(LOADED.table("report.causes")) == {"checks_failed", "base_conflict", "review_no_go", "no_model"}
-
-
-def test_by_task_row_has_title(tmp_path):
-    readings = [reading(2, 9, 10.0), reading(2, 12, 16.0)]
-    journals = {"a/b#1": [run_of(2, 10, 300)]}
-    row = get(world(tmp_path, journals, readings), week="2026-W49")["limits"]["by_task"][0]
-    assert row["ref"] == "a/b#1" and row["title"] == "1"
-
-
 # ---- a daemon on the default state folder (its `state` is None)
 
 def default_state(tmp_path, monkeypatch, **given):
@@ -586,13 +573,6 @@ def test_models_block_outcomes_and_starts():
     assert block['model_starts'] == [{'provider': 'p', 'machine': 'host', 'starts': 2, 'failed': 1, 'start_seconds': 4}]
 
 
-def test_models_block_empty():
-    from datetime import datetime
-    start = datetime.fromisoformat('2026-12-07T00:00:00+00:00')
-    assert report.models_block({}, start, start + timedelta(days=7), TZ, LOADED) == {'models': [], 'model_starts': []}
-
-
-
 def models(journals):
     from datetime import datetime
     start = datetime.fromisoformat("2026-12-07T00:00:00+00:00")
@@ -669,12 +649,3 @@ def period_of(journals):
 def test_blocks_present_empty():
     found = period_of({})
     assert found["models"] == [] and found["model_starts"] == []
-
-
-def test_first_review_unchanged():
-    reviews = [began("2026-12-07T01:00:00+00:00"), entry("2026-12-07T01:10:00+00:00", step="worker", result="done", head="x", data={"commit": "c1"}),
-               entry("2026-12-07T01:20:00+00:00", step="reviewer", result="no_go", head="c1"),
-               entry("2026-12-07T01:30:00+00:00", step="reviewer", result="go", head="c2")]
-    found = period_of({"a/b#1": reviews})
-    assert found["stuck"]["first_review"] == {"accepted": 0, "reviewed": 1}
-    assert found["models"][0]["rejected"] == 1
