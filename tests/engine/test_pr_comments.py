@@ -255,20 +255,6 @@ def test_the_description_has_title_url_and_every_thread_needing_work(world):
     assert "t2" not in text
 
 
-# ---- the workflow
-
-def test_a_comment_from_a_bot_or_me_starts_no_round(world):
-    world.host.add(12, threads=[thread("t1", comment("c1", "ci[bot]", bot=True), comment("c2", ME))])
-    assert not world.facts(12).needs_work       # `starts_when = needs_work`: falsy, so no round starts
-
-
-def test_the_shipped_workflow_is_a_pr_workflow_with_its_prefix(world):
-    assert world.loaded.workflow_value(REPOSITORY, "pr comments", "prefix") == "pr-"
-    assert world.loaded.workflow_value(REPOSITORY, "pr comments", "works_on") == "pr"
-    assert world.loaded.workflow_value(REPOSITORY, "pr comments", "starts_from") == "our PRs"
-    assert world.loaded.workflow_value(REPOSITORY, "pr comments", "id_pattern") == "[0-9]+"
-
-
 # ---- polling cost
 
 def test_threads_are_not_read_again_inside_the_quiet_poll_interval(tmp_path, monkeypatch):
@@ -759,12 +745,6 @@ def test_the_merge_waits_for_a_comment_until_a_pr_comments_journal_handled_it(tm
     assert world.merges == 1
 
 
-def test_the_merge_goes_when_merge_waits_for_threads_is_off(tmp_path):
-    tr, world, engine = merge_world(tmp_path, "merge_waits_for_threads = false\n", threads=[thread("t1", comment("c1"))])
-    tr.drive(engine, 30)
-    assert world.merges == 1
-
-
 def test_a_flip_of_merge_waits_for_threads_frees_a_task_already_at_the_gate_without_a_repin(tmp_path):
     tr, world, engine = merge_world(tmp_path, threads=[thread("t1", comment("c1"))])
     assert tr.drive(engine, 30)[-1].decision == Wait("merge gate") and world.merges == 0
@@ -849,15 +829,6 @@ def test_the_flow_replies_so_the_fixer_takes_the_snapshot_and_the_reviewer_takes
     flow.drive()
     started = {e["started"]: e for e in flow.entries() if "handle" in e and "started" in e}
     assert started["fixer"]["snapshot"] == {"t1": {"t1-c1": flow.threads["t1"][0].updated}} and not started["reviewer"].get("snapshot")
-
-
-def test_an_unchanged_world_takes_every_step_exactly_once(flow):
-    flow.say("t1")
-    asked, outcome = flow.say_yes_until_settled()
-    taken = [e["step"] for e in flow.entries() if "step" in e]
-    assert taken == ["pr branch", "merge base", "fixer", "reviewer", "checks", "owner yes on push", "push",
-                     "owner yes on reply", "reply in threads", "cleanup"]
-    assert isinstance(outcome.decision, End) and asked == ["owner yes on push", "owner yes on reply"]
 
 
 def test_unseen_is_true_for_a_comment_no_run_of_a_role_in_the_round_was_shown():

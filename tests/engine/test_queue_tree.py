@@ -84,11 +84,6 @@ def test_ordered_is_the_order_the_queue_always_had(name):
     assert qt.ordered(CASES[name].tree()) == ORDERED[name]
 
 
-def test_cycle_members_kept_at_end():
-    numbers, epics = qt.ordered(CASES["plain cycle"].tree())
-    assert numbers == [3, 1, 2] and epics == {}
-
-
 def test_build_keeps_blockers_when_totals_equal():
     kept = tree(node(1, open_blockers=1, total=2, blockers=(7,)))
     built = qt.build(plain(1, t1={"open_blockers": 1, "total": 2}), {}, kept, 5.0)

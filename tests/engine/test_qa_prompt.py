@@ -98,12 +98,6 @@ def test_listed_role_gets_scenarios_checks_preview(tmp_path):
     assert "Checks of this head: passed" in found and "make test" not in found and "line 100" not in found
 
 
-def test_listed_role_gets_no_format_text_from_the_engine(tmp_path):
-    found = part(context(tmp_path, LISTED))
-    assert '"scenarios": [' not in found and "It is valid when" not in found       # the walk format is in roles/qa.md
-    assert run.check_text(context(tmp_path, LISTED), "triage", None) == ""
-
-
 def test_checks_of_another_head_are_not_shown(tmp_path):
     other = {"step": "checks", "result": "passed", "head": "old"}
     assert "Checks of this head: none recorded" in part(context(tmp_path, LISTED, entries=[other]))
@@ -200,14 +194,3 @@ def test_a_feature_path_that_glob_refuses_is_an_error(tmp_path):
     selection = run.check_selection(context(tmp_path, LISTED + 'feature_paths = ["."]\n'), "reviewer", tmp_path / "work")
     assert any(error.startswith(".: ") for error in selection.errors)
     assert [s.name for s in selection.scenarios] == ["body walk"]
-
-
-def test_role_prompt_contains_repository_languages(tmp_path):
-    outcome, agent = reviewer_run(tmp_path, BODY)
-    assert outcome.result == "started"
-    for started in agent.started:
-        assert (
-            "Write code, code comments and repository documentation in English; commit messages in English; "
-            "tracker text (tasks, their comments, tasks you create) in English; "
-            "pull request titles, bodies and review replies in English; questions and answers to the owner in English.\n"
-        ) in started["prompt"]

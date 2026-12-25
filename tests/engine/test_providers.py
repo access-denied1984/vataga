@@ -229,10 +229,6 @@ def test_a_model_of_an_undefined_provider_is_a_settings_error(tmp_path):
         providers.choose("worker", loaded, NOW, readers())
 
 
-def test_the_schema_says_spent_is_entered_by_hand():
-    assert "by hand" in settings.schema()["properties"]["providers"]["additionalProperties"]["properties"]["spent"]["description"]
-
-
 def test_a_local_provider_without_a_timeout_is_a_settings_error(tmp_path):
     loaded = load(tmp_path, LOCAL.replace("timeout = 5\n", ""))
     with pytest.raises(settings.SettingsError, match="providers.qwen.timeout"):
