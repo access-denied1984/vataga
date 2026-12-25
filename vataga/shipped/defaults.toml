@@ -1538,6 +1538,13 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
+# Another part was merged since the rules were checked: they are asked again.
+[workflows."task".edges."merge: still off"]
+from = "merge"
+to = "rules"
+when = "result == 'still off'"
+order = 1
+
 [workflows."task".edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -2617,6 +2624,13 @@ order = 1
 from = "task status: done"
 to = "done"
 when = "passed() && in_epic_branch"
+order = 1
+
+# Another part was merged since the rules were checked: they are asked again.
+[workflows."task local".edges."merge locally: still off"]
+from = "merge locally"
+to = "rules"
+when = "result == 'still off'"
 order = 1
 
 [workflows."task local".edges."merge locally: behind"]
@@ -3852,6 +3866,13 @@ order = 1
 from = "open PR start"
 to = "open PR gate"
 
+# Every result of a merge is routed; an epic asks for no other part, so its merge gives none.
+[workflows.epic.edges."merge: still off"]
+from = "merge"
+to = "rules"
+when = "result == 'still off'"
+order = 1
+
 [workflows.epic.edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -4903,6 +4924,13 @@ order = 1
 [workflows."epic local".edges."epic start: branch"]
 from = "epic start"
 to = "epic branch"
+
+# Every result of a merge is routed; an epic asks for no other part, so its merge gives none.
+[workflows."epic local".edges."merge locally: still off"]
+from = "merge locally"
+to = "rules"
+when = "result == 'still off'"
+order = 1
 
 [workflows."epic local".edges."merge locally: behind"]
 from = "merge locally"

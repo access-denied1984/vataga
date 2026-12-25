@@ -16,7 +16,7 @@ Feature: A task is done when its examples are on
       When the engine works for 20 minutes
       Then the work of task 1 is delivered
 
-    @target @task-1526
+    @task-1526
     Scenario: The last part of a split task answers for the examples of the whole
       Given task 1 was split into tasks 2 and 3, and has an example that is not built yet
       And task 3 is done
