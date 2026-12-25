@@ -137,7 +137,8 @@ class Route:
         self.target, self.branch = chosen if chosen else ("", "")
 
     def _entries(self, number):
-        return Journal(self.engine.repository, f"{self.ref.prefix}{number}", self.engine.state).read()
+        journal = Journal(self.engine.repository, f"{self.ref.prefix}{number}", self.engine.state)
+        return [] if journal.unreadable() else journal.read()       # not known to be delivered: what waits for it goes on waiting
 
     def member(self, number):
         return number in self.members
@@ -225,7 +226,10 @@ def members_in(engine, branch, head, local):
             continue
         if engine.loaded.workflow_value(repository, ref.workflow, "works_on") != "task":
             continue
-        for entry in Journal(repository, name, engine.state).read():
+        journal = Journal(repository, name, engine.state)
+        if journal.unreadable():        # not known to be in the branch
+            continue
+        for entry in journal.read():
             data = entry.get("data") or {}
             if delivering(flow, entry) and data.get("target") == branch and data.get("merged") and engine.git.contains(data["merged"], head, False):
                 found.append(int(ref.id))

@@ -449,7 +449,10 @@ def running_refs(loaded, state, engines):
             ref = refs.of_name(loaded, repository, name)
         except ValueError:
             continue
-        entries = Journal(repository, name, state).read()
+        journal = Journal(repository, name, state)
+        if journal.unreadable():
+            continue
+        entries = journal.read()
         live = entries[last_ended(entries) + 1:]
         if run.runs_something(engine, ref) and run.running_handles(live) and not run.stopping_of(entries):
             found.append(ref)

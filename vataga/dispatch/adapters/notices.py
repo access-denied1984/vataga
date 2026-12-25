@@ -1,4 +1,4 @@
-"""The notices of what holds tasks back, over their journals: a held provider and a long wait for the tracker.
+"""The notices of what holds tasks back, over their journals: a held provider, a long wait for the tracker and a journal that cannot be read.
 
 The daemon calls them for the tasks it looked at, the core for the tasks of its store.
 """
@@ -7,6 +7,7 @@ from datetime import datetime
 from vataga.engine import holds, inbox, problems, refs, run
 from vataga.engine import entries as entries_module
 from vataga.engine.journal import Journal
+from ..application.journals import READABLE, UNREADABLE, notice_changes
 
 RULES_WAIT = "rules-wait:"            # the token of the notice of a long wait for the tracker: `rules-wait:<journal>:<index of the wait>`
 
@@ -41,6 +42,25 @@ def machine(repository, state, causes, source, log) -> bool:
     return changed
 
 
+def unreadable_journals(repository, state, unread, source, answer_wait, log) -> bool:
+    """One notice in journal 0 of the repository for each task whose journal cannot be read (`unread`: `{journal: (reference, path, why)}`),
+    as `notice_changes` says; whether one was opened or closed."""
+    found = {f"{UNREADABLE}{name}": one for name, one in unread.items()}
+    notices = Journal(repository, 0, state)
+    if not any(notice_changes(notices.listed(), unread)):
+        return False
+    with inbox.step_lock(notices, answer_wait):
+        opened, closed = notice_changes(notices.read(), unread)
+        for token in opened:
+            reference, path, why = found[token]
+            notices.append({"asked": f"{reference}: its journal cannot be read: {path}", "options": [inbox.SEEN], "head": None,
+                            "reason": f"{why}. Nothing is started for {reference} until the file can be read", "token": token, "source": source})
+            log(f"{reference}: its journal cannot be read: {why}")
+        for ask in closed:
+            notices.append(inbox.closing_step(ask, source, READABLE))
+    return bool(opened or closed)
+
+
 def waits_for_held(engine, state, journals) -> tuple[list, dict]:
     """`(waits, held)` of the tasks `journals` yields, `(reference, entries)`: the models each waits for and those of them that are held."""
     waits, held = [], {}
@@ -67,10 +87,11 @@ class RulesWaits:
     its own journal says the wait is over.
 
     `waits(engine, reference, ref)`: the waits for the tracker in force; `over(reference)`: whether the task has ended or is not this
-    machine's."""
+    machine's; `unknown(reference)`: whether its waits cannot be read now, so that a notice stays as it is."""
 
-    def __init__(self, waits, over, source, answer_wait, log):
+    def __init__(self, waits, over, source, answer_wait, log, unknown=lambda reference: False):
         self.waits, self.over, self.source, self.answer_wait, self.log = waits, over, source, answer_wait, log
+        self.unknown = unknown
 
     def watch(self, repository, engine, state, tasks, now) -> bool:
         """`tasks`: `(reference, ref)` of the tasks of the repository that have not ended; whether a notice was opened or closed."""
@@ -109,4 +130,6 @@ class RulesWaits:
             return False
         if self.over(ref.text()):
             return False
+        if self.unknown(ref.text()):
+            return True
         return any(found == int(index) for found, _ in self.waits(engine, ref.text(), ref))
