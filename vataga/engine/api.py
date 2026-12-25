@@ -160,7 +160,7 @@ def with_holds(daemon_, rows, pulled=None, facts=None):
     """`rows` with the core's hold of each task (`rows.hold`); a queued or newly restarted row the core read as blocked is replaced by a waiting row whose step is that blocked reason."""
     waits = {reference: row.hold for reference, row in (pulled or {}).items() if row.hold}
     from .ports import blocked_reason
-    from . import rounds, run
+    from . import daemon, rounds, run
     found = []
     for row in rows:
         ref, held = None, ()
@@ -170,6 +170,8 @@ def with_holds(daemon_, rows, pulled=None, facts=None):
                 repository = row.reference.rpartition("#")[0]
                 ref, held = refs.parse(daemon_.engine(repository).loaded, row.reference), entry.facts.blocked
         restarted = False
+        if row.step == daemon.UNREADABLE_STEP:
+            held = ()       # its journal says what stops it, and nothing is read from it
         if held and row.kind == "now" and row.state == "waiting":
             engine = daemon_.engine(ref.repository)
             entries = daemon_.journal(engine, ref).read()
@@ -196,6 +198,10 @@ def get_task(server, query, headers, body):
     except ValueError as error:
         return 400, {"error": str(error)}
     found, lease, source = journals_of(server, ref.text())
+    selected = daemon.fleet_roots.journal_of(source) if source is not None else inbox.journal_of(engine, ref)
+    if why := selected.unreadable():
+        return 500, {"error": why}
+    found = [one for one in found if not daemon.fleet_roots.journal_of(one).unreadable()]
     if source is not None and source.machine:
         replica = daemon.fleet_roots.journal_of(source)
         entries = replica.read()
@@ -226,7 +232,7 @@ def journals_of(server, reference):
     state = server.daemon.state if server.daemon.state is not None else journal.state_root()
     found = [one for one in daemon.fleet_roots.physical(state) if one.reference == reference]
     lease = leasing.holder(state, server.loaded, reference)
-    return found, lease, daemon.fleet_roots.selected(state, reference, found, lease, settings.machine_name(server.loaded))
+    return found, lease, daemon.fleet_roots.listed_from(state, reference, found, lease, settings.machine_name(server.loaded))
 
 
 def replica_facts(server, engine, ref, entries, replica):
@@ -550,7 +556,7 @@ def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, 
     (`{reference: store.Entry}`), never asked of the code host. `epics` and `tasks`: the store's snapshots and listed tasks."""
     tz = datetime.now().astimezone().tzinfo
     by_ref = {f"{one.reference}~{one.machine}" if one.machine else one.reference: fleet_roots.journal_of(one).read()
-              for one in fleet_roots.physical(state)}
+              for one in fleet_roots.physical(state) if not fleet_roots.journal_of(one).unreadable()}
 
     def entry_of(reference):
         return facts.get(reference)

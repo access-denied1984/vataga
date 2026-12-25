@@ -1,5 +1,5 @@
 """The rules a task may not change: which paths are the rules, how a `.feature` file is read into examples, and the problems
-a head makes by changing them. Pure: the git reads and the tracker reads are `run.run_rules`'s.
+a head makes by changing them or by leaving its own examples off. Pure: the git reads and the tracker reads are `run.run_rules`'s.
 
 A task's head may only turn an example on: take the target tag out of the tags of an example that carries a tag of the task (or of the task
 it is a part of). Everything else in the files of the rules is a problem.
@@ -203,6 +203,22 @@ def problems(own, target_tag, before, after):
             found.append(f"{path}: changed")
         else:
             found += feature_problems(path, old, new, own, target_tag)
+    return found
+
+
+def still_off(own, target_tag, files):
+    """The examples of the feature files `{path: text or None}` that carry a tag of `own` and the target tag, one problem each. A file the reader
+    refuses names none: a head that broke it is told so by `problems`."""
+    found = []
+    for path, text in sorted(files.items()):
+        if text is None:
+            continue
+        try:
+            examples = parse(text)[0]
+        except Unparsed:
+            continue
+        found += [f"{path}:{example.line}: this example of the task is still off"
+                  for example in examples.values() if target_tag in example.tags and own & example.tags]
     return found
 
 

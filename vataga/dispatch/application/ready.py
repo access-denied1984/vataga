@@ -95,7 +95,7 @@ def hang(store, lease: Lease, node: str, now: float) -> None:
 def release(store, repository: str) -> None:
     """The repository is taken back by the daemon: its leases, its ready tasks and its references leave the store."""
     with store.transaction() as tx:
-        for table in ("leases", "ready", "refs", "hung"):
+        for table in ("leases", "ready", "held", "refs", "hung"):
             tx.db.execute(f"DELETE FROM {table} WHERE reference LIKE ? ESCAPE '\\'", (repository.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#%",))
 
 

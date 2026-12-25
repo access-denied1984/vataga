@@ -753,6 +753,37 @@ of `push`, `push target`, `post review`, `reply in threads`, `resolve threads`, 
 
 A `push` and a `post review` wait only in a workflow that has their ask. `merge_without_owner` and `cards.confirm` are settings of their own.
 
+## `task_filing.parser`: what reads a task
+
+`repositories.<r>.task_filing.parser` (also `repository_defaults.task_filing.parser`, shipped `"steps"`) names the task parser of a repository.
+Everything that reads a plan asks it: the facts, the step a run is given, `step tests`, the body without its plan and the sizes the hub counts
+with. Why a plan cannot be read is said by the parser.
+
+- `steps`: the plan is the section `## Steps` of the task's text. Its fields are `steps` (the items listed, also when one cannot be read),
+  `size` (that of the task's one size label, else `""`) and `unread` (why the plan cannot be read, else `""`).
+- `""`: no plan and no fields, so a task is worked whole. A run's size is still that of the task's size label.
+- any other name: an entry point of the group `vataga.plan.parsers`.
+
+A name that no package or more than one registers, or whose parser cannot be loaded or made, is refused with the settings:
+`no parser '<name>'`.
+
+### A parser of a package
+
+A package adds a parser without a change of the engine:
+
+```toml
+[project.entry-points."vataga.plan.parsers"]
+checklist = "my_package.parser:Checklist"
+```
+
+The entry point names a class (or a function) that is called with no arguments and returns a `TaskParser` (`vataga/plan/domain/parser.py`):
+`fields` (`{name: type}`), `read(body, labels, size_labels)` returning a `Filed` (the plan or None, one value for each field, the problems) and
+`without_plan(body)`. `read` does no I/O and raises no error. A plan's `key` changes when its text does: the passed step tests are recorded
+under it.
+
+Install the package on every machine that loads these settings (the hub and each machine of the fleet), into the Python vataga runs on:
+a machine without it refuses the settings.
+
 ## `cards`: how the cards a role proposes are filed
 
 `repositories.<r>.cards` (also a table of `repository_defaults`):
@@ -837,13 +868,17 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
   workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
 - `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
+- `tests` (shipped `tests/bugs/`): the folder a new test of a bug is written in; the action `prove tests` runs it there on the target and it has to fail.
+  The load of the settings warns of a repository that runs such a workflow and names no `rerun`: nothing can run the test there.
+  That the test passes is seen by the `check` command alone, so the load also warns of a repository that runs the workflow `finding` and
+  whose `check` does not name this folder.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
 `finding` does not run it; one workflow takes the findings of one source, so a copy with
 `starts_from = "file"` or `"tracker label"` takes those) runs a finding through the role `orchestrator`, which answers `investigate` (with `outcome`
 and `reason`), `drop` (with `reason`: a duplicate of an open task or a known limit, or no defect) or `escalate`. `investigate` runs the role `triage`:
-`confirmed` files the tasks of its `tasks` by `add tasks` as the outcome says and closes the finding with a link, `disproved` closes it with its reason,
+`confirmed` goes to the action `prove tests` (the `test` of each task has to fail on the target: `unproven` runs `triage` again within its rounds, told why, and `not run` asks the owner); `add tasks` files the proven tasks as the outcome says, their text ending with the section `## Test`, and the finding is closed with a link; `disproved` closes it with its reason,
 `escalate` asks the owner. With `cards.confirm = "owner"` the tasks to be filed wait for the owner's yes first (`owner yes on tasks`: one line `- <title>` per task; `no` ends the finding); with `none` they are filed at once, the finding ends, and the owner gets the notice `filed`: a row of the inbox, one for each finding, that closes when it was sent to the phone (in the digest, or by itself) or by `seen`. A place the owner chose (`owner decides place`) is not asked twice and gets no notice; the steps that count as asked are `args.unless_asked` of the `close finding` node. `telegram.digest` (default `["filed"]`) lists the notices that go into the digest, by the name of the notice (what its text starts with); `[]` sends each by itself. `telegram.digest_at` (default `["09:00"]`) lists the local times the digest is sent; `"Mon 09:00"` is one weekday; with nothing to tell nothing is sent; a question is always sent at once. A digest, or a notice `filed` sent by itself, that the phone refused is tried again no sooner than `daemon.poll_interval` later. The outcomes are carried out as data, by the args of `add tasks` (`field = "tasks"`, `placed_by` = the orchestrator, whose
 `outcome` and `reason` end the text of each new task):
 
@@ -852,7 +887,7 @@ and `reason`), `drop` (with `reason`: a duplicate of an open task or a known lim
 | `standalone` | `parent = "none"` |
 | `standalone after epic` | `parent = "none"`, `blocked_by = "epic"` |
 | `attach to epic` | `parent = "epic"` |
-| `comment on task` | the action `comment on task`: the open task `data.task` of the orchestrator gets the finding and triage's cause, reproduction and test; no task is made |
+| `comment on task` | the action `comment on task`: the open task `data.task` of the orchestrator gets the finding and triage's cause, reproduction and the test of each of its tasks; no task is made |
 | `ask owner` | an owner item (`owner decides place`: `file standalone` or `stop`) |
 
 The epic of a finding is the epic of the task it was seen in (`origin`); a finding entered by the command, the file or a label has no origin, and `attach to
@@ -905,7 +940,8 @@ task whose blocker's branch fails the test waits (`checks: base moved` ends the 
 
 A task whose body has a section `## Steps` is worked one step per run of the worker.
 After each run the step `step tests` runs the step's `Green:` ids with `repositories.<r>.rerun`, under `checks.outcome_from` and
-`checks.rerun_timeout`; without `rerun` the step is done by its commit.
+`checks.rerun_timeout`; without `rerun` the step is done by its commit. An id without brackets stands for every reported test of that name
+(a parametrized test, a scenario outline): it passed when at least one was reported and all of them passed.
 
 - `steps.tries` (repository, shipped 2): the runs a step is given before a failed check of its tests spends a round of the worker. A step run within
   them spends none.
@@ -916,8 +952,8 @@ After each run the step `step tests` runs the step's `Green:` ids with `reposito
 designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges.
 
 - `paths` (shipped `[]`): the folders (an entry ending in `/`), files and globs of the rules (a glob is matched with `fnmatchcase`,
-  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing is checked and the roles are told
-  nothing of them. A path that is listed is guarded also while it does not exist: a task does not create the rules either.
+  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing of them is checked and the roles are
+  told nothing of them (the given test of a task, below, is still held). A path that is listed is guarded also while it does not exist: a task does not create the rules either.
 - `task_tag` (shipped `"@task-{number}"`): the tag that names a task's examples; `{number}` is the task's number (the engine's
   reference, never the branch name).
 - `target_tag` (shipped `"@target"`): the tag that keeps an example that is not built yet out of the run.
@@ -927,6 +963,11 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
   inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
   waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice.
+
+A task whose text gives a test (the section `## Test`) is held to it, with or without `paths`: the first step of a round journals the
+path and the text, and `rules` lets a head add that file, also among the rules, as it was given. A head without the file or with another
+text is the problem `<path>: it is not the test the task gives`, and a section that cannot be read is a problem too. The prompts of the
+worker and the reviewer name the file. Once merged it is a rule like any other when it is among `paths`.
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
@@ -938,9 +979,20 @@ or table row, a changed `Background` or description of a `Feature` or `Rule`, a 
 taken out of an example of another task, a `.feature` that does not parse or holds two examples with one key, and any change of a
 file of the rules that is no `.feature` (compared whole). Each problem names its path and line.
 
+A head must also leave none of its own examples off. Every `.feature` under `paths` at the head is read, also one the head did not
+change, and each example that carries both a tag of an own number and `target_tag` is the problem
+`<path>:<line>: this example of the task is still off`. A task's own number is its own. The examples of a split task are asked of its
+last open part: the part whose every other sibling (`epic_members` of the parent in the tracker) is closed or has its work merged (its
+journal holds the merge and no new round began after it), so on up the parents. For an epic the own numbers are those of `epic_tasks`.
+
+The action `merge` or `merge locally` of a task whose workflow passed this check asks the same again under the lock of the merge, since
+another part may have been merged meanwhile. A problem makes its result `still off`, which leads back to `rules`; nothing is merged.
+After a merge it journals `{work_merged: <head>}` before the lock is released, for the next part to read.
+
 - `ok`: the node passes. `changed` in `task` and `task local`: the task goes back to its worker with the problems (the edge
   `rules: changed`, counted as a round of the worker); in `epic` and `epic local` the owner is asked (`rules: changed`, options
-  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent holds the step (`Pending`).
+  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent, the parts of a parent or the tasks of an
+  epic holds the step, and the merge (`Pending`).
 - For an epic the tags it may turn on are its own (when its id is a number), those of every member of `epic_tasks`, and their parents.
 - The scheme check warns, for a repository with `paths` set, of every workflow in which a `merge` or `merge locally` node is
   reachable without passing a `rules` node that has `per = ["head"]` and the same merge in `args.merge`.

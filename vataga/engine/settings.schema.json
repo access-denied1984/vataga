@@ -3418,7 +3418,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no `{rules}` part, and no check but that of the test the text of a task gives."
             },
             "task_tag": {
               "type": "string",
@@ -3526,6 +3526,11 @@
               "minimum": 1,
               "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
             },
+            "tests": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The folder of the repository a new test of a bug is written in (shipped `tests/bugs/`): the action `prove tests` sees it fail there."
+            },
             "outcomes": {
               "type": "object",
               "additionalProperties": false,
@@ -3566,6 +3571,16 @@
             "size_labels": {
               "type": "object",
               "description": "`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."
+            }
+          }
+        },
+        "task_filing": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "parser": {
+              "type": "string",
+              "description": "The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."
             }
           }
         },
@@ -4217,7 +4232,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no `{rules}` part, and no check but that of the test the text of a task gives."
               },
               "task_tag": {
                 "type": "string",
@@ -4393,6 +4408,11 @@
                 "minimum": 1,
                 "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
               },
+              "tests": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The folder of the repository a new test of a bug is written in (shipped `tests/bugs/`): the action `prove tests` sees it fail there."
+              },
               "outcomes": {
                 "type": "object",
                 "additionalProperties": false,
@@ -4414,6 +4434,16 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "task_filing": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "parser": {
+                "type": "string",
+                "description": "The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."
               }
             }
           },

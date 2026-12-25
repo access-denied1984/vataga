@@ -199,6 +199,7 @@ class Core:
         self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
         self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.next_holds, self.next_rules_waits, self.holds_closed = 0.0, 0.0, set()
+        self.next_journals = 0.0
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.moved = set()       # the repositories where a step has started since the core began (`moving`)
         self.paused, self.pause_shown = set(), {}       # the repositories whose reads are paused; by repository, the reset its notice tells (None: no notice)
@@ -375,6 +376,7 @@ class Core:
         self.read_events(now)
         self.read_changes(now)
         self.harvest(now)
+        self.watch_journals(now)
         self.watch_repairs()
         self.watch_holds(now)
         self.watch_rules_waits(now)
@@ -617,6 +619,19 @@ class Core:
                 continue
             self.next_pass[repository] = now + self.pass_interval(repository)
             self.passing[repository] = self.pool.submit(self.discover, engine)
+            with self.store.transaction() as tx:
+                tx.release_held(repository, now)
+
+    def due_at_next_pass(self, reference, repository, now):
+        """When a task that only the next read may help is due. While a pass runs, the next one has not begun and its time is not known:
+        the task is held in the store until it begins, by this core or a restarted one; the time given here is the safety sweep's."""
+        due = self.next_pass.get(repository, now)
+        if repository not in self.passing:
+            return due
+        far = max(due, now) + self.value("daemon.safety_interval")
+        with self.store.transaction() as tx:
+            tx.put_held(reference, repository, far)
+        return far
 
     def brought_forward(self, repository, engine, now):
         """An event marked a list of the repository stale: its pass comes at once, unless the last one failed (it waits its interval)
@@ -674,7 +689,7 @@ class Core:
         blocked = {f"{engine.repository}#{number}": [f"{engine.repository}#{blocker}" for blocker in node.blockers]
                    for number, node in tree.nodes.items() if node.blockers}
         marks = {blocker: len(Journal(engine.repository, blocker.rpartition("#")[2], self.state).read())
-                 for blockers in blocked.values() for blocker in blockers}
+                 for blockers in blocked.values() for blocker in blockers if not self.unreadable(blocker)}
         seen = self.blocker_marks.setdefault(engine.repository, {})
         moved = events.blockers_moved(blocked, seen, marks)
         seen.update(marks)
@@ -703,7 +718,7 @@ class Core:
         gone = []
         known = [reference for reference, _repository, _workflow, _ended in self.store.refs(engine.repository)]
         for reference in events.unlisted_to_read(known, listed, closed):
-            if reference in self.flights or (ref := self.parsed(reference)) is None:
+            if reference in self.flights or (ref := self.parsed(reference)) is None or self.unreadable(reference):
                 continue
             if not failed_steps.unread(Journal(ref.repository, ref.name(), self.state).read()):
                 gone.append(ref)
@@ -718,7 +733,8 @@ class Core:
                     self.run_is_over(reference, now)
 
     def read_what_is_waited_for(self, now):
-        """The facts a step waits for are read at once, a pass of only those keys: on the pool, once per repository at a time."""
+        """The facts a step waits for are read at once, a pass of only those keys: on the pool, once per repository at a time, whether or not
+        a discovery pass of the repository runs. A task whose fact such a pass read itself is made ready here too, before the pass ends."""
         for repository, future in list(self.reading.items()):
             if not future.done():
                 continue
@@ -733,8 +749,9 @@ class Core:
             return
         self.give_unread(now)
         for repository in sorted(self.pulled):
+            self.ready_after_read(repository, self.intake.take_passed(repository), now)      # what a pass still running has read
             engine = self.engine(repository)
-            if engine is None or repository in self.reading or repository in self.passing or getattr(engine, "intake", None) is None:
+            if engine is None or repository in self.reading or getattr(engine, "intake", None) is None:
                 continue
             if any(reference.partition("#")[0] == repository for key, reference in self.intake.store.wanted()):
                 self.reading[repository] = self.pool.submit(self.intake.read_waited, engine)
@@ -774,6 +791,8 @@ class Core:
                 ref = refs.parse(engine.loaded, reference)
             except ValueError as invalid:       # a workflow gone from the settings
                 self.log(f"core: {reference}: the failed read is given to no task: {invalid}")
+                continue
+            if Journal(repository, ref.name(), self.state).unreadable():     # nothing is written there
                 continue
             self.intake.store.drop_wanted(key, reference)      # the task asks again if its step still wants it
             run.record_unread(engine, ref, Journal(repository, ref.name(), self.state), error)
@@ -860,8 +879,8 @@ class Core:
         return order(items, self.class_of, lambda reference: self.sort_key(reference, named))
 
     def unheld_rank(self, items):
-        """`rank` of the ready tasks whose journal is migrated: a task whose journal is not stays ready, and waits."""
-        return self.rank([item for item in items if not self.held_unmigrated(item.reference)])
+        """`rank` of the ready tasks that are not `held`: a held task stays ready, and waits."""
+        return self.rank([item for item in items if not self.held(item.reference)])
 
     # ---- the steps
 
@@ -909,7 +928,7 @@ class Core:
         """A ready task with an open question that holds it is not stepped (`daemon.gave_up`): the answer is an event that makes it ready again."""
         for item in self.store.ready(now):
             ref = self.parsed(item.reference) if item.repository in self.pulled else None
-            if ref is not None and not self.held_unmigrated(item.reference) and daemon.gave_up(Journal(ref.repository, ref.name(), self.state).read()):
+            if ref is not None and not self.held(item.reference) and daemon.gave_up(Journal(ref.repository, ref.name(), self.state).read()):
                 with self.store.transaction() as tx:
                     tx.drop_ready(item.reference)
 
@@ -1014,7 +1033,7 @@ class Core:
         """Signal the runs of the lost tasks until they are gone."""
         for reference, since in list(self.dropped.items()):
             ref, engine = self.parsed(reference), self.engine_of_runs(reference.rpartition("#")[0])
-            if ref is None or engine is None:
+            if ref is None or engine is None or self.unreadable(reference):
                 continue
             entries = Journal(ref.repository, ref.name(), self.state).read()
             force = now - since > engine.loaded.value("daemon.stop_grace")
@@ -1033,7 +1052,7 @@ class Core:
         except ValueError as error:
             self.log(f"core: {reference} is dropped: {error}")
             ref = None
-        if ref is None:
+        if ref is None or self.unreadable(reference):
             self.release(lease, now)
             return
         if hub.is_hub(self.loaded):
@@ -1063,6 +1082,9 @@ class Core:
             if flight.ref.repository not in self.pulled:        # the owner took it back meanwhile
                 self.store.connection().execute("DELETE FROM hung WHERE reference = ?", (reference,))
                 continue
+            if self.unreadable(reference):      # damaged while the step ran: nothing of its end is written
+                self.release(flight.lease, now)
+                continue
             try:
                 outcome = flight.future.result()
             except Exception as error:
@@ -1086,7 +1108,7 @@ class Core:
             self.chat_wait[reference] = flight.ref        # after each step the messages of the task are sent
             self.watch(reference, entries)
             self.mark(reference, flight.engine, flight.ref)
-            self.applied(flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
+            self.applied(flight.lease, outcome, now, running=running, next_pass=self.due_at_next_pass(reference, flight.ref.repository, now))
 
     def watch_repairs(self):
         """The problems of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""
@@ -1119,7 +1141,37 @@ class Core:
         return found
 
     def entries_of(self, ref):
+        """The entries of the task for the notices and the waits; [] while its journal cannot be read."""
+        if self.unreadable(ref.text()):
+            return []
         return Journal(ref.repository, ref.name(), self.state).read()
+
+    def watch_journals(self, now):
+        """Every `core.watch_interval` seconds, per pulled repository: the notices of the journals that cannot be read
+        (`notices.unreadable_journals`)."""
+        if now < self.next_journals:
+            return
+        self.next_journals = now + self.value("core.watch_interval")
+        state = self.state if self.state is not None else state_root()
+        unread = {repository: {} for repository in self.pulled}
+        for repository, name in Journal.all(self.state):
+            journal = Journal(repository, name, self.state)
+            if repository not in unread or not (why := journal.unreadable()):
+                continue
+            try:
+                ref = refs.of_name(self.loaded_of(repository), repository, name)
+            except ValueError:      # a journal of no workflow of the settings: not the core's
+                continue
+            unread[repository][name] = (ref.text(), journal.path, why)
+        for repository, found in sorted(unread.items()):
+            try:
+                if notices.unreadable_journals(repository, state, found, "core", self.value("inbox.answer_wait"),
+                                               lambda text: self.log(f"core: {text}")) and self.door is not None:
+                    self.door.front.inbox_changed = True
+            except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next turn
+                pass
+            except Exception as error:      # a notice that cannot be written must not stop the queue
+                self.log(f"core: {repository}: the notices of the journals that cannot be read were not kept: {error}")
 
     def watch_holds(self, now):
         """While the core serves alone, every `core.watch_interval` seconds: one problem of the store for each provider whose hold tasks wait for
@@ -1164,7 +1216,7 @@ class Core:
             return run.tracker_waits(self.entries_of(ref))
 
         watch = notices.RulesWaits(waits, lambda reference: reference not in live, "core", self.value("inbox.answer_wait"),
-                                   lambda text: self.log(f"core: {text}"))
+                                   lambda text: self.log(f"core: {text}"), unknown=self.unreadable)
         for repository in sorted(self.pulled):
             engine = self.engine(repository)
             if engine is None:
@@ -1371,7 +1423,8 @@ class Core:
                 continue
             try:
                 entries = Journal(repository, ref.name(), self.state).read()
-            except OSError:
+            except (OSError, ValueError):
+                self.rounds.add(reference)      # not known whether one goes on: `finish_rounds` looks once the journal is read
                 continue
             if run.stopping_of(entries) or run.open_releases(entries):
                 self.rounds.add(reference)
@@ -1404,7 +1457,7 @@ class Core:
             if ref is None or ref.repository not in self.pulled:
                 self.rounds.discard(reference)
                 continue
-            if engine is None:      # its settings do not load: the round goes on when they do
+            if engine is None or self.unreadable(reference):      # the round goes on when the settings load and the journal is read
                 continue
             try:
                 entries = Journal(ref.repository, ref.name(), self.state).read()
@@ -1436,6 +1489,8 @@ class Core:
     def flush_chat(self, ref):
         reference, engine = ref.text(), self.engine(ref.repository)
         if engine is None or ref.repository not in self.pulled or reference in self.chatting:
+            return
+        if Journal(ref.repository, ref.name(), self.state).unreadable():     # the message waits until the journal is read
             return
         try:
             if not chat.pending(engine, ref) or chat.running(engine, ref):
@@ -1484,6 +1539,15 @@ class Core:
         failed = self.unmigrated.get(reference.rpartition("#")[0], False)
         return failed is None or (failed is not False and reference in failed)
 
+    def unreadable(self, reference):
+        """Whether the journal of the task cannot be read (`Journal.unreadable`): nothing is started for it and nothing is written there."""
+        ref = self.parsed(reference)
+        return ref is not None and Journal(ref.repository, ref.name(), self.state).unreadable() is not None
+
+    def held(self, reference):
+        """Whether the task waits: for the migration of its journal, or until its journal can be read."""
+        return self.held_unmigrated(reference) or self.unreadable(reference)
+
     def sweep(self, now):
         """Every `daemon.safety_interval` seconds: the begun tasks of each pulled repository are ready, whatever changed."""
         if now < self.next_safety:
@@ -1495,10 +1559,11 @@ class Core:
 
     def begun(self, reference):
         ref = self.parsed(reference)
-        try:
-            return ref is not None and bool(Journal(ref.repository, ref.name(), self.state).read())
-        except OSError:
+        if ref is None:
             return False
+        if self.unreadable(reference):
+            return True     # it has a journal, so it was begun
+        return bool(Journal(ref.repository, ref.name(), self.state).read())
 
     def start_job(self, kind, repository, now, every, work):
         """`work(engine)` on the pool, at most one of the kind for the repository at a time, again after `every` seconds."""
@@ -1630,7 +1695,7 @@ class Core:
             self.idle_open.add(repository)      # a notice of an earlier core is still open
             return
         found = problems.open_problems(self.state)      # a task held back by a problem of a service could not start
-        if not any(item.repository == repository and item.due <= now and not self.held_unmigrated(item.reference)
+        if not any(item.repository == repository and item.due <= now and not self.held(item.reference)
                    and problem_cases.may_ask(found, item.reference, self.flights) for item in self.store.ready()):
             return
         seconds = int(now - self.started[repository])
@@ -1794,6 +1859,12 @@ class Core:
         repository = reference.rpartition("#")[0]
         engine = self.engine_of_runs(repository)
         if engine is None or repository not in self.pulled:
+            return
+        if self.unreadable(reference):      # which runs it has is not known: it holds no slot and no lease until its journal is read
+            self.flying.pop(reference, None)
+            lease = self.store.lease(reference)
+            if lease is not None and lease.executor == self.executor and reference not in self.flights:
+                self.release(lease, now)
             return
         try:
             ref = refs.parse(engine.loaded, reference)

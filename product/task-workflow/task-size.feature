@@ -4,7 +4,8 @@ Feature: The size of a task
   @doc
   Rule: A task is one mechanism with one result
     A task holds one mechanism and has one result. Its code and the examples that check it land in one pull request.
-    A design, the triage role and the splitter of a remainder cut tasks by this rule; so does the owner.
+    A design, the triage role and the splitter of a remainder cut tasks by this rule; so does the owner. What the engine can check of it is a filing contract
+    (`product/contract/filing.feature`); whether the task is one mechanism takes a reader.
 
   Rule: The worker finishes a task whole or asks
 

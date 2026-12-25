@@ -24,7 +24,8 @@ from tests.product.steps.workflow_steps import serve
 from tests.product.world import REPOSITORY, build
 
 STATIC = {"product/glossary.md": "The words of the product.\n", "product/README.md": "How the product is read.\n",
-          "docs/adr/0001-a-decision.md": "# 1. A decision\n", "tests/product/steps/inbox_steps.py": "# steps\n", "tests/product/plain_words.txt": "words\n"}
+          "docs/adr/0001-a-decision.md": "# 1. A decision\n", "tests/product/steps/inbox_steps.py": "# steps\n", "tests/product/plain_words.txt": "words\n",
+          "tests/contract/steps.py": "# steps\n"}
 HEADER = "Feature: Area\n  What the area is about.\n\n"
 DOC_RULE = "  @doc\n  Rule: A documented rule\n    The words of the rule.\n\n"
 
@@ -157,6 +158,7 @@ CHANGES = [
     (r'adds an example tagged "(?P<tags>[^"]+)"', _add_example),
     (r'removes an example tagged "(?P<tags>[^"]+)"', _remove_example),
     (r'changes "(?P<first>tests/product/steps/inbox_steps\.py)" and "(?P<second>tests/product/plain_words\.txt)"', _step_files),
+    (r'changes the code of a step in "(?P<path>[^"]+)"', _glossary),
     (r'changes "(?P<path>product/(?:glossary|README)\.md)"', _glossary),
     (r'adds "(?P<path>[^"]+\.md)"', _added_file),
     (r'adds "(?P<path>[^"]+\.feature)"', lambda plan, m: plan.head.__setitem__(m["path"], HEADER + example_text(["@task-12"], "A new example"))),

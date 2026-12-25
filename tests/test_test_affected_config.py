@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON_SUITES = {"engine", "client", "core", "plugins", "product"}
+PYTHON_SUITES = {"engine", "client", "core", "plugins", "product", "contract"}
 EVERY_FILE = "*"   # the rule of the deny-terms gate: it says nothing about which tests a path needs
 
 

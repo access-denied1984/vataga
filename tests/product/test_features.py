@@ -9,6 +9,7 @@ from pytest_bdd.gherkin_parser import get_gherkin_document
 from pytest_bdd.utils import CONFIG_STACK
 
 PRODUCT = Path(__file__).resolve().parents[2] / "product"
+CONTRACT = PRODUCT / "contract"      # its examples are run by `tests/contract/`, a suite of its own
 
 # scenarios over real processes are slow on a loaded host; above `patience.WAIT`, so a hang ends in the message of the wait that hung
 pytestmark = [pytest.mark.feature_example, pytest.mark.timeout(180)]
@@ -29,6 +30,6 @@ refuse_repeated_names()
 # pytest-bdd reads a tag through the config of the running pytest: a plain import of this module binds nothing
 if CONFIG_STACK:
     try:
-        scenarios(str(PRODUCT), features_base_dir=str(Path(__file__).parent))
+        scenarios(*(str(path) for path in sorted(PRODUCT.rglob("*.feature")) if CONTRACT not in path.parents), features_base_dir=str(Path(__file__).parent))
     except NoScenariosFound:     # no feature written yet: nothing to run
         pass

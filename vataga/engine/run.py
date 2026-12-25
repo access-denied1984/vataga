@@ -58,7 +58,7 @@ from ..adapters.github.git_tools import git as run_git
 from ..agents.protocol import Endpoint
 from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures, needs as need_cases
-from ..findings.application import repair as repairs
+from ..findings.application import bug_tests, repair as repairs
 from ..questions import application as questions
 from . import machine_check, problems as problem_store
 from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
@@ -67,7 +67,7 @@ from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
-from ..plan.domain import SIZES, without_steps
+from ..plan.application import SIZES, without_plan
 from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
@@ -513,13 +513,27 @@ def create_card(ctx, title, body, labels, size_label):
         return ctx.tracker.create_task(title, body, labels)
 
 
+def with_tests(text, items):
+    """`text` ending with the section of the test of each of `items` that has one. A test is written as it was proposed (`own_paths`
+    does not touch it): what was run is what the task holds."""
+    for item in items if isinstance(items, list) else []:
+        test = item.get("test") if isinstance(item, dict) else None
+        if isinstance(test, dict) and all(isinstance(test.get(key), str) and test[key].strip() for key in ("path", "text")):
+            text = bug_tests.write(text, test["path"], test["text"])
+    return text
+
+
+NOT_RUN_NOTE = "The engine did not run the test below: the repository names no `rerun` command."
+
+
 def run_add_tasks(ctx, node):
     """Each item of the list `args.field` (default `findings`) of the last verdict of the role `args.from` becomes a task, with the status of the event
     `args.status`; the subject stays open. `args.parent`: `subject` (default; a sub-task of the subject), `none` (standing alone) or `epic` (a sub-task of the
     epic of the origin task, standing alone when it is in none or its epic is closed). `args.blocked_by`: `none` (default), `source` (the origin task blocks the
     new one) or `epic` (the origin task's epic does); a blocker already closed counts as written. The origin is the task of the reference, else `facts.origin`.
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
-    `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement.
+    `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement. The body of an
+    item with a `test` ends with its section `## Test`, after `NOT_RUN_NOTE` when `prove tests` did not run it.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
     a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
     makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
@@ -552,6 +566,7 @@ def run_add_tasks(ctx, node):
     if wrong:
         return Aborted("add tasks: " + "; ".join(wrong))
     placed = placed_note(ctx, ctx.args["placed_by"]) if ctx.args.get("placed_by") else ""
+    unrun = any(entry.get("result") == "not run" and is_engine_entry(entry) for entry in getattr(ctx, "entries", [])[generation + 1:])
     subject = subject_id(ctx.subject) if ctx.subject is not None else ctx.ref.name()
     parent = tracker_id(subject) if parent_of == "subject" else None      # an adapter takes the epic's id as the tracker names it
     blocker, blocker_written = None, False
@@ -580,6 +595,9 @@ def run_add_tasks(ctx, node):
         marker = ADD_MARKER.format(subject=subject, generation=generation, index=index)
         title, body = finding_task(finding, index + 1, body_fields)
         title, body = own_paths(ctx, title, "\n\n".join(part for part in (body, placed) if part))
+        if unrun and with_tests("", [finding]):
+            body = "\n\n".join(part for part in (body, NOT_RUN_NOTE) if part)
+        body = with_tests(body, [finding])
         what = f"finding {index + 1}"
         try:
             found = ctx.tracker.find_marked(marker)
@@ -647,7 +665,7 @@ def own_paths(ctx, *texts):
 
 def run_comment_task(ctx, node):
     """Comments on the open task that the verdict of the role `args.from` names (`task` of its data) with the finding, what the role `args.facts_from`
-    found out (`cause`, `reproduction`, `test`) and where and why the first one placed it. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
+    found out (`cause`, `reproduction`), where and why the first one placed it, and the tests of its `tasks`. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
     role = ctx.args.get("from")
     if not role:
         return Aborted("comment on task: the node's args name no role in `from`")
@@ -660,9 +678,10 @@ def run_comment_task(ctx, node):
         return Done("no task", {"reason": f"#{number} is not open", "task": number})
     found = role_data(ctx, ctx.args["facts_from"]) if ctx.args.get("facts_from") else {}
     lines = [f"A finding is about the same as this task. ({ctx.ref.name()})", "", getattr(ctx.facts, "finding", "")]
-    lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction", "test") if found.get(name)]
+    lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction") if found.get(name)]
     lines += ["", placed_note(ctx, role)]
     [text] = own_paths(ctx, "\n".join(lines).strip())
+    text = with_tests(text, found.get("tasks"))
     comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
 
@@ -1155,7 +1174,7 @@ def git_merge_locally(ctx, step):
             if stopped is not None:
                 return stopped
             with merge_lock(ctx.engine, target), ctx.git.integration_lock(wait):
-                return merge_under_lock(ctx, step, target, head)
+                return off_under_lock(ctx, head) or note_merged(ctx, merge_under_lock(ctx, step, target, head))
     except LockTimeout:
         return Pending(f"the integration lock is held (waited {wait}s)")
 
@@ -1528,7 +1547,7 @@ def step_to_check(ctx):
     if ctx.subject is None or not ctx.branch:
         return None
     given = plan_steps.stepped(ctx.round)
-    plan, _, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    plan, _, progress = plan_steps.of(ctx.git, filed_subject(ctx), ctx.git.commit(ctx.branch), ctx.entries)
     if not given or plan is None or progress.next is None or (given.get("plan"), given.get("plan_step")) != (plan.key, progress.next.number):
         return None
     return plan, progress.next
@@ -1559,8 +1578,15 @@ def step_tests_run(ctx, step):
     return Pending(f"command {handle}", started=True)
 
 
+def reported_outcome(test, reported):
+    """The outcome of the test a plan names: an id without brackets stands for every reported test of that name, so it passed when at least one
+    was reported and all of them passed; an id with brackets is itself alone."""
+    found = [outcome for one, outcome in reported.items() if one == test or ("[" not in test and one.startswith(test + "["))]
+    return next((outcome for outcome in found if outcome != checks.PASSED), checks.PASSED) if found else "not reported"
+
+
 def step_tests_recover(ctx, step, started):
-    """The tests a started entry names: going (killed after `checks.rerun_timeout`) or ended: `passed` when each id was reported PASSED."""
+    """The tests a started entry names: going (killed after `checks.rerun_timeout`) or ended: `passed` when each id passed (`reported_outcome`)."""
     begun = [e for e in started if e.get("handle")]
     if not begun:
         return None
@@ -1586,7 +1612,7 @@ def step_tests_recover(ctx, step, started):
     output = runner.output(handle) if ran else found.get("tail") or ""
     reported = checks.outcomes(output, repository_value(ctx, "checks.outcome_from")) if ran else {}
     after = ctx.git.clean(info["folder"], [STATUS_EXCLUSION]) if Path(info["folder"]).is_dir() else []
-    tests = {test: reported.get(test, "not reported") for test in info["tests"]}
+    tests = {test: reported_outcome(test, reported) for test in info["tests"]}
     lines = ctx.loaded.value("daemon.output_tail_lines")
     data = {"plan_step": info["plan_step"], "plan": info["plan"], "commit": info["commit"], "tests": tests,
             "tail": "\n".join(output.splitlines()[-lines:]),
@@ -1597,6 +1623,114 @@ def step_tests_recover(ctx, step, started):
         return Done("changed", {**data, "reason": why}, info.get("head"))
     passed = all(outcome == checks.PASSED for outcome in tests.values())
     return Done("passed" if passed else "failed", data, info.get("head"))
+
+
+def prove_tests_run(ctx, step):
+    """The test of each task in the list `args.field` of the last verdict of the role `args.from` is written into the worktree of the
+    reference and run there with the repository's `rerun` command: it has to fail on the target. A task with no test, or with a path
+    that can hold no new one, is a problem of its own and the others are still run. The files are removed when the run has ended."""
+    role = ctx.args.get("from")
+    if not role:
+        return Aborted("prove tests: the node's args name no role in `from`")
+    _, items = role_findings(ctx, role, ctx.args.get("field", "findings"))
+    if not items:
+        return Done("ok")
+    command = ctx.loaded.value(f"repositories.{ctx.engine.repository}.rerun")
+    if not command:
+        return Done("not run", {"reason": "no rerun command"})
+    folder = workspace(ctx)
+    ctx.git.clean(folder, [STATUS_EXCLUSION])        # on the target: what is not in the commit is not there
+    tests, problems = proposed_tests(folder, items, repository_value(ctx, "findings.tests"))
+    if not tests:
+        return Done("unproven", {"problems": problems})
+    if stop := command_wait(ctx, step, folder):
+        return stop
+    handle = uuid.uuid4().hex
+    ctx.journal.append({"started": step, "handle": handle, "runs": "command", "tests": list(tests), "problems": problems, "folder": folder,
+                        "head": ctx.facts.head, "branch": ctx.branch, "source": "engine", **isolation_mark(ctx), **marks(ctx, step)})   # known before a file or the process exists
+    for path, text in tests.items():
+        file = Path(folder) / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8", newline="")
+    command_check(ctx).start(handle, folder, command.replace("{tests}", " ".join(shlex.quote(path) for path in tests)), **isolated(ctx))
+    return Pending(f"command {handle}", started=True)
+
+
+def proposed_tests(folder, items, tests_folder):
+    """`({path: text}, problems)` of the tasks `items`: the tests that can be written into the worktree `folder`, and one line for each other."""
+    tests, problems = {}, []
+    home = Path(folder).resolve() / tests_folder
+    for number, item in enumerate(items, 1):
+        test = item.get("test") if isinstance(item, dict) else None
+        path, text = (test.get("path"), test.get("text")) if isinstance(test, dict) else (None, None)
+        if not all(isinstance(value, str) and value.strip() for value in (path, text)):
+            problems.append(f"{finding_task(item, number, ())[0]}: {bug_tests.NO_TEST}")
+            continue
+        file = Path(folder) / path
+        why = bug_tests.refusal(path, tests_folder)
+        if why is None and not file.resolve().is_relative_to(home):      # a link of the repository leads elsewhere
+            why = bug_tests.outside(tests_folder)
+        if why is None and (any(parent.exists() and not parent.is_dir() for parent in file.parents)
+                            or any(path.startswith(f"{other}/") or other.startswith(f"{path}/") for other in tests)):
+            why = bug_tests.IN_A_FILE
+        if why is None and (path in tests or file.exists() or file.is_symlink()):
+            why = bug_tests.EXISTS
+        if why:
+            problems.append(f"{path}: {why}")
+        else:
+            tests[path] = text if text.endswith("\n") else text + "\n"
+    return tests, problems
+
+
+def remove_tests(folder, paths):
+    """The test files `prove tests` wrote, and the folders it made for them, are gone."""
+    root = Path(folder)
+    for path in paths:
+        file = root / path
+        file.unlink(missing_ok=True)
+        for parent in file.parents:
+            if parent == root or not parent.is_dir() or any(parent.iterdir()):
+                break
+            parent.rmdir()
+
+
+def prove_tests_recover(ctx, step, started):
+    """The run a started entry names: going (killed after `checks.rerun_timeout`) or ended: `ok` when every test of every file failed."""
+    begun = [e for e in started if e.get("handle")]
+    if not begun:
+        return None
+    if stopping_of(ctx.entries):
+        return Pending("stopping")          # the owner stopped the round: no result is recorded for a run being stopped
+    info, runner = begun[-1], command_check(ctx)
+    handle = info["handle"]
+    if newer_format(ctx.engine, handle):
+        return newer_wait(ctx, handle)
+    state = runner.poll(handle)
+    if state == "unknown":                  # the engine died before the process was started: nothing runs under this handle
+        remove_tests(info["folder"], info["tests"])
+        return None
+    if state != "finished":
+        if runner.age(handle) > repository_value(ctx, "checks.rerun_timeout"):
+            runner.kill(handle)
+        return Pending(f"command {handle} is running")
+    found = runner.result(handle)
+    if found.get("timeout") and runner.stop(handle, force=True) != "gone":
+        return Pending(f"command {handle} is being killed")
+    if found.get("lost"):
+        loss = lost_run(ctx, step, handle, found["lost"], runner.stop)
+        if isinstance(loss, Aborted):
+            remove_tests(info["folder"], info["tests"])
+        return loss
+    ran = found.get("exit") is not None and not found.get("timeout")
+    output = runner.output(handle) if ran else ""
+    remove_tests(info["folder"], info["tests"])
+    pattern = repository_value(ctx, "checks.outcome_from")
+    problems = info["problems"] + [f"{path}: {why}" for path in info["tests"] if (why := bug_tests.unshown(path, checks.outcomes(output, pattern), output))]
+    if not problems:
+        return Done("ok", head=info.get("head"))
+    lines = ctx.loaded.value("daemon.output_tail_lines")
+    return Done("unproven", {"problems": problems, "tail": "\n".join((output or found.get("tail") or "").splitlines()[-lines:]),
+                             **({} if ran else {"reason": "the command was killed"})}, info.get("head"))
 
 
 def pr_body(ctx):
@@ -1661,7 +1795,7 @@ def merge_target(ctx, action):
 
 def host_merge_now(ctx, step):
     with merge_lock(ctx.engine, merge_target(ctx, "merge")):        # one merge into a target at a time: the next reads the target the last one left
-        return merge_one(ctx, step)
+        return off_under_lock(ctx, ctx.facts.head) or note_merged(ctx, merge_one(ctx, step))
 
 
 def unheld(ctx, head):
@@ -1671,10 +1805,13 @@ def unheld(ctx, head):
 
 def run_rules(ctx, step):
     """the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
-    a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
+    a part of; for an epic, of its members), and leaves none of its own examples off (`own_numbers`). The test the task's text gave when its
+    round began is in the head as it was written, and may be added to the rules; a repository with no `rules.paths` holds the head to that too.
+    `ok`, or `changed` with the problems. A read of the tracker that fails holds the step."""
     paths = repository_value(ctx, "rules.paths")
+    given = given_test(ctx)
     head = ctx.facts.head
-    if not paths or not head:
+    if not (paths or given) or not head:
         return Done("ok", head=head)
     base_from, fetch = ctx.source()
     branch = merge_target(ctx, ctx.args["merge"])
@@ -1682,14 +1819,75 @@ def run_rules(ctx, step):
     if fetch:
         ctx.git.fetch(branch, *unheld(ctx, head))
     try:
-        numbers = numbers_of_rules(ctx)
+        numbers, own = (numbers_of_rules(ctx), own_numbers(ctx)) if paths else ([], [])
     except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker
         return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
-    found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
-                                  {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    found = []
+    if given and "problem" in given:
+        found.append(given["problem"])
+    elif given:
+        path = given["path"]
+        found, settled = bug_tests.held(given, ctx.git.text_at(fork, path), ctx.git.text_at(head, path))
+        if settled:
+            changed = [other for other in changed if other != path]
+    found += rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
+                                   {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    if paths:
+        found += examples_off(ctx, head, own)
     return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
+
+
+def given_test(ctx):
+    """The test the round's journal holds (`keep_given_test`), or None."""
+    return next((e["given_test"] for e in reversed(ctx.entries[last_ended(ctx.entries) + 1:]) if "given_test" in e), None)
+
+
+def examples_off(ctx, head, own):
+    """One problem for each example of the numbers `own` that the features under `rules.paths` at `head` leave off."""
+    paths = repository_value(ctx, "rules.paths")
+    features = [path for path in ctx.git.paths_at(head) if path.endswith(".feature") and rules_module.under(path, paths)]
+    return rules_module.still_off(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), own), repository_value(ctx, "rules.target_tag"),
+                                  {path: ctx.git.text_at(head, path) for path in features})
+
+
+def off_under_lock(ctx, head):
+    """Asked again under the lock of a merge, since another part may have been merged after the `rules` step: `still off` with the problems, a
+    `Pending` for a tracker that cannot be read, None to merge. Only for a task whose workflow checked its rules."""
+    if ctx.works is not WORKS_ON["task"] or not repository_value(ctx, "rules.paths") or not flow_module.tagged(ctx.flow, ctx.entries, "rules_check", "ok"):
+        return None
+    try:
+        found = examples_off(ctx, head, own_numbers(ctx))
+    except Unreadable as why:
+        return Pending(str(why), wait={"waiting_for": "tracker_read"})
+    return Done("still off", {"problems": found}, head=head) if found else None
+
+
+WORK_MERGED = "work_merged"
+MERGE_MADE = ("ok", "unchecked", "checkout not updated")       # the results of a merge after which the target holds the work
+
+
+def note_merged(ctx, outcome):
+    """Journals `{work_merged: head}` while the lock of the merge is still held: the step's entry is written after it, and the task is closed later still
+    (a part delivered into an epic's branch stays open), so `part_merged` of the next part to merge reads this."""
+    if ctx.works is WORKS_ON["task"] and repository_value(ctx, "rules.paths") and isinstance(outcome, Done) and outcome.result in MERGE_MADE:
+        ctx.journal.append({WORK_MERGED: outcome.head, "source": "engine"})
+    return outcome
+
+
+def part_merged(ctx, number):
+    """The journal of the task `number` holds a merge of its work (`note_merged`, or the delivering step a recovery settled) and no round began after it."""
+    journal = Journal(ctx.engine.repository, replace(ctx.ref, id=str(number)).name(), ctx.engine.state)
+    if journal.unreadable():        # not known to be merged
+        return False
+    entries = journal.read()
+    merged = max((i for i, e in enumerate(entries) if WORK_MERGED in e or epics.delivering(ctx.flow, e)), default=None)
+    if merged is None:
+        return False
+    later = entries[merged + 1:]
+    ended = last_ended(later)
+    return ended < 0 or not begun(later[ended + 1:], ctx.flow.on_end())
 
 
 class Unreadable(Exception):
@@ -1701,6 +1899,27 @@ def parents_of(ctx, number):
         return trackers_module.parents(ctx.tracker, number)
     except TrackerError as error:
         raise Unreadable(f"the parent of #{number} is not readable: {error}") from error
+
+
+def own_numbers(ctx):
+    """The numbers none of whose examples may stay off at the head: a task's own, and those of each task it is the last open part of (every other
+    part of that one is closed or its work is merged; so on up the parents); for an epic, those of its members. The parts are read fresh."""
+    if ctx.works is not WORKS_ON["epic"]:
+        found = [int(ctx.ref.id)]
+        with context.at_most(0):
+            for parent in parents_of(ctx, found[0]):
+                try:
+                    parts = ctx.tracker.epic_members(str(parent))
+                except TrackerError as error:
+                    raise Unreadable(f"the parts of #{parent} are not readable: {error}") from error
+                if any(part.state != "closed" and part.number != found[-1] and not part_merged(ctx, part.number) for part in parts):
+                    break
+                found.append(parent)
+        return found
+    try:
+        return [int(n) for n in ctx.tracker.epic_tasks(ctx.ref.id)]
+    except TrackerError as error:
+        raise Unreadable(f"the tasks of epic {ctx.ref.id} are not readable: {error}") from error
 
 
 def numbers_of_rules(ctx):
@@ -2299,6 +2518,25 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
+def given_part(ctx, role: str) -> str:
+    """What the prompt of `role` says, after `{rules}`, of the test the task's text gave when its round began (`run_rules` holds the head
+    to it): the worker and the fixer add the file as it is, the reviewer judges whether it shows the cause. Empty with no such test, for a
+    run that answers a question and for any other role."""
+    given = given_test(ctx)
+    if not given or ctx.answers or role not in ("worker", "fixer", "reviewer"):
+        return ""
+    ask = f"ask, with `\"kind\": \"{repository_value(ctx, 'rules.question_kind')}\"` in the data of your question"
+    if "problem" in given:
+        return "" if role == "reviewer" else f"\nNo head of this task passes: {given['problem']}. Do not guess the test: {ask}."
+    path = given["path"]
+    if role == "reviewer":
+        return (f"\nThe test `{path}` is given by the text of the task, and the engine holds the head to it as written: do not ask to change "
+                f"it. Adding `{path}` exactly as the task gives it is allowed, also under the rules, and is not a `must`. Judge whether it "
+                f"shows the cause of the bug.")
+    return (f"\nThe text of the task gives the test `{path}` in its section `## Test`. Add that file as it is: the engine sends back a head "
+            f"that leaves it out or changes it, and the rules allow adding it. When the test is wrong, {ask}.")
+
+
 def last_result(ctx, role):
     """The latest result entry of a run of `role` on the reference, or None."""
     roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
@@ -2398,11 +2636,11 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     writes = loaded.value(f"roles.{role}.writes_code")
     merge = MERGE.format(**(MERGED_PUSHED if merging_pushed(ctx) else MERGED_BASE)) if ctx.facts.conflict else ""
     work = ((merge + WORKS) if writes else RESOLVES if resolved else READS).format(**words)
-    rules = rules_part(ctx, role)
+    rules = rules_part(ctx, role) + given_part(ctx, role)
     facts, part = ctx.facts, resolved
     if given:           # the run holds the step, not the task: the card without its plan, and the one step
         plan, progress = given
-        facts = replace(facts, task=replace(facts.task, body=without_steps(facts.task.body)))
+        facts = replace(facts, task=replace(facts.task, body=without_plan(plan_steps.parser_of(loaded, ctx.engine.repository), facts.task.body)))
         part = resolved + "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
@@ -2782,6 +3020,11 @@ def enter_remainder(ctx, role, data):
         ctx.journal.append({"note": f"a remainder of {role} was not entered: {error}", "source": "engine"})
 
 
+def filed_subject(ctx):
+    """The task `ctx` is about as the parser of its repository reads it."""
+    return plan_steps.filed_of(ctx.loaded, ctx.engine.repository, ctx.subject.body, ctx.subject.labels)
+
+
 def planned_step(ctx, step, role):
     """`(problems, given)`: `given` is `(plan, progress)` when the run of `role` about to start at `step` is given the next step of its task's plan,
     else None: it is the worker's own visit (no excursion, no answer) of a node whose workflow routes the result `step`, on a task whose plan has a
@@ -2790,7 +3033,7 @@ def planned_step(ctx, step, role):
     if role != plan_steps.ROLE or reruns is None or ctx.via or ctx.answers or not isinstance(ctx.subject, ports.Task) or not ctx.branch \
             or not reruns(step, plan_steps.STEP):
         return (), None
-    plan, problems, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    plan, problems, progress = plan_steps.of(ctx.git, filed_subject(ctx), ctx.git.commit(ctx.branch), ctx.entries)
     return problems, (plan, progress) if plan is not None and progress.next is not None else None
 
 
@@ -3375,15 +3618,16 @@ ACTIONS = {      # the actions a node's `do` names
     "push": action("git", git_push, "ok", "changed", "moved", "refused", "content refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
     "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", standing=APPROVALS + "push target", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
-    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
+    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "still off", "checkout not updated", recover=git_recover,
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
     "rules": action("git", run_rules, "ok", "changed"),
     "step tests": action("command", step_tests_run, "none", "changed", "passed", "failed", recover=step_tests_recover),
+    "prove tests": action("command", prove_tests_run, "ok", "unproven", "not run", recover=prove_tests_recover),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
-    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
+    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, "still off", recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
     "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),
@@ -3469,6 +3713,8 @@ def release_runs(engine, provider):
         while True:
             try:
                 with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+                    if journal.unreadable():
+                        break
                     entries = journal.read()
                     if stopping_of(entries):
                         break
@@ -3701,7 +3947,7 @@ def only_waited(entries, start):
     return {key: value for key, value in last.items() if key != "at"} == start
 
 
-WAITING_STARTS = ("stands up", "rules", "checks", "push", "step tests")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
+WAITING_STARTS = ("stands up", "rules", "checks", "push", "step tests", "prove tests")      # actions that may wait on a read and are tried again: a retry of the same start is not journalled again
 
 
 def run_step(ctx, step):
@@ -4023,10 +4269,10 @@ def holds(entries, branch):
 
 
 def journals_of(engine):
-    """`[(Ref, entries)]` of every reference of the engine's repository that has a journal."""
+    """`[(Ref, entries)]` of every reference of the engine's repository that has a journal that can be read (`Journal.unreadable`)."""
     found = []
     for repository, name in Journal.all(engine.state):
-        if repository != engine.repository:
+        if repository != engine.repository or Journal(repository, name, engine.state).unreadable():
             continue
         try:
             ref = refs.of_name(engine.loaded, repository, name)
@@ -4254,6 +4500,7 @@ def advance_step(ctx):
             return replace(busy, tokens=tokens)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         ask_first(ctx, decision.answers)
+        keep_given_test(ctx)
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -4276,6 +4523,22 @@ def advance_step(ctx):
     if engine.hold and isinstance(decisions[0], Step):      # a wait with a note: tried again at a later poll
         return Outcome(Wait(decisions[0].name), None, "nothing new starts now", tokens=tokens)
     return Outcome(decisions[0], tokens=tokens)
+
+
+def keep_given_test(ctx):
+    """Before the first step of a task's round, the test its text gives is journalled as `{given_test}`: the round keeps that one,
+    whatever the text says later. An answer of the owner is no step of the round: one may come before the first."""
+    if ctx.works is not WORKS_ON["task"]:
+        return
+    entries = ctx.journal.read()
+    if any("given_test" in e or e.get("source") != "owner" and (e.get("step") or e.get("started")) not in (None, ctx.flow.on_end())
+           for e in entries[last_ended(entries) + 1:]):
+        return
+    if (found := bug_tests.given(ctx.subject.body)) is None:
+        return
+    ctx.journal.append({"given_test": found, "source": "engine"})
+    ctx.entries = ctx.journal.read()
+    ctx.round = ctx.flow.round_of(ctx.facts, ctx.entries)[0]
 
 
 def ask_first(ctx, asker):

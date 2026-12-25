@@ -427,7 +427,7 @@ properties.noticed = { type = "array" }
 additionalProperties = false
 
 # Takes one finding the orchestrator sent to be looked into (see #412): reproduces it, never fixes it and does not say where its tasks go (the orchestrator
-# did). `confirmed` carries the cause, the reproduction, the test, the reason and the tasks to write; `disproved` the reason; `escalate` asks the owner.
+# did). `confirmed` carries the cause, the reproduction, the reason and the tasks to write, each with its test; `disproved` the reason; `escalate` asks the owner.
 [roles.triage]
 instruction = "roles/triage.md"
 models = ["claude:sonnet", "codex:terra"]
@@ -445,7 +445,6 @@ rounds = 3
 [roles.triage.result_schema.confirmed]
 properties.cause = { type = "string" }
 properties.reproduction = { type = "string" }
-properties.test = { type = "string" }
 properties.reason = { type = "string" }
 properties.tasks = { type = "array" }
 properties.noticed = { type = "array" }
@@ -1538,6 +1537,13 @@ to = "done"
 when = "passed() && in_epic_branch"
 order = 1
 
+# Another part was merged since the rules were checked: they are asked again.
+[workflows."task".edges."merge: still off"]
+from = "merge"
+to = "rules"
+when = "result == 'still off'"
+order = 1
+
 [workflows."task".edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -1911,7 +1917,7 @@ return = true
 # A pull request on another base than wanted (the blocker merged) is retargeted until the work is delivered.
 [workflows."task".interrupts.retarget]
 phase = "before"
-when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
+when = "pr != null && wanted != '' && base != wanted && (!visited('final') || result('merge') == 'behind' || result('merge') == 'changed' || result('merge') == 'still off') && result('owner yes on merge') != 'stop' && result('worker: round limit') != 'stop' && result('reviewer: round limit') != 'stop' && result('base conflict: round limit') != 'stop' && result('push: refused') != 'stop' && result('qa: round limit') != 'stop' && result('qa: no scenario') != 'stop' && result('stands up: failed') != 'stop' && result('stands up: no tool') != 'stop' && result('qa: invalid verdict') != 'stop'"
 to = "retarget"
 order = 0
 return = true
@@ -2617,6 +2623,13 @@ order = 1
 from = "task status: done"
 to = "done"
 when = "passed() && in_epic_branch"
+order = 1
+
+# Another part was merged since the rules were checked: they are asked again.
+[workflows."task local".edges."merge locally: still off"]
+from = "merge locally"
+to = "rules"
+when = "result == 'still off'"
 order = 1
 
 [workflows."task local".edges."merge locally: behind"]
@@ -3852,6 +3865,13 @@ order = 1
 from = "open PR start"
 to = "open PR gate"
 
+# Every result of a merge is routed; an epic asks for no other part, so its merge gives none.
+[workflows.epic.edges."merge: still off"]
+from = "merge"
+to = "rules"
+when = "result == 'still off'"
+order = 1
+
 [workflows.epic.edges."merge: behind"]
 from = "merge"
 to = "merge base"
@@ -4903,6 +4923,13 @@ order = 1
 [workflows."epic local".edges."epic start: branch"]
 from = "epic start"
 to = "epic branch"
+
+# Every result of a merge is routed; an epic asks for no other part, so its merge gives none.
+[workflows."epic local".edges."merge locally: still off"]
+from = "merge locally"
+to = "rules"
+when = "result == 'still off'"
+order = 1
 
 [workflows."epic local".edges."merge locally: behind"]
 from = "merge locally"
@@ -6848,6 +6875,20 @@ when = "result == 'changed'"
 order = 1
 return = true
 
+# The test `triage` wrote for each task has to fail on the target before anything is filed.
+[workflows.finding.nodes."prove tests"]
+kind = "action"
+do = "prove tests"
+args = { from = "triage", field = "tasks" }
+passes = ["ok"]
+
+# Without a `rerun` command nothing was run: only the owner's word files the task, and its text says so.
+[workflows.finding.nodes."prove tests: not run"]
+kind = "ask"
+options = ["file standalone", "stop"]
+recommended = "file standalone"
+shows = "tasks"
+
 # `findings.outcomes`: an outcome not allowed is refused (nothing is made); one that needs the owner's yes waits for it.
 [workflows.finding.nodes."outcome gate"]
 kind = "xor"
@@ -6919,7 +6960,7 @@ next = "close finding: placed"
 [workflows.finding.nodes."close finding: placed"]
 kind = "action"
 do = "close finding"
-args = { from = "triage", unless_asked = ["owner yes on tasks", "owner decides place"] }     # filed with nobody asked: the notice `filed`
+args = { from = "triage", unless_asked = ["owner yes on tasks", "owner decides place", "prove tests: not run"] }     # filed with nobody asked: the notice `filed`
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
@@ -7177,9 +7218,49 @@ to = "@owner"
 
 [workflows.finding.edges."triage: confirmed"]
 from = "triage"
-to = "outcome gate"
+to = "prove tests"
 when = "result == 'confirmed'"
 order = 1
+
+[workflows.finding.edges."prove tests: ok"]
+from = "prove tests"
+to = "outcome gate"
+when = "result == 'ok'"
+order = 1
+
+[workflows.finding.edges."prove tests: unproven"]
+from = "prove tests"
+to = "triage"
+when = "result == 'unproven'"
+order = 2
+return = true
+limit_of = "triage"
+
+[workflows.finding.edges."prove tests: not run"]
+from = "prove tests"
+to = "prove tests: not run"
+when = "result == 'not run'"
+order = 3
+
+[workflows.finding.edges."prove tests: not run: file standalone"]
+from = "prove tests: not run"
+to = "add tasks: standalone"
+when = "result == 'file standalone'"
+order = 1
+
+[workflows.finding.edges."prove tests: not run: stop"]
+from = "prove tests: not run"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."prove tests: not run: owner"]
+from = "prove tests: not run"
+to = "@owner"
+
+[workflows.finding.edges."prove tests: owner"]
+from = "prove tests"
+to = "@owner"
 
 [workflows.finding.edges."triage: disproved"]
 from = "triage"
@@ -7600,15 +7681,15 @@ checks_from = "codehost"           # codehost: the code host's checks | command:
 
 # How a failed check is looked at test by test: only with `repositories.<r>.rerun` set.
 [repository_defaults.checks]
-failures_from = '^(?:FAILED|ERROR) (\S+?)(?: - .*)?$'    # one group per line of the whole output: the id of a failed test
+failures_from = '^(?:FAILED|ERROR) (\S+?(?:\[.*?\])?)(?: - .*)?$'    # one group per line of the whole output: the id of a failed test
 failed_count_from = ["(\\d+) failed", "(\\d+) errors?"]      # one group each; every match is summed
-outcome_from = '^(PASSED|FAILED|ERROR) (\S+?)(?: - .*)?$'   # groups outcome and id, per line of a rerun's output; a skipped test has no id
+outcome_from = '^(PASSED|FAILED|ERROR) (\S+?(?:\[.*?\])?)(?: - .*)?$'   # groups outcome and id, per line of a rerun's output; a skipped test has no id
 rerun_max = 20                       # most failed tests run again; more (or 0): the check is `failed` as before
 rerun_timeout = 900                  # seconds a rerun, or the setup of the base before it, may take
 test_place_from = '^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)'    # groups file and name over a test id: the place of the test (`::` in the name is a `.`)
 
 [repository_defaults.rules]
-paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no check, no `{rules}` part
+paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no `{rules}` part, and the check holds only the test a task's text gives
 task_tag = "@task-{number}"        # the tag that names a task's examples
 target_tag = "@target"             # the tag that keeps an example that is not built yet out of the run
 question_kind = "product"          # the kind a role marks a question about a wrong rule with; one of questions.always_owner
@@ -7650,6 +7731,9 @@ push = "owner"
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
 size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
+[repository_defaults.task_filing]
+parser = "steps"                  # what reads a task: steps (the plan is the section `## Steps`) | "" (no plan, no fields) | an entry point of the group `vataga.plan.parsers`
+
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
 
@@ -7660,6 +7744,7 @@ file = ""                          # the Markdown list the source `file` reads: 
 role = "orchestrator"              # informational: the role the first node of `[workflows.finding]` names (a repository that wants another edits that node)
 not_looked_into = "notice"         # what happens to a finding nothing looks into (no workflow for findings, or the item is refused): "notice" = journal 0 and the notice `findings not looked into`, "journal" = journal 0 only
 notice_lines = 30                  # the findings that notice lists before `… and <n> more`
+tests = "tests/bugs/"              # the folder of the repository a new test of a bug is written in, to be seen failing before its task is filed
 
 [repository_defaults.findings.outcomes]
 allowed = ["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]   # the outcomes a confirmed finding may end in; the role names one, any other is refused

@@ -1,7 +1,7 @@
 Feature: A task does not change the rules
   A repository that works by designs lists its rules in the setting rules.paths, for vataga the examples, the glossary,
-  the contexts and the README of product/, and the ADRs of docs/adr/; by default a repository has none. They change only
-  through a design pull request the owner merges. Before the checks of a head of a task the engine checks that it
+  the contexts and the README of product/, the ADRs of docs/adr/, the suite of the contract and the tests of bugs; by
+  default a repository has none. They change only through a design pull request the owner merges. Before the checks of a head of a task the engine checks that it
   changes them only by taking the tag target out of the tags of the examples of the task.
 
   Rule: A task may only turn on its own examples
@@ -338,6 +338,13 @@ Feature: A task does not change the rules
       And the head of task 12 takes "@target" out of the tags "@target @issue-12" of an example
       When the engine steps task 12 until it waits
       Then task 12 was merged
+
+    Scenario: The code of the steps is a rule once the repository lists its folder
+      Given the repository's rules are "product/" and "tests/contract/"
+      And the head of task 12 changes the code of a step in "tests/contract/steps.py"
+      When the engine steps task 12 until it waits
+      Then task 12 was not merged
+      And the worker of task 12 was started again with a problem that says "tests/contract/steps.py: changed"
 
     @task-1145
     Scenario: The step code and the plain words are not rules

@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
 from ..dispatch.application.problems import PLACES
+from ..plan.adapters import parser_named
 from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
@@ -152,7 +153,7 @@ QUESTIONS = Table({
 
 # `repository_defaults.rules` and `repositories.<r>.rules`: the rules a task may not change (docs/engine-settings.md, "rules").
 RULES = Table({
-    "paths": Leaf("list", empty=True, description="The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."),
+    "paths": Leaf("list", empty=True, description="The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no `{rules}` part, and no check but that of the test the text of a task gives."),
     "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
     "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
     "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
@@ -193,6 +194,11 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
+# `repository_defaults.task_filing` and `repositories.<r>.task_filing`: how a task is filed (docs/engine-settings.md, "task_filing").
+TASK_FILING = Table({
+    "parser": Leaf("str", empty=True, description="The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."),
+})
+
 # `repository_defaults.approvals` and `repositories.<r>.approvals`: whether each of these writes waits for the owner's yes.
 APPROVAL_WRITES = ("push", "push target", "post review", "reply in threads", "resolve threads")
 APPROVAL_TABLE = Table({write: Leaf("str", machine=True, own=False, enum=("owner", "none"),
@@ -218,6 +224,7 @@ FINDINGS = Table({
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
     "not_looked_into": Leaf("str", enum=("notice", "journal"), description="What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."),
     "notice_lines": Leaf("int", minimum=1, description="The findings the notice `findings not looked into` lists before `… and <n> more`."),
+    "tests": Leaf("str", description="The folder of the repository a new test of a bug is written in (shipped `tests/bugs/`): the action `prove tests` sees it fail there."),
     "outcomes": Table({
         "allowed": Leaf("list", empty=True, description="The outcomes a finding may end in."),
         "needs_owner": Leaf("list", empty=True, description="The allowed outcomes that wait for the owner's yes."),
@@ -743,6 +750,7 @@ SPEC = Table({
         RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
+        "task_filing": TASK_FILING,
         "steps": PLAN_STEPS,
         "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
@@ -810,6 +818,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
+        "task_filing": TASK_FILING,
         "steps": PLAN_STEPS,
         "qa": QA,
         "pr_body": _text(),
@@ -1650,6 +1659,15 @@ class Settings:
                     if value and value not in known:
                         self.fail(path, f"is {value!r}, which is no language tag (known: {', '.join(known)})", layer=layer)
 
+    def check_task_parsers(self):
+        """`task_filing.parser` names a parser there is: the value for every repository and each repository's own."""
+        for repository in ["", *self.names("repositories")]:
+            try:
+                parser_named(self.repository_value(repository, "task_filing.parser"))
+            except LookupError as error:
+                own = f"repositories.{repository}.task_filing.parser"
+                self.fail(own if own in self.values else "repository_defaults.task_filing.parser", f"cannot be used: {error}", repository or None)
+
     def check_pauses(self):
         """`providers.<p>.paused_until` is `"always"` or an ISO 8601 time with an offset."""
         for path in self.values:
@@ -1678,6 +1696,7 @@ class Settings:
         self.check_web()
         self.check_look()
         self.check_languages()
+        self.check_task_parsers()
         self.check_ports()
         self.check_pauses()
         self.check_adapters()
@@ -1739,6 +1758,35 @@ class Settings:
                    for name in parts[3:4]}
             for workflow in [*self.names("workflows"), *sorted(own - set(self.names("workflows")))]:
                 self.check_workflow(workflow, repository)
+        self.check_rerun()
+        self.check_bug_tests_run()
+
+    def check_rerun(self):
+        """Warns of a repository that runs a workflow with the action `prove tests` (shipped `finding`) and names no `rerun`."""
+        from . import refs, scheme_check
+        for repository in self.checked_repositories():
+            if self.repository_value(repository, "rerun"):
+                continue
+            for workflow in refs.enabled(self, repository):
+                scheme = self.scheme(repository, workflow)
+                if scheme and any(node.do == "prove tests" for node in scheme.nodes.values()):
+                    self.warnings.append(scheme_check.Problem(
+                        "warning", f"repositories.{repository}", "rerun",
+                        f"the workflow {workflow} cannot run the test of a finding without a `rerun` command: the owner is asked before a task is filed"))
+
+    def check_bug_tests_run(self):
+        """Warns of a repository that runs the workflow `finding` and whose `check` does not name the folder `findings.tests`: nothing
+        sees that the test of a bug passes."""
+        from . import refs, scheme_check
+        for repository in self.checked_repositories():
+            if "finding" not in refs.enabled(self, repository):
+                continue
+            folder = self.repository_value(repository, "findings.tests").rstrip("/")
+            # the folder itself: not a longer name (`tests/bugs_old`), not one file in it
+            if not re.search(rf"(?<![\w.-]){re.escape(folder)}/?(?![\w./-])", self.repository_value(repository, "check") or ""):
+                self.warnings.append(scheme_check.Problem(
+                    "warning", f"repositories.{repository}", "check",
+                    f"`check` does not name the folder {folder}/: nothing runs the tests of bugs, so none is seen to pass"))
 
     def check_live_check(self):
         """A `live_check.env` value is exactly `{file:PATH}`: a literal or `{env:NAME}` would put a secret in a settings file or an

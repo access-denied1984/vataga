@@ -19,6 +19,7 @@ HELD_SLOTS = "held_slots"       # the `meta` key: the slots the core holds, for 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ready   (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, reason TEXT NOT NULL,
                                     since REAL NOT NULL, due REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS held    (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, due REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS leases  (reference TEXT PRIMARY KEY, repository TEXT NOT NULL, machine TEXT NOT NULL,
                                     epoch INTEGER NOT NULL, term_number INTEGER NOT NULL, term_name TEXT NOT NULL,
                                     seq INTEGER NOT NULL, since REAL NOT NULL, until REAL NOT NULL);
@@ -61,6 +62,16 @@ class Tx:
         """One row per task: a second event keeps the first `since` and the earliest `due`."""
         self.db.execute("INSERT INTO ready VALUES (?, ?, ?, ?, ?) ON CONFLICT(reference) DO UPDATE SET reason = excluded.reason, "
                         "due = MIN(due, excluded.due)", (item.reference, item.repository, item.reason, item.since, item.due))
+
+    def put_held(self, reference: str, repository: str, due: float) -> None:
+        """The task is due at `due` only until the next pass of the repository begins (`release_held`)."""
+        self.db.execute("INSERT OR REPLACE INTO held VALUES (?, ?, ?)", (reference, repository, due))
+
+    def release_held(self, repository: str, now: float) -> None:
+        """A pass begins: the tasks held for it are due. One taken or given another time meanwhile stays as it is."""
+        self.db.execute("UPDATE ready SET due = ? WHERE (reference, due) IN (SELECT reference, due FROM held WHERE repository = ?)",
+                        (now, repository))
+        self.db.execute("DELETE FROM held WHERE repository = ?", (repository,))
 
     def drop_lease(self, reference: str) -> None:
         self.db.execute("DELETE FROM leases WHERE reference = ?", (reference,))

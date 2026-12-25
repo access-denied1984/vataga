@@ -7,10 +7,10 @@ from pytest_bdd import given, parsers, then, when
 from vataga.engine import findings, run
 from vataga.engine.decisions import Ask, End, Wait
 from tests.product.steps.workflow_steps import REFERENCE, serve, settings_of
-from tests.product.world import REF1, REPOSITORY
+from tests.product.world import REF1, REPOSITORY, RERUN, bug, bug_tests_fail
 
 SETTINGS = '[repository_defaults]\nworkflows = ["task", "finding"]\n[repository_defaults.cards]\nconfirm = "none"\n[telegram]\nvia = "none"\n'
-TRIAGE = {"cause": "c", "reproduction": "r", "test": "t", "reason": "it is broken", "tasks": [{"title": "fix it", "body": "b"}]}
+TRIAGE = {"cause": "c", "reproduction": "r", "reason": "it is broken", "tasks": [{"title": "fix it", "body": "b", "test": bug(1)}]}
 VERDICTS = {("orchestrator", "finding"): ("investigate", {"outcome": "standalone", "reason": "no epic"}),
             ("triage", "finding"): ("confirmed", TRIAGE),
             ("worker", 1): ("ask_owner", {"question": "Who pays for the key?", "kind": "money", "options": [{"id": "me", "label": "You pay"}]})}
@@ -43,7 +43,8 @@ def set_time(scene, moment):
 
 def world(scene):
     if scene.ctx is None:
-        scene.ctx = ctx = serve(scene.tmp, dict(VERDICTS), extra=SETTINGS)
+        scene.ctx = ctx = serve(scene.tmp, dict(VERDICTS), extra=RERUN + SETTINGS)
+        bug_tests_fail(ctx.world)
         scene.phone = ctx.daemon.notifier = Phone()
         scene.filed, scene.later = [], []
         set_time(scene, at(10))

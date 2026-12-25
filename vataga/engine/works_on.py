@@ -171,7 +171,8 @@ def with_steps(engine, flow, found, entries):
     """`found` with what the journal and the plan of the task's body say of its steps."""
     tries = engine.loaded.repository_value(engine.repository, "steps.tries")
     found = replace(found, steps_tries=tries)
-    plan, _, progress = plan_steps.of(engine.git, found.task.body, found.commit, entries)
+    filed = plan_steps.filed_of(engine.loaded, engine.repository, found.task.body, found.task.labels)
+    plan, _, progress = plan_steps.of(engine.git, filed, found.commit, entries)
     if plan is None:
         return found
     round_ = flow.round_of(found, entries)[0]
@@ -288,7 +289,8 @@ UNREADABLE = (("?", "unreadable", ""),)     # what `needs_work` holds when the t
 
 
 def handled_comments(engine, pr):
-    """`{thread id: {comment id: updated}}`: what every journal of a reference to PR `pr` (a workflow that works on a PR) recorded as handled."""
+    """`{thread id: {comment id: updated}}`: what every journal of a reference to PR `pr` (a workflow that works on a PR) recorded as handled; None
+    while one of them cannot be read."""
     handled = {}
     for repository, name in Journal.all(engine.state):
         if repository != engine.repository:
@@ -299,7 +301,10 @@ def handled_comments(engine, pr):
             continue
         if ref.id != str(pr) or engine.loaded.workflow_value(repository, ref.workflow, "works_on") != "pr":
             continue
-        for entry in Journal(repository, name, engine.state).read():
+        journal = Journal(repository, name, engine.state)
+        if journal.unreadable():
+            return None
+        for entry in journal.read():
             for thread, comments in ((entry.get("data") or {}).get("handled") or {}).items():
                 handled.setdefault(thread, {}).update(comments)
     return handled
@@ -307,8 +312,11 @@ def handled_comments(engine, pr):
 
 def comments_needing_work(engine, pr, threads):
     """The sorted `(thread id, comment id, updated)` of the comments of `threads` that someone but me wrote, that are no bot's, and that
-    neither a journal handled nor a comment of mine in the same thread answered (mine is later than their last edit)."""
+    neither a journal handled nor a comment of mine in the same thread answered (mine is later than their last edit). None of them while what was
+    handled is not known (`handled_comments`): a comment is not answered twice."""
     me, handled = engine.host.me().lower(), handled_comments(engine, pr)
+    if handled is None:
+        return ()
     found = []
     for thread in threads:
         answered = max((c.updated for c in thread.comments if c.author.lower() == me), default="")
@@ -421,7 +429,8 @@ def epics_in_queue(engine, workflow, since, queue):
         return Found()
     wanted = ((lambda epic: not epics.epic_delivered(engine, epic.id, epics.pair(engine, epic.id), local)) if needs_branch
               else (lambda epic: epic.state == "open"))
-    return Found([(Ref(repository, workflow, entry.epic.id, prefix), "") for entry in queue.entries if entry.kind == "epic" and wanted(entry.epic)])
+    return Found([(Ref(repository, workflow, entry.epic.id, prefix), "") for entry in queue.entries
+                  if entry.kind == "epic" and not epics.journal(engine, entry.epic.id).unreadable() and wanted(entry.epic)])
 
 
 def pr_facts(engine, ref, entries):

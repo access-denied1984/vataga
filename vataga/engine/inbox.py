@@ -517,8 +517,8 @@ def _replica_items(state, engine_of, read, loaded=None):
         if leases is None:
             from ..dispatch.adapters import hub as leasing       # which reads the engine
             leases = leasing.holders(state, engine.loaded)
-        source = roots.selected(state, reference, journals, leases.get(reference), settings.machine_name(engine.loaded))
-        if not source.machine:
+        source = roots.listed_from(state, reference, journals, leases.get(reference), settings.machine_name(engine.loaded))
+        if not source.machine or roots.journal_of(source).unreadable():
             continue
         try:
             ref = refs.of_name(engine.loaded, source.repository, source.name)
@@ -569,7 +569,10 @@ def listing(state, engine_of, read=None, loaded=None):
     state = state if state is not None else state_root()
     items = []
     for repository, name in Journal.all(state, notices=True):
-        entries = Journal(repository, name, state).listed()
+        journal = Journal(repository, name, state)
+        if name != NOTICES and journal.unreadable():        # nothing of the task is asked: what it asked is not known
+            continue
+        entries = journal.listed()
         asks = open_asks(entries)
         if name != NOTICES and (engine := engine_of(repository)) is not None:
             try:

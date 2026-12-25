@@ -362,6 +362,7 @@ class Git:
         self.w.fork_bases.append(base)
         return self.w.target if self.w.target and self.w.holds_target(head) else "fork"
     def text_at(self, rev, path): return self.files(rev).get(path)
+    def paths_at(self, rev): return sorted(self.files(rev))
 
     def changed_paths(self, base, head, renames=True):
         before, after = self.files(base), self.files(head)
@@ -482,6 +483,20 @@ def no_skills_machine():
 
 
 LOADED = settings.load(None, machine_file=no_skills_machine(), shipped=shipped.DIR)
+
+
+# What the workflow `finding` needs to file a task: the command that runs one test, and a test that it sees fail.
+RERUN = 'rerun = "rerun {tests}"\n'      # a key of the repository's table
+
+
+def bug(number):
+    """The test of the task `number` of one verdict of `triage`."""
+    return {"path": f"tests/bugs/test_bug_{number}.py", "text": "def test_bug():\n    assert False\n"}
+
+
+def bug_tests_fail(world):
+    """Every test of a bug that a command of `world` names fails."""
+    world.command_run = lambda folder, command: (1, "".join(f"FAILED {word}::test_bug - boom\n" for word in command.split() if word.startswith("tests/bugs/")))
 
 
 def build(tmp_path, verdicts=None, loaded=LOADED, titles=None, world=None, parents=True, apart=False):

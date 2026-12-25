@@ -4,7 +4,7 @@ from pytest_bdd import given, parsers, then, when
 
 from tests.product.steps.role_failed_steps import FINDINGS, step_until
 from tests.product.steps.workflow_steps import REFERENCE, journal, serve, settings_of, step_until_it_waits
-from tests.product.world import REPOSITORY
+from tests.product.world import REPOSITORY, RERUN, bug, bug_tests_fail
 from vataga.engine import findings
 from vataga.engine.journal import Journal
 
@@ -50,14 +50,17 @@ def investigate(outcome):
 
 
 def confirmed(cause="run.py resets the counter", *titles):
-    return ("confirmed", {"cause": cause, "reproduction": "run it", "test": "test_retry", "reason": "it loops",
-                          "tasks": [{"title": title, "body": "the cause"} for title in titles or ["stop the loop"]]})
+    return ("confirmed", {"cause": cause, "reproduction": "run it", "reason": "it loops",
+                          "tasks": [{"title": title, "body": "the cause", "test": bug(number)} for number, title in enumerate(titles or ["stop the loop"])]})
 
 
 def a_finding(scene, outcome, triage):
     """A finding of task 1 whose orchestrator places it as `outcome` and whose triage answers `triage`, one item per run."""
     ctx = scene.ctx
+    file, table = ctx.folder / "engine.toml", f"[repositories.{REPOSITORY}]\n"
+    file.write_text(file.read_text().replace(table, table + RERUN))
     settings_of(ctx, FINDINGS + '[repository_defaults.cards]\nconfirm = "none"\n')      # filed with nobody asked
+    bug_tests_fail(ctx.world)
     ctx.engine.agent.verdicts.update({("orchestrator", "finding"): investigate(outcome), ("triage", "finding"): triage})
     scene.comments = []
 

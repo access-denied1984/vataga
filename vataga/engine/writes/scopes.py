@@ -51,7 +51,7 @@ READS: dict[str, frozenset[str]] = {
     "git": frozenset(("folder", "exists", "prepare", "branches", "branch_head", "local_head", "worktree_of", "worktree", "checkout_detached",
                       "sync_branch", "take_in", "commit", "status_outside", "clean", "keep_work", "discard", "base_ahead", "commits_ahead", "unpushed", "merge_base", "clean_merge", "remove", "conflict", "outgoing",
                       "main_checkout", "integration_lock", "checkout_busy", "prepare_merge", "apply_merge", "recover_merge",
-                      "checkout_state", "contains", "changed_paths", "text_at", "fork_point", "changed_lines", "fetch", "build_merge", "merge_outgoing", "holds", "tracked", "checkout_commit",
+                      "checkout_state", "contains", "changed_paths", "paths_at", "text_at", "fork_point", "changed_lines", "fetch", "build_merge", "merge_outgoing", "holds", "tracked", "checkout_commit",
                       "resolution")),
 }
 
