@@ -753,6 +753,37 @@ of `push`, `push target`, `post review`, `reply in threads`, `resolve threads`, 
 
 A `push` and a `post review` wait only in a workflow that has their ask. `merge_without_owner` and `cards.confirm` are settings of their own.
 
+## `task_filing.parser`: what reads a task
+
+`repositories.<r>.task_filing.parser` (also `repository_defaults.task_filing.parser`, shipped `"steps"`) names the task parser of a repository.
+Everything that reads a plan asks it: the facts, the step a run is given, `step tests`, the body without its plan and the sizes the hub counts
+with. Why a plan cannot be read is said by the parser.
+
+- `steps`: the plan is the section `## Steps` of the task's text. Its fields are `steps` (the items listed, also when one cannot be read),
+  `size` (that of the task's one size label, else `""`) and `unread` (why the plan cannot be read, else `""`).
+- `""`: no plan and no fields, so a task is worked whole. A run's size is still that of the task's size label.
+- any other name: an entry point of the group `vataga.plan.parsers`.
+
+A name that no package or more than one registers, or whose parser cannot be loaded or made, is refused with the settings:
+`no parser '<name>'`.
+
+### A parser of a package
+
+A package adds a parser without a change of the engine:
+
+```toml
+[project.entry-points."vataga.plan.parsers"]
+checklist = "my_package.parser:Checklist"
+```
+
+The entry point names a class (or a function) that is called with no arguments and returns a `TaskParser` (`vataga/plan/domain/parser.py`):
+`fields` (`{name: type}`), `read(body, labels, size_labels)` returning a `Filed` (the plan or None, one value for each field, the problems) and
+`without_plan(body)`. `read` does no I/O and raises no error. A plan's `key` changes when its text does: the passed step tests are recorded
+under it.
+
+Install the package on every machine that loads these settings (the hub and each machine of the fleet), into the Python vataga runs on:
+a machine without it refuses the settings.
+
 ## `cards`: how the cards a role proposes are filed
 
 `repositories.<r>.cards` (also a table of `repository_defaults`):

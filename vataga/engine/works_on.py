@@ -171,7 +171,8 @@ def with_steps(engine, flow, found, entries):
     """`found` with what the journal and the plan of the task's body say of its steps."""
     tries = engine.loaded.repository_value(engine.repository, "steps.tries")
     found = replace(found, steps_tries=tries)
-    plan, _, progress = plan_steps.of(engine.git, found.task.body, found.commit, entries)
+    filed = plan_steps.filed_of(engine.loaded, engine.repository, found.task.body, found.task.labels)
+    plan, _, progress = plan_steps.of(engine.git, filed, found.commit, entries)
     if plan is None:
         return found
     round_ = flow.round_of(found, entries)[0]

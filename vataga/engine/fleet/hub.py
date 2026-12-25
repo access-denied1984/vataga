@@ -13,7 +13,6 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from ...plan.domain import plan_of
 from .. import problems, providers, settings
 from ..journal import Journal, state_root
 from ..scheme_flow import SchemeFlow
@@ -446,17 +445,17 @@ class Hub:
         entries = tuple(self.journal_entries(ref, reference))
         sizes = [""]
         if role == plan_steps.ROLE:
-            body = getattr(task, "body", "")
-            sizes = [plan_steps.size_of_run(engine.loaded, ref.repository, labels, step) for step in self.possible_steps(body, entries)]
+            filed = plan_steps.filed_of(engine.loaded, ref.repository, getattr(task, "body", ""), labels)
+            sizes = [plan_steps.size_of_run(engine.loaded, ref.repository, labels, step) for step in self.possible_steps(filed, entries)]
         return [{"task": choice_facts.TaskFacts(ref.repository, tuple(labels), entries, size)} for size in dict.fromkeys(sizes)]
 
     @staticmethod
-    def possible_steps(body, entries):
+    def possible_steps(filed, entries):
         """The steps the next worker run of the task may be given (None: the whole task). The hub may hold no branch of the task, so
         it cannot tell whether a recorded passed step is still in it: with one recorded, every step of the plan is possible, and the
         whole task is always possible for answers and excursions."""
         from .. import plan_steps
-        plan = plan_of(body or "")[0]
+        plan = filed.plan
         if plan is None:
             return [None]
         passed = {number for number, _ in plan_steps.passed_of(entries, plan.key)}

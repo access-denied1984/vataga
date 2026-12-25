@@ -3574,6 +3574,16 @@
             }
           }
         },
+        "task_filing": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "parser": {
+              "type": "string",
+              "description": "The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."
+            }
+          }
+        },
         "steps": {
           "type": "object",
           "additionalProperties": false,
@@ -4424,6 +4434,16 @@
                     "description": "The allowed outcomes that wait for the owner's yes."
                   }
                 }
+              }
+            }
+          },
+          "task_filing": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "parser": {
+                "type": "string",
+                "description": "The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."
               }
             }
           },

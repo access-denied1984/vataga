@@ -67,7 +67,7 @@ from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
 from . import entries as entries_module
 from . import rules as rules_module
 from . import trackers as trackers_module
-from ..plan.domain import SIZES, without_steps
+from ..plan.application import SIZES, without_plan
 from ..ports.tracker import TrackerError
 from . import findings as findings_module
 from . import remainders
@@ -1547,7 +1547,7 @@ def step_to_check(ctx):
     if ctx.subject is None or not ctx.branch:
         return None
     given = plan_steps.stepped(ctx.round)
-    plan, _, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    plan, _, progress = plan_steps.of(ctx.git, filed_subject(ctx), ctx.git.commit(ctx.branch), ctx.entries)
     if not given or plan is None or progress.next is None or (given.get("plan"), given.get("plan_step")) != (plan.key, progress.next.number):
         return None
     return plan, progress.next
@@ -2640,7 +2640,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     facts, part = ctx.facts, resolved
     if given:           # the run holds the step, not the task: the card without its plan, and the one step
         plan, progress = given
-        facts = replace(facts, task=replace(facts.task, body=without_steps(facts.task.body)))
+        facts = replace(facts, task=replace(facts.task, body=without_plan(plan_steps.parser_of(loaded, ctx.engine.repository), facts.task.body)))
         part = resolved + "\n" + plan_steps.prompt_part(plan, progress.next, progress.done, ctx.round, repository_value(ctx, "rules.target_tag"))
     return PROMPT.format(brief=probe.brief_text(role, loaded), about=ctx.works.describe(ctx.engine, facts), step=part, inputs=inputs.blocks(ctx, role),
                          folder=folder, branch=ctx.branch or DETACHED, work=work, history=history(ctx, role),
@@ -3020,6 +3020,11 @@ def enter_remainder(ctx, role, data):
         ctx.journal.append({"note": f"a remainder of {role} was not entered: {error}", "source": "engine"})
 
 
+def filed_subject(ctx):
+    """The task `ctx` is about as the parser of its repository reads it."""
+    return plan_steps.filed_of(ctx.loaded, ctx.engine.repository, ctx.subject.body, ctx.subject.labels)
+
+
 def planned_step(ctx, step, role):
     """`(problems, given)`: `given` is `(plan, progress)` when the run of `role` about to start at `step` is given the next step of its task's plan,
     else None: it is the worker's own visit (no excursion, no answer) of a node whose workflow routes the result `step`, on a task whose plan has a
@@ -3028,7 +3033,7 @@ def planned_step(ctx, step, role):
     if role != plan_steps.ROLE or reruns is None or ctx.via or ctx.answers or not isinstance(ctx.subject, ports.Task) or not ctx.branch \
             or not reruns(step, plan_steps.STEP):
         return (), None
-    plan, problems, progress = plan_steps.of(ctx.git, ctx.subject.body, ctx.git.commit(ctx.branch), ctx.entries)
+    plan, problems, progress = plan_steps.of(ctx.git, filed_subject(ctx), ctx.git.commit(ctx.branch), ctx.entries)
     return problems, (plan, progress) if plan is not None and progress.next is not None else None
 
 
