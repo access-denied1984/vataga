@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from pytest_bdd import given, parsers, then, when
 
+from vataga.dispatch.application.ready import record_event
 from vataga.engine import inbox, processes, run
 from vataga.engine.agent import FINISHED, RUNNING
 from vataga.engine.chat import hold_sends, outbox
@@ -444,7 +445,7 @@ def shown(scene):
 
 
 class Reads:
-    """GitHub's requests as `pause_reads` reads them: paused until `until`, or not paused (None)."""
+    """GitHub's requests as the front reads them: paused until `until`, or not paused (None)."""
     def __init__(self, until):
         self.until, self.remaining = until, 3
 
@@ -452,16 +453,31 @@ class Reads:
         return self.until
 
 
-def idle_daemon(world):
-    """The daemon's facts for `watch_idle`: a slot is free and a task could start, but none has started for long."""
-    daemon, value = world.daemon, world.daemon.value
-    daemon.value = lambda key: 60 if key == "daemon.idle_notice" else value(key)
-    daemon.may_start = lambda repository: True
-    daemon.free_for = lambda repository: 1
-    daemon.could_start = lambda repository, engine: True
-    daemon.moved_to = daemon.update_asked = daemon.paused_until = None
-    daemon.started["alpha"] = 0.0
-    return daemon
+def github_says(world, remaining):
+    """What GitHub last said of the account alpha reads through: `remaining` requests, reset in ten minutes of the world's clock."""
+    core, now = world.core, world.clock()
+    core.intake.store.set_reserve(core.intake.account_name(core.engine("alpha"), "host", "github"), remaining, now + 600, now)
+
+
+def reads_paused(world):
+    github_says(world, 3)
+    world.core.watch_paused_reads()
+
+
+def reads_go_on(world):
+    github_says(world, 5000)
+    world.core.watch_paused_reads()
+
+
+def idle_core(world):
+    """The core's facts for `watch_idle`: a slot is free and a task could start, but none has started for long."""
+    core, value = world.core, world.core.value
+    core.value = lambda key: 60 if key == "daemon.idle_notice" else value(key)
+    core.may_start = lambda repository: True
+    core.free_for = lambda repository: 1
+    core.started["alpha"] = 0.0
+    record_event(core.store, "retry", "alpha", "alpha#1", {}, 0.0)
+    return core
 
 
 def give(scene, kind):
@@ -472,10 +488,9 @@ def give(scene, kind):
     elif kind == NEWER:
         run.newer_run(SimpleNamespace(engine=world.engine("alpha")), scene.handle)
     elif kind == PAUSED:
-        daemon.stats = Reads(time.time() + 600)
-        daemon.pause_reads()
+        reads_paused(world)
     elif kind == IDLE:
-        idle_daemon(world).watch_idle(1000.0)
+        idle_core(world).watch_idle("alpha", 1000.0)
     elif kind == REVOKED:
         from vataga.engine.fleet.runner import Runner
         Runner.notice(SimpleNamespace(loaded=SimpleNamespace(value=lambda key: "https://hub.example"), noticed=False), daemon)
@@ -523,7 +538,7 @@ def _earlier_daemon_idle(scene):
 
 @when("a step of the repository starts")
 def _step_starts(scene):
-    world_of(scene).daemon.moving("alpha")
+    world_of(scene).core.moving("alpha")
 
 
 @when("the daemon gives the notice of newer runs again for another run")
@@ -533,9 +548,7 @@ def _newer_again(scene):
 
 @when("the daemon reads with no pause")
 def _reads_unpaused(scene):
-    world = world_of(scene)
-    world.daemon.stats = Reads(None)
-    world.daemon.pause_reads()
+    reads_go_on(world_of(scene))
 
 
 @when("the update of the daemon goes through")
@@ -557,10 +570,9 @@ def _cause_over(scene, kind):
     if kind == REFUSED:
         _update_goes_through(scene)
     elif kind == PAUSED:
-        world.daemon.stats = Reads(None)
-        world.daemon.pause_reads()
+        reads_go_on(world)
     elif kind == IDLE:
-        world.daemon.moving("alpha")
+        world.core.moving("alpha")
     else:
         raise AssertionError(f"no cause of {kind!r}")
 

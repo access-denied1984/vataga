@@ -200,6 +200,8 @@ class Core:
         self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.next_holds, self.next_rules_waits, self.holds_closed = 0.0, 0.0, set()
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
+        self.moved = set()       # the repositories where a step has started since the core began (`moving`)
+        self.paused, self.pause_shown = set(), {}       # the repositories whose reads are paused; by repository, the reset its notice tells (None: no notice)
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
         self.record_until = None        # while the finished runs found at a start are recorded and no queue is read: when that wait ends
 
@@ -393,6 +395,7 @@ class Core:
         self.flush_chats(now)
         self.dispatch(now)
         self.end_recording(now)
+        self.watch_paused_reads()
         self.watch_idle_queues(now)      # after the dispatch: what starts in this turn has not stood still
         self.record_held()
 
@@ -507,6 +510,9 @@ class Core:
         self.busy_until.pop(repository, None)
         self.migrated.discard(repository)
         self.unmigrated.pop(repository, None)
+        self.moved.discard(repository)
+        self.paused.discard(repository)
+        self.pause_shown.pop(repository, None)
         self.rounds = {reference for reference in self.rounds if reference.rpartition("#")[0] != repository}
         self.chat_wait = {reference: ref for reference, ref in self.chat_wait.items() if ref.repository != repository}
         self.log(f"core: {repository} is handed over no longer")
@@ -1556,6 +1562,48 @@ class Core:
         if self.door is not None:
             self.door.front.inbox_changed = True
 
+    def watch_paused_reads(self):
+        """One inbox notice for each GitHub account whose reads are paused (`daemon.rate_reserve`), in journal 0 of the first pulled repository
+        that reads through it, closed when the reads go on. The first look at a repository closes the notice an earlier daemon left, and asks
+        again when the pause goes on."""
+        if self.intake is None:
+            return
+        told = set()        # the accounts that have their notice
+        for repository in sorted(self.pulled):
+            engine = self.engine(repository)
+            if engine is None:
+                continue
+            try:
+                found = self.intake.paused_reads(engine)
+                if found is None:
+                    self.paused.discard(repository)
+                else:
+                    self.paused.add(repository)
+                shown = None if found is None or found[0] in told else found[1]
+                if found is not None:
+                    told.add(found[0])
+                until = shown.reset if shown is not None else None
+                if repository not in self.pause_shown or self.pause_shown[repository] != until:
+                    self.tell_pause(repository, shown)
+                    self.pause_shown[repository] = until
+            except Exception as error:      # a notice that cannot be written must not stop the queue
+                self.log(f"core: {repository}: the notice of the paused reads was not kept: {error}")
+
+    def tell_pause(self, repository, reserve):
+        """Close the notice of a paused read in journal 0 of the repository, and ask it anew for the `reserve` GitHub told (None: not)."""
+        notices = Journal(repository, 0, self.state)
+        ask = inbox.open_ask_of(notices.read(), daemon.RATE_LIMITED_TOKEN, daemon.RATE_LIMITED)
+        if ask:
+            notices.append(inbox.closing_step(ask, "core", "resumed"))
+        if reserve is not None:
+            at = datetime.fromtimestamp(reserve.reset).astimezone().isoformat(timespec="seconds")
+            notices.append({"asked": f"{daemon.RATE_LIMITED}: reads paused until {at}", "token": daemon.RATE_LIMITED_TOKEN, "options": {},
+                            "head": None, "source": "core", "reason": f"GitHub has {reserve.remaining} requests left (daemon.rate_reserve is "
+                            f"{self.loaded_of(repository).value('daemon.rate_reserve')})"})
+            self.log(f"core: {repository}: {daemon.RATE_LIMITED}: reads paused until {at}")
+        if (ask or reserve is not None) and self.door is not None:
+            self.door.front.inbox_changed = True
+
     def watch_idle_queues(self, now):
         """The idle queue of each pulled repository; a runner's is its hub's to watch."""
         for repository in [] if self.remote else sorted(self.pulled):
@@ -1565,7 +1613,7 @@ class Core:
         """A free slot, a task that could start, starting allowed, and no start for `daemon.idle_notice` seconds: one inbox notice in the
         repository's journal 0, closed when a step of the repository starts (`moving`)."""
         limit = self.value("daemon.idle_notice")
-        if limit <= 0 or self.holds_for_update() or not self.may_start(repository) or self.free_for(repository) <= 0:
+        if limit <= 0 or self.holds_for_update() or repository in self.paused or not self.may_start(repository) or self.free_for(repository) <= 0:
             return
         if sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return      # every thread is hung: its own notice says why no step starts
@@ -1590,11 +1638,15 @@ class Core:
     def moving(self, repository):
         """A step of the repository started: the idle clock begins again, and an open idle notice is closed."""
         self.started[repository] = self.clock()
-        if repository in self.idle_open:
+        first = repository not in self.moved      # the first start since the core began: the notice an earlier daemon asked is closed too
+        self.moved.add(repository)
+        if repository in self.idle_open or first:
             self.idle_open.discard(repository)
             notices = Journal(repository, 0, self.state)
             if ask := inbox.open_ask_of(notices.read(), daemon.IDLE_TOKEN, daemon.IDLE):
                 notices.append(inbox.closing_step(ask, "core", "moving"))
+                if self.door is not None:
+                    self.door.front.inbox_changed = True
 
     # ---- the code
 

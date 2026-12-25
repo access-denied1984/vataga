@@ -2,16 +2,22 @@
 from vataga.intake.domain.budget import Budget, RateLimited, busy_text, source_of
 
 
+def reserve_pause(store, account: str, rate_reserve: int, now: float):
+    """What GitHub last said of `account` while its reads are paused: fewer requests are left than `rate_reserve` and the reset is still to come."""
+    if rate_reserve <= 0:
+        return None
+    told = store.reserve(account)
+    return told if told is not None and told.remaining < rate_reserve and told.reset > now else None
+
+
 def room(store, account: str, budget: Budget | None, kind: str, now: float, rate_reserve: int = 0) -> float:
     """0 when a request of `kind` may go now, else the time it may: the account is busy (refused), the window is full, or, for a read, GitHub
     reports fewer requests left than `rate_reserve`. Nothing is spent."""
     busy = store.busy(account)
     if busy is not None and busy.until > now:
         return busy.until
-    if kind == "read" and rate_reserve > 0:
-        told = store.reserve(account)
-        if told is not None and told.remaining < rate_reserve and told.reset > now:
-            return told.reset
+    if kind == "read" and (told := reserve_pause(store, account, rate_reserve, now)) is not None:
+        return told.reset
     if budget is None:
         return 0.0
     return budget.room(store.spent(account, now - budget.window), kind, now)
