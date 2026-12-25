@@ -200,6 +200,7 @@ class Core:
         self.next_holds, self.next_rules_waits, self.holds_closed = 0.0, 0.0, set()
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.next_safety = self.clock() + self.value("daemon.safety_interval")
+        self.record_until = None        # while the finished runs found at a start are recorded and no queue is read: when that wait ends
 
     # ---- the start
 
@@ -234,9 +235,35 @@ class Core:
         for lease in self.store.leases():
             if lease.executor == self.executor:
                 self.look_at_runs(lease.reference, now, 1)      # a run it held may have ended while no core ran
+        self.find_unrecorded(now)
         self.cursor = self.store.last_event()
         self.look_for_unfinished(self.pulled)
         self.log(f"core started: epoch {self.executor.epoch}, repositories {', '.join(sorted(self.pulled)) or 'none'}")
+
+    def find_unrecorded(self, now):
+        """Each task with a finished run its journal does not have is ready. Until they are stepped, for `daemon.start_record_wait` seconds at
+        most, the queue is not read and nothing new starts (`records_only`, `end_recording`). A runner reads no queue."""
+        if self.remote:
+            return
+        for reference, _entries in self.journals(self.pulled):
+            if self.held_unmigrated(reference) or self.class_of(reference) != 0:
+                continue
+            lease = self.store.lease(reference)
+            if lease is None or lease.executor == self.executor:        # another machine's task is its to record
+                events.run_ended(self.store, reference, now)
+                self.record_until = now + self.value("daemon.start_record_wait")
+
+    def records_only(self):
+        """Whether a step may only record what has finished: at a start, and while an update of the code waits."""
+        return self.record_until is not None or self.holds_for_update()
+
+    def end_recording(self, now):
+        """After a dispatch: the records of the start are over when it left no step or read to wait for, or their time has passed."""
+        if self.record_until is None:
+            return
+        if now < self.record_until and (self.reading or any(not flight.hung for flight in self.flights.values())):
+            return
+        self.record_until = None
 
     def watch_all(self):
         """The runs of every task of the pulled repositories are watched: a core that starts finds the runs an earlier one left."""
@@ -358,6 +385,7 @@ class Core:
         self.expire(now)
         self.flush_chats(now)
         self.dispatch(now)
+        self.end_recording(now)
         self.watch_idle_queues(now)      # after the dispatch: what starts in this turn has not stood still
         self.record_held()
 
@@ -565,6 +593,8 @@ class Core:
                 self.versions[ref.text()] = version
             for reference in events.found(self.store, repository, changed, now, titles):
                 self.log(f"core: {reference}: found")
+        if self.record_until is not None and now < self.record_until:
+            return      # the finished runs of a start are recorded before a queue is read
         for repository in sorted(self.pulled):
             if repository in self.passing:
                 continue
@@ -824,8 +854,9 @@ class Core:
     # ---- the steps
 
     def dispatch(self, now):
-        """Take the ready tasks into the free slots, under a lease each, and step them on the pool."""
-        if self.exit_code is not None or self.holds_for_update() or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
+        """Take the ready tasks into the free slots, under a lease each, and step them on the pool. While `records_only` only the tasks with
+        something to record are taken."""
+        if self.exit_code is not None or sum(1 for flight in self.flights.values() if flight.hung) >= self.workers:
             return
         free = {repository: max(0, self.free_for(repository)) for repository in self.pulled
                 if self.engine(repository) is not None}
@@ -838,7 +869,7 @@ class Core:
         state = self.state if self.state is not None else state_root()
 
         def may(reference, taken):
-            return ((self.may_start(reference.rpartition("#")[0]) or (not self.machine_causes.get(reference.rpartition("#")[0]) and reference.rpartition("#")[0] not in self.token_causes and self.class_of(reference) == 0))
+            return (self.may_take_up(reference)
                     and problem_cases.may_ask(found, reference, {*self.flights, *taken})
                     and (not on_hub or hub.may_take(state, self.loaded, self.store, self.machine, reference)))
 
@@ -870,6 +901,13 @@ class Core:
                 with self.store.transaction() as tx:
                     tx.drop_ready(item.reference)
 
+    def may_take_up(self, reference):
+        """Whether the task's step may be taken now: its repository may start, or the step records what has finished."""
+        repository = reference.rpartition("#")[0]
+        if not self.records_only() and self.may_start(repository):
+            return True
+        return not self.machine_causes.get(repository) and repository not in self.token_causes and self.class_of(reference) == 0
+
     def dispatch_leased(self, free, found, now):
         """A runner steps the ready tasks whose lease it holds and that did not expire, then takes new ones from its hub into the slots left."""
         total = self.value("queue.parallel") - self.held_slots()
@@ -877,13 +915,15 @@ class Core:
             lease = self.store.lease(item.reference)
             if (lease is None or lease.executor != self.executor or lease.until <= now or item.reference in self.flights
                     or item.reference in self.unreported or total <= 0 or free.get(item.repository, 0) <= 0
-                    or (not self.may_start(item.repository) and (self.machine_causes.get(item.repository) or item.repository in self.token_causes or self.class_of(item.reference) != 0))
+                    or not self.may_take_up(item.reference)
                     or not problem_cases.may_ask(found, item.reference, self.flights)):
                 continue
             with self.store.transaction() as tx:
                 tx.drop_ready(item.reference)
             total, free[item.repository] = total - 1, free[item.repository] - 1
             self.start_step(lease, now)
+        if self.records_only():
+            return
         slots = {}
         for repository, count in sorted(free.items()):
             if self.may_start(repository) and (count := min(count, total)) > 0:
@@ -989,7 +1029,8 @@ class Core:
         self.log(f"core: {reference}: step")
         self.moving(repository)
         self.mark(reference, engine, ref)
-        stepped = engine if self.may_start(repository) else replace(engine, hold=True)      # held: it records a finished run and starts nothing
+        starts = not self.records_only() and self.may_start(repository)
+        stepped = engine if starts else replace(engine, hold=True)      # held: it records a finished run and starts nothing
         self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, stepped, ref), now)
 
     def release(self, lease, now):

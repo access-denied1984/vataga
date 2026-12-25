@@ -237,6 +237,8 @@ def _alpha_step_ends(scene):
     if world.core is not None:          # the core's step: its thread ends, and the core's next turn applies the outcome
         world.core.flights["alpha#1"].future.result(timeout=10)
         world.tick()
+        if world.core.holds_for_update():       # its door updates the code at a turn that finds no step in flight
+            world.wait_exit(RESTART_CODE)
         return
     world.wait_exit(RESTART_CODE)
     assert world.remote.head() == world.new_commit

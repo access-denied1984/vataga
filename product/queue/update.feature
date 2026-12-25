@@ -24,7 +24,7 @@ Feature: An update of the daemon
 
   Rule: An update holds the repositories only while a step is in flight
 
-    @target @task-1496
+    @task-1496
     Scenario: The update waits for a step in flight and starts no new run meanwhile
       Given the repositories alpha and beta each have a task whose next step starts a worker
       And the worker of task 2 of beta has finished
@@ -162,7 +162,7 @@ Feature: An update of the daemon
 
   Rule: After a start the results of finished runs are recorded first, before the queue is read
 
-    @target @task-1496
+    @task-1496
     Scenario: A finished worker is recorded before the queue is read
       Given the worker of task 1 finished while the daemon was gone
       And the tracker answers the queue slowly
@@ -170,7 +170,7 @@ Feature: An update of the daemon
       Then the result of the worker of task 1 is recorded before the queue of the tracker is read
       And no new run was started before the queue was read
 
-    @target @task-1496
+    @task-1496
     Scenario: More finished runs than free slots are all recorded before the queue is read
       Given only two steps may run at a time
       And the workers of tasks 1, 2, 3 and 4 finished while the daemon was gone
