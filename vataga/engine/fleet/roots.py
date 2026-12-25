@@ -58,3 +58,12 @@ def selected(state, reference, found: list[Physical], holder: str | None, local_
     if "" in held:
         return held[""]
     return max((held[machine] for machine in sorted(held)), key=last_at, default=None)       # max keeps the first of equals
+
+
+def listed_from(state, reference, found: list[Physical], holder: str | None, local_name: str) -> Physical | None:
+    """`selected` for the pages, which answer whatever the journals hold: where the last one written cannot be told because a journal cannot be
+    read, that journal, so that the task is shown as standing."""
+    try:
+        return selected(state, reference, found, holder, local_name)
+    except (OSError, ValueError):
+        return next(one for one in found if one.reference == reference and journal_of(one).unreadable())

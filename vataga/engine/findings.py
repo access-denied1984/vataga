@@ -386,11 +386,13 @@ def split_repair(engine, source, parts, loaded):
 
 
 def repair_journals(engine):
-    """`(journal, entries)` of each finding of a repair of `engine`'s repository, by the name of the journal."""
+    """`(journal, entries)` of each finding of a repair of `engine`'s repository whose journal can be read, by the name of the journal."""
     for name_of, name in sorted(Journal.all(engine.state)):
         if name_of != engine.repository:
             continue
         journal = Journal(name_of, name, engine.state)
+        if journal.unreadable():
+            continue
         entries = journal.listed()
         if any("finding" in entry and "repair" in entry for entry in entries):
             yield journal, entries

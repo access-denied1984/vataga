@@ -1,4 +1,5 @@
 """A journal that cannot be read holds back its own task and no other (#1529)."""
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,8 @@ from tests.dispatch.unstarted_core import core_of
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.adapters import jobs, notices
 from vataga.dispatch.application.ready import record_event
-from vataga.engine import daemon, refs, run
+from vataga.engine import api, daemon, findings, refs, run
+from vataga.engine.fleet import roots
 from vataga.engine.journal import Journal
 
 
@@ -159,3 +161,58 @@ def test_a_step_that_looks_at_who_runs_on_a_branch_passes_over_a_journal_that_ca
     Journal("alpha", 1, found.state).append({"step": "nothing", "result": "ok", "source": "engine"})
     damage(found)
     assert run.branch_users(found.engine("alpha"), "feat/x") == []
+
+
+def asked_of(found, repository, number):
+    """An open question in the journal of the task."""
+    Journal(repository, number, found.state).append(
+        {"asked": "owner", "token": "t", "options": {"go": "worker"}, "source": "engine"})
+
+
+def test_the_pages_answer_and_show_the_damaged_task_as_standing(world):
+    found, _ = in_work_then_damaged(world)
+    found.start_core()
+    turns(found, 2)
+    asked_of(found, "beta", 2)
+    server = SimpleNamespace(daemon=found.daemon, loaded=found.loaded)
+
+    status, rows = api.get_tasks(server, {"view": "page"}, {}, b"")
+    rows = {row["ref"]: row for row in rows}
+    assert status == 200 and "beta#2" in rows
+    damaged = rows["alpha#1"]
+    assert (damaged["state"], damaged["step"], damaged["kind"]) == ("waiting", "waits: its journal cannot be read", "now")
+    assert str(Journal("alpha", 1, found.state).path) in damaged["last_output"]
+
+    status, items = api.get_inbox(server, {}, {}, b"")
+    assert status == 200 and {item["ref"] for item in items} >= {"beta#2"}
+    assert api.get_queue(server, {}, {}, b"")[0] == 200
+    status, error = api.get_task(server, {"ref": "alpha%231"}, {}, b"")
+    assert status == 500 and str(Journal("alpha", 1, found.state).path) in error["error"]
+
+
+def test_the_list_of_the_delivered_passes_over_a_journal_that_cannot_be_read(tmp_path):
+    broken(tmp_path)
+    assert daemon.done_rows(core_of(tmp_path).cache["alpha"].loaded, tmp_path / "state", {}, datetime.now(timezone.utc)) == []
+    broken(tmp_path / "state")
+    assert daemon.done_rows(core_of(tmp_path).cache["alpha"].loaded, tmp_path / "state", {}, datetime.now(timezone.utc)) == []
+
+
+def test_the_findings_of_a_repair_are_read_beside_a_journal_that_cannot_be_read(tmp_path):
+    broken(tmp_path)
+    Journal("alpha", 2, tmp_path).append({"finding": {}, "repair": "x"})
+    assert [journal.path.stem for journal, _ in findings.repair_journals(SimpleNamespace(repository="alpha", state=tmp_path))] == ["2"]
+
+
+def test_the_notice_of_newer_runs_stays_while_a_journal_cannot_be_read(tmp_path):
+    broken(tmp_path)
+    notice = Journal("alpha", 0, tmp_path)
+    notice.append({"asked": run.NEWER_RUNS, "token": run.NEWER_RUNS_TOKEN, "options": {}, "source": "daemon"})
+    before = notice.read()
+    daemon.close_newer(SimpleNamespace(repository="alpha", state=tmp_path))
+    assert notice.read() == before
+
+
+def test_the_pages_read_from_a_replica_that_cannot_be_read_when_no_newest_journal_can_be_told(tmp_path):
+    broken(tmp_path)
+    found = [roots.Physical(machine, "alpha", "1", tmp_path) for machine in ("one", "two")]
+    assert roots.listed_from(tmp_path, "alpha#1", found, None, "hub") == found[0]
