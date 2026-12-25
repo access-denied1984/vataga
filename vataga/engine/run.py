@@ -58,10 +58,10 @@ from ..adapters.github.git_tools import git as run_git
 from ..agents.protocol import Endpoint
 from ..adapters.github.issues_transport import SERVICE_REASONS
 from ..dispatch.application import failures, needs as need_cases
-from ..findings.application import repair as repairs
+from ..findings.application import bug_tests, repair as repairs
 from ..questions import application as questions
 from . import machine_check, problems as problem_store
-from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, bug_tests, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
+from . import adapter_agent, agent_hooks, answer_check, answer_schema, agents, checks, question_check, choice_facts, epics, guard, includes, inputs, isolation, languages, model_choice, model_rules, model_use, probe, processes, providers, refs, runtimes, settings, settings_view, skills, targets, test_runs, tools
 from . import pr_body as pr_body_text
 from .agent import FAILED, FINISHED, RUNNING, UNKNOWN, AgentError
 from . import entries as entries_module
@@ -1670,6 +1670,9 @@ def proposed_tests(folder, items, tests_folder):
         why = bug_tests.refusal(path, tests_folder)
         if why is None and not file.resolve().is_relative_to(home):      # a link of the repository leads elsewhere
             why = bug_tests.outside(tests_folder)
+        if why is None and (any(parent.exists() and not parent.is_dir() for parent in file.parents)
+                            or any(path.startswith(f"{other}/") or other.startswith(f"{path}/") for other in tests)):
+            why = bug_tests.IN_A_FILE
         if why is None and (path in tests or file.exists() or file.is_symlink()):
             why = bug_tests.EXISTS
         if why:
@@ -1722,7 +1725,7 @@ def prove_tests_recover(ctx, step, started):
     output = runner.output(handle) if ran else ""
     remove_tests(info["folder"], info["tests"])
     pattern = repository_value(ctx, "checks.outcome_from")
-    problems = info["problems"] + [f"{path}: {why}" for path in info["tests"] if (why := bug_tests.unshown(path, output, pattern))]
+    problems = info["problems"] + [f"{path}: {why}" for path in info["tests"] if (why := bug_tests.unshown(path, checks.outcomes(output, pattern), output))]
     if not problems:
         return Done("ok", head=info.get("head"))
     lines = ctx.loaded.value("daemon.output_tail_lines")

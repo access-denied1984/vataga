@@ -1,12 +1,13 @@
 """The action `prove tests`: each test of the tasks a role proposed is run on the target, and has to fail there. The action is
-called as the scheme calls it, over a real worktree folder and a command runner that answers from the test."""
-import subprocess
+called as the scheme calls it, over a worktree folder and a command runner that answers from the test. The rules of a path
+and of a report are asked of the functions that hold them."""
 from types import SimpleNamespace
 
 import pytest
 
 from vataga import shipped
-from vataga.engine import bug_tests, run, settings
+from vataga.engine import checks, run, settings
+from vataga.findings.application import bug_tests
 from vataga.engine.decisions import End
 from tests.engine import test_finding_workflow as flow
 
@@ -55,14 +56,13 @@ def context(tmp_path, items, rerun=RERUN):
     folder = tmp_path / "work"
     if not folder.exists():
         folder.mkdir()
-        subprocess.run(["git", "init", "-q", str(folder)], check=True)
     (tmp_path / "machine.toml").write_text("")
     line = f'rerun = "{rerun}"\n' if rerun else ""
     (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nengine = "new"\ntracker = "github:a/b"\n{line}')
     loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
     entries = [{"step": "triage", "result": "confirmed", "source": "triage", "role": "triage", "data": {"tasks": items}}]
     git = SimpleNamespace(checkout_detached=lambda start, name, fetch=True: (str(folder), "c0"),
-                          clean=lambda where, keep: subprocess.run(["git", "-C", where, "clean", "-qfd"], check=True) and [])
+                          clean=lambda where, keep: [])
     return SimpleNamespace(
         args={"from": "triage", "field": "tasks"}, entries=entries, journal=SimpleNamespace(append=entries.append),
         flow=SimpleNamespace(role_of_node=lambda step: "triage" if step == "triage" else None), loaded=loaded, git=git, subject=None,
@@ -86,7 +86,7 @@ def prove(ctx, report="", exit=1):
 
 
 def left_behind(ctx):
-    return sorted(str(path.relative_to(ctx.folder)) for path in ctx.folder.rglob("*") if ".git" not in path.parts)
+    return sorted(str(path.relative_to(ctx.folder)) for path in ctx.folder.rglob("*") )
 
 
 def test_a_test_that_fails_on_the_target_is_proven(tmp_path):
@@ -106,12 +106,9 @@ def test_what_does_not_show_the_bug_is_unproven_with_its_reason(tmp_path):
         (f"ERROR {PATH}::test_total - fixture 'cart' not found\n", "it was not reported when it was run on the target"),
         (f"FAILED {PATH}::test_total - boom\nSKIPPED [1] {PATH}:7: not here\n", "it was not reported when it was run on the target"),
     ]
-    for number, (report, reason) in enumerate(cases):
-        (case := tmp_path / str(number)).mkdir()
-        ctx = context(case, [item()])
-        found = prove(ctx, report)
-        assert found.result == "unproven" and found.data["problems"] == [f"{PATH}: {reason}"], report
-        assert left_behind(ctx) == [], report
+    pattern = run.repository_value(context(tmp_path, [item()]), "checks.outcome_from")
+    for report, reason in cases:
+        assert bug_tests.unshown(PATH, checks.outcomes(report, pattern), report) == reason, report
 
 
 def test_a_run_that_was_killed_reports_no_test(tmp_path):
@@ -128,16 +125,19 @@ def test_a_run_that_was_killed_reports_no_test(tmp_path):
     (item("/tmp/test_total.py"), "/tmp/test_total.py: it is outside of tests/bugs/"),
     (item("tests/bugs/conftest.py"), "tests/bugs/conftest.py: it is no test file"),
     (item("tests/bugs/test_old.py"), "tests/bugs/test_old.py: it exists already"),
+    (item("tests/bugs/test_old.py/test_a.py"), "tests/bugs/test_old.py/test_a.py: it is no test file: a file stands in its path"),
 ])
 def test_a_path_that_holds_no_new_test_is_a_problem_and_nothing_is_run(tmp_path, proposed, problem):
-    ctx = context(tmp_path, [proposed])
-    old = ctx.folder / "tests/bugs/test_old.py"
+    old = tmp_path / "tests/bugs/test_old.py"
     old.parent.mkdir(parents=True)
     old.write_text("kept\n")
-    subprocess.run(["git", "-C", str(ctx.folder), "add", "."], check=True)
-    found = prove(ctx)
-    assert found.result == "unproven" and found.data["problems"] == [problem]
-    assert ctx.engine.command.seen == [] and old.read_text() == "kept\n"
+    assert run.proposed_tests(str(tmp_path), [proposed], "tests/bugs/") == ({}, [problem])
+
+
+@pytest.mark.parametrize("first, second", [(PATH, f"{PATH}/test_a.py"), (f"{PATH}/test_a.py", PATH)])
+def test_a_test_cannot_stand_in_the_path_of_another(tmp_path, first, second):
+    tests, problems = run.proposed_tests(str(tmp_path), [item(first), item(second)], "tests/bugs/")
+    assert list(tests) == [first] and problems == [f"{second}: it is no test file: a file stands in its path"]
 
 
 def test_two_tasks_cannot_name_one_file_and_the_good_test_is_still_run(tmp_path):

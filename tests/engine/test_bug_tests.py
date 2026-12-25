@@ -1,7 +1,7 @@
-"""The section `## Test` of a text: the test of a bug, written and read back (`vataga/engine/bug_tests.py`)."""
+"""The section `## Test` of a text: the test of a bug, written and read back (`vataga/findings/domain/bug_tests.py`)."""
 import pytest
 
-from vataga.engine import bug_tests
+from vataga.findings.application import bug_tests
 
 PATH = "tests/bugs/test_total.py"
 TEXT = "from cart import total\n\n\ndef test_total_of_nothing():\n    assert total([]) == 0\n"

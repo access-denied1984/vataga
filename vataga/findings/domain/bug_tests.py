@@ -3,14 +3,13 @@ section `## Test` in a text of the tracker, written by `write` and read back by 
 import re
 from pathlib import PurePosixPath
 
-from . import checks
-
 HEADING = "## Test"
 _FENCE_LINE = re.compile(r"(\s*)(`{3,}|~{3,}|)(.*)")
 _FILE_LINE = re.compile(r"File: `([^`]+)`")
 _TEST_NAME = re.compile(r"test_[^.]*\.\w+|.+_test\.\w+|.+\.(test|spec)\.\w+")
 NO_TEST = "it has no test"
 EXISTS = "it exists already"
+IN_A_FILE = "it is no test file: a file stands in its path"
 PASSES = "it passes without the change"
 NOT_REPORTED = "it was not reported when it was run on the target"
 
@@ -28,14 +27,14 @@ def refusal(path, folder):
     return None if _TEST_NAME.fullmatch(parts[-1]) else "it is no test file"
 
 
-def unshown(path, output, pattern):
+def unshown(path, outcomes, output):
     """Why the output of a run does not show the bug of the test file `path`, or None: every test of the file has to be reported,
-    and as failed. `pattern` reads the outcomes (`checks.outcomes`); a test that was skipped or expected to fail did not run to a failure."""
-    found = [outcome for test, outcome in checks.outcomes(output, pattern).items() if test == path or test.startswith(path + "::")]
+    and as failed. `outcomes` is `{id: outcome}` as read from `output`; a test that was skipped or expected to fail did not run to a failure."""
+    found = [outcome for test, outcome in outcomes.items() if test == path or test.startswith(path + "::")]
     skipped = re.search(rf"^(SKIPPED \[\d+\]|XFAIL|XPASS) {re.escape(path)}(?=:|\s|$)", output, re.MULTILINE)
-    if not found or skipped or checks.ERROR in found:
+    if not found or skipped or "error" in found:
         return NOT_REPORTED
-    return PASSES if checks.PASSED in found else None
+    return PASSES if "passed" in found else None
 
 
 def write(body, path, text):
@@ -55,8 +54,8 @@ def write(body, path, text):
 def read(body):
     """`{"path", "text"}` of the last whole section of `body`, or None. The text ends with a newline."""
     lines = (body or "").replace("\r\n", "\n").split("\n")      # not `splitlines`: it also breaks at characters a test may hold
-    outside, _ = _walk(lines)
-    for at in reversed(outside):
+    shown, _ = _walk(lines)
+    for at in reversed(shown):
         if lines[at].rstrip() == HEADING and (found := _section(lines[at + 1:])):
             return found
     return None

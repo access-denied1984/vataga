@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from vataga.engine import findings, guard, inbox, refs, run, scheme_check, settings
+from vataga.findings.application import bug_tests
 from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, End, Wait
 from vataga.engine.journal import Journal
@@ -260,6 +261,7 @@ def test_comment_on_task_comments_on_the_open_task_and_makes_no_task(tmp_path):
     [(number, text)] = tracker.comments
     assert number == 41 and tracker.issues == {}
     assert RECORD["location"] in text and "run.py:120 resets the counter" in text and "Placed by orchestrator: comment on task. Why: the same defect" in text
+    assert bug_tests.read(text) == TRIAGE["tasks"][0]["test"]
     assert closing(engine, ref)["tasks"] == [41]
 
 
