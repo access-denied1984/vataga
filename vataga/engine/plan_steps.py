@@ -3,7 +3,8 @@
 `of` is the one place that says which steps are done and which is next: the facts, the step a run is given and the step `step tests` checks all
 read it. The counts of the current round (`tries`, `uncounted_visits`) and the `{step}` part of the worker's prompt are here too.
 """
-from ..plan.domain import plan_of, progress, size_of
+from ..plan.adapters import StepsParser
+from ..plan.application import progress, read, size_of
 from .outcomes import pairs
 
 ROLE, STEP, NOT_COMMITTED, PASSED = "worker", "step", "not committed", "passed"
@@ -16,18 +17,32 @@ def passed_of(entries, key):
             if entry.get("result") == PASSED and isinstance(data := entry.get("data"), dict) and data.get("plan") == key and "commit" in data]
 
 
-def of(git, body, head, entries):
-    """`(plan, problems, progress)` of a task's `body`: `head` is the local head of its worktree (None without one), `entries` its whole journal.
-    `plan` and `progress` are None without a plan the engine can read."""
-    plan, problems = plan_of(body or "")
+def parser_of(loaded, repository):
+    """The task parser of `repository`: every reader of a plan asks this one."""
+    return StepsParser()
+
+
+def size_labels_of(loaded, repository):
+    return loaded.repository_value(repository, "cards.size_labels") or {}
+
+
+def filed_of(loaded, repository, body, labels):
+    """A task of `repository` as its parser reads it."""
+    return read(parser_of(loaded, repository), body, labels, size_labels_of(loaded, repository))
+
+
+def of(git, filed, head, entries):
+    """`(plan, problems, progress)` of a task as its parser read it (`filed_of`): `head` is the local head of its worktree (None without one),
+    `entries` its whole journal. `plan` and `progress` are None without a plan the engine can read."""
+    plan = filed.plan
     if plan is None:
-        return None, problems, None
+        return None, filed.problems, None
     return plan, (), progress(plan, passed_of(entries, plan.key), lambda commit: head is not None and git.contains(commit, head, False))
 
 
 def size_of_run(loaded, repository, labels, step):
     """The size of a worker run given `step` (None: it is given the whole task): the step's, else the task's size label's, else ""."""
-    return size_of(step, tuple(labels), loaded.repository_value(repository, "cards.size_labels") or {})
+    return size_of(step, tuple(labels), size_labels_of(loaded, repository))
 
 
 def _worker_result(entry):

@@ -76,14 +76,8 @@ def _step(number, first, rest):
     return Step(number, goal, tuple(one for text in found["Files"] for one in _values(text)), green, sizes[0] if sizes else None), None
 
 
-def plan_of(body: str) -> tuple[Plan | None, tuple[str, ...]]:
-    """`(None, ())` without a `## Steps` section; `(None, problems)` when an item has no goal, no `Green:`, a `Size:` not in SIZES, or a label line
-    other than Files, Green, Size (or the section lists no item); else `(plan, ())`."""
-    lines = (body or "").splitlines()
-    span = _section(lines)
-    if span is None:
-        return None, ()
-    section = lines[span[0] + 1:span[1]]
+def _items(section):
+    """`(first line, the lines after it)` of each item of the lines of a section."""
     items, fence = [], False
     for line in section:
         if line.lstrip().startswith(("```", "~~~")):
@@ -93,6 +87,24 @@ def plan_of(body: str) -> tuple[Plan | None, tuple[str, ...]]:
             items.append((found[1] or "", []))
         elif items:
             items[-1][1].append(line)
+    return items
+
+
+def listed_steps(body: str) -> int:
+    """How many steps the `## Steps` section lists, whether or not each can be read; 0 without one."""
+    lines = (body or "").splitlines()
+    span = _section(lines)
+    return 0 if span is None else len(_items(lines[span[0] + 1:span[1]]))
+
+
+def plan_of(body: str) -> tuple[Plan | None, tuple[str, ...]]:
+    """`(None, ())` without a `## Steps` section; `(None, problems)` when an item has no goal, no `Green:`, a `Size:` not in SIZES, or a label line
+    other than Files, Green, Size (or the section lists no item); else `(plan, ())`."""
+    lines = (body or "").splitlines()
+    span = _section(lines)
+    if span is None:
+        return None, ()
+    items = _items(lines[span[0] + 1:span[1]])
     if not items:
         return None, ("the section lists no step",)
     steps, problems = [], []
@@ -121,4 +133,15 @@ def size_of(step: Step | None, labels: tuple[str, ...], size_labels: dict[str, s
     """The step's size, else the key whose label the task has (`cards.size_labels` read backwards), else ""."""
     if step is not None and step.size:
         return step.size
-    return next((key for key, label in size_labels.items() if label in labels), "")
+    return next(iter(_labelled(labels, size_labels)), "")
+
+
+def size_label(labels: tuple[str, ...], size_labels: dict[str, str]) -> str:
+    """The size the task's labels say: the key of its one size label; "" with none, and with more than one."""
+    found = _labelled(labels, size_labels)
+    return found[0] if len(found) == 1 else ""
+
+
+def _labelled(labels, size_labels):
+    """The keys of `size_labels` whose label the task has."""
+    return [key for key, label in size_labels.items() if label in labels]

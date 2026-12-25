@@ -1,0 +1,53 @@
+"""Every reader of a plan in the engine asks the parser of the repository (`plan_steps.parser_of`), not the section `## Steps`."""
+import pytest
+
+from vataga.engine import plan_steps, run
+from vataga.engine.fleet.hub import Hub
+from vataga.plan.domain import Filed, Plan, Step
+from tests.engine.test_settings import home  # noqa: F401  (fixture)
+from tests.engine.test_task_facts_choice import sized_ctx
+
+
+class Boxes:
+    fields = {}
+
+    def read(self, body, labels, size_labels):
+        steps = tuple(Step(n, line[6:], (), ("t.py::a",), "s") for n, line in enumerate(body.splitlines(), 1) if line.startswith("- [ ] "))
+        return Filed(Plan(steps, "boxes") if steps else None, {}, () if steps else ("no box",))
+
+    def without_plan(self, body):
+        return "without boxes"
+
+
+@pytest.fixture
+def boxes(monkeypatch):
+    monkeypatch.setattr(plan_steps, "parser_of", lambda loaded, repository: Boxes())
+
+
+def ctx_with_boxes(home, tmp_path, body="- [ ] First\n- [ ] Second\n"):
+    return sized_ctx(home, tmp_path, body)
+
+
+def test_the_step_a_run_is_given_and_its_size_come_from_the_parser(boxes, home, tmp_path):
+    ctx = ctx_with_boxes(home, tmp_path)
+    problems, (plan, progress) = run.planned_step(ctx, "worker", "worker")
+    assert problems == () and plan.key == "boxes" and progress.next.goal == "First"
+    assert run.task_facts(ctx, "worker", "worker").size == "s"
+
+
+def test_step_tests_checks_the_step_of_the_parser(boxes, home, tmp_path):
+    ctx = ctx_with_boxes(home, tmp_path)
+    ctx.round = [{"step": "worker", "result": "step", "role": "worker", "data": {"plan": "boxes", "plan_step": 1}}]
+    plan, current = run.step_to_check(ctx)
+    assert plan.key == "boxes" and current.goal == "First"
+
+
+def test_why_a_plan_cannot_be_read_is_what_the_parser_says(boxes, home, tmp_path):
+    ctx = ctx_with_boxes(home, tmp_path, "text")
+    assert run.planned_step(ctx, "worker", "worker") == (("no box",), None)
+
+
+def test_the_hub_counts_the_steps_of_the_parser(boxes, home, tmp_path):
+    ctx = ctx_with_boxes(home, tmp_path)
+    filed = plan_steps.filed_of(ctx.loaded, ctx.ref.repository, ctx.subject.body, ())
+    assert [step and step.goal for step in Hub.possible_steps(filed, ())] == ["First", None]
