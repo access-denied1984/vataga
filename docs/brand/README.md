@@ -33,9 +33,22 @@ the edge the rooster stands.
 `kochet.svg`, 25 by 22 cells, both eyes on one side of the head. The drawing is final.
 
 - One cell is a whole number of pixels: 8 on a computer, 6 on a phone, never less than 2 (50 px wide). Below that the eyes
-  run together; the tab and the avatar get an icon of their own (#1520).
+  run together, and the icon takes his place.
 - Do not stretch, tilt, recolour or outline him.
 - Do not put him on a large red area, or on a dark one without light behind him.
+
+## The icon
+
+His head close up on a tile of the day sky, `#69B2F2`. Accepted by the owner on 2026-12-25 (#1520).
+
+| File | Grid | Use |
+|---|---|---|
+| `icon-small.svg` | 16 by 16 | a browser tab, 16 and 32 px |
+| `icon.svg` | 24 by 24 | an app icon and anything square from 48 px |
+| `avatar.svg`, `avatar.png` | 32 by 32 | a round frame: the head is smaller, so the circle cuts no eye and no beak |
+
+The tile is always there: without it the black head is lost on a dark tab. The files have square corners; the place that shows
+them rounds them.
 
 ## The logo
 
