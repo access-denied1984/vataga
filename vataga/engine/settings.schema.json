@@ -2753,7 +2753,8 @@
         },
         "quiet_poll_interval": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Does nothing: it went with the daemon's loop."
         },
         "http_cache_entries": {
           "type": "integer",
@@ -2783,7 +2784,8 @@
         },
         "queue_refresh": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Does nothing: it went with the daemon's loop."
         },
         "safety_interval": {
           "type": "integer",
@@ -2791,11 +2793,13 @@
         },
         "webhook_poll_interval": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Does nothing: it went with the daemon's loop."
         },
         "watch_interval": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Does nothing: it went with the daemon's loop."
         },
         "failures": {
           "type": "integer",
@@ -2847,7 +2851,7 @@
         "start_record_wait": {
           "type": "integer",
           "minimum": 0,
-          "description": "Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."
+          "description": "Does nothing: it went with the daemon's loop."
         },
         "lost_limit": {
           "type": "integer",

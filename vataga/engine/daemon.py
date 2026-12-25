@@ -541,14 +541,14 @@ class Daemon:
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, pool=None, clock=time.time, now=datetime.now, log=print,
                  load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), checkout=None, funnel_run=funnel.execute,
-                 notifier=None, stats=None, fleet=None):
+                 notifier=None, stats=None, fleet=None, said=None):
         self.machine_file, self.state, self.connect = Path(machine_file), state, connect
         self.pool = pool or ThreadPoolExecutor(max_workers=32)
         self.clock, self.now, self.log, self.load = clock, now, log, load
         self.funnel_run = funnel_run
         self.stats = stats or github.STATS     # the GitHub requests of this process (see adapters/github.py)
         self.loaded = load(None, self.machine_file)
-        self.unread_said = set()        # the `(file, key)` of the keys already said to be read by nobody
+        self.unread_said = set() if said is None else said        # the `(file, key)` of the keys already said to be read by nobody; the core's
         self.report_old_keys(self.loaded)        # the first load too: an old key is logged once
         self.fleet = fleet or fleet_.connect(self.loaded, state, machine_file)
         bridge.LOG = log
@@ -1177,7 +1177,7 @@ class Row:
     epic: dict | None = None    # the epic of the task (`placed`): {ref, title, done, all, read: True} | {ref, read: False} | None
     position: int | None = None # its place in the epic snapshot's order, from 1
     machine: str = ""           # the machine the fleet lease holds this task on, else the one whose journal is read; "" when neither
-    hold: str = ""              # why the fleet last held the task (`Daemon.fleet_waits`); "" when it is not held
+    hold: str = ""              # why no machine can run the task now (`dispatch/adapters/hub.note_waits`); "" when it is not held
 
 
 def at_text(entries):

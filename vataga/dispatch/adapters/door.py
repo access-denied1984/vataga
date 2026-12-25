@@ -14,13 +14,14 @@ def wire(front, core):
     without a restart are the core's to send."""
     front.slots_in_use, front.flush_chats = core.held_slots, core.send_unsent
     front.notice_writes = core.notice_all_writes      # a recheck through the API closes the notice at once
+    front.writer_moved = lambda repository: core.cache.pop(repository, None)     # its engine was connected to the old writer
 
 
 class Door:
     def __init__(self, core):
         self.core, self.server, self.refused, self.next_look = core, None, None, 0.0
         front = self.front = daemon.Daemon(core.machine_file, state=core.state, connect=core.connect, load=core.load, clock=core.clock,
-                                           log=core.log, pool=core.pool, checkout=core.checkout)
+                                           log=core.log, pool=core.pool, checkout=core.checkout, said=core.unread_said)
         front.awaited, front.started_at = core.flights, core.started_at     # an update waits for the core's steps, from the commit the core runs
         wire(front, core)
         front.event_log = events.Log(front.state, front.value("api.events_keep"))

@@ -103,3 +103,47 @@ def test_the_command_of_the_core_does_not_wait_for_a_step_an_update_cuts_off(mon
     monkeypatch.setattr(serve.signal, "signal", lambda *args: None)
     monkeypatch.setattr(serve.os, "_exit", exits.append)
     assert serve.run_core(tmp_path / "machine.toml") == 75 and exits == left
+
+
+def quiet_core(tmp_path, said):
+    file = machine(tmp_path)
+    engine = tmp_path / "engine.toml"
+    engine.write_text(engine.read_text() + "[daemon]\norphan_grace = 5\n")
+    return serve.Core(file, state=tmp_path / "state", log=said.append, pool=ThreadPoolExecutor(max_workers=1),
+                      checkout=SimpleNamespace(head=lambda: None), connect=lambda loaded, repository: SimpleNamespace(loaded=loaded))
+
+
+def test_an_old_key_is_said_once_by_the_core_and_its_door(tmp_path):
+    said = []
+    door = Door(quiet_core(tmp_path, said))
+    try:
+        assert len([line for line in said if "daemon.orphan_grace does nothing" in line]) == 1
+    finally:
+        door.close()
+
+
+def test_a_writer_that_moved_drops_the_engine_of_the_core(tmp_path):
+    core = quiet_core(tmp_path, [])
+    door = Door(core)
+    try:
+        core.cache["a"] = core.cache["b"] = object()
+        door.front.writer_moved("a")
+        assert list(core.cache) == ["b"]
+    finally:
+        door.close()
+
+
+def test_a_stopped_core_stops_the_adapter_programs(tmp_path, monkeypatch):
+    stopped = []
+    core = SimpleNamespace(state=tmp_path, start=lambda: None, shutdown=lambda: stopped.append("core"), log=lambda text: None,
+                           exit_code=None, flights={})
+
+    async def turn(stop):
+        pass
+
+    core.serve = turn
+    monkeypatch.setattr(serve, "Core", lambda *args, **kwargs: core)
+    monkeypatch.setattr(serve.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(serve.bridge, "stop_all", lambda: stopped.append("adapters"))
+    assert serve.run_core(tmp_path / "machine.toml") == 0
+    assert stopped == ["core", "adapters"]

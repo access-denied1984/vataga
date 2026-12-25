@@ -37,12 +37,12 @@ def known(machine):
     machine.tracker.add(1)
     loaded, layer = hub_settings(machine), hub_settings(machine, REPOSITORY)
     return SimpleNamespace(loaded=loaded, fleet=Hub(loaded, machine.state, None), engine=machine.connect(layer, REPOSITORY),
-                           ref=refs.parse(layer, REF), seen=SimpleNamespace(known={}, listed_tasks={REF: machine.tracker.task(1)}))
+                           ref=refs.parse(layer, REF), seen={REF: machine.tracker.task(1)})
 
 
 def told(found, **fields):
     """The task as the sources showed it, with `fields` of it."""
-    found.seen.listed_tasks[REF] = replace(found.seen.listed_tasks[REF], **fields)
+    found.seen[REF] = replace(found.seen[REF], **fields)
 
 
 def api_holds(found):

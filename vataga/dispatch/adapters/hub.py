@@ -79,7 +79,7 @@ def _placement(state, loaded, reference: str, only: str | None = None):
         ref = refs.parse(layer, reference)
         engine = SimpleNamespace(loaded=layer, workflow=None, repository=repository, now=providers.now)
         fleet = fleet_hub.Hub(loaded, state, None)
-        roles = fleet.roles_models(engine, ref, SimpleNamespace(known={}, listed_tasks=_listed(state, reference)))
+        roles = fleet.roles_models(engine, ref, _listed(state, reference))
         models = frozenset(model for found in roles.values() for model in found if model.partition(":")[0] in layer.names("providers"))
         candidates = [placement.Candidate(hub_name, True, frozenset({repository}), 1, models),
                       *(replace(found, slots_free=1) for found in fleet.runners())]

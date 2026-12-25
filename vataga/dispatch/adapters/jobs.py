@@ -16,7 +16,7 @@ def tend_machine(core, now):
     """Start the jobs of the machine that are due, while the core serves alone."""
     scrub_leftovers(core)
     # on this thread: `Core.engine` is not for the pool
-    engines = {name: engine for name in core.loaded.names("repositories") if (engine := core.engine(name)) is not None}
+    engines = {name: engine for name in sorted(core.pulled) if (engine := core.engine(name)) is not None}
     keep_needs(core, engines, now)
     core.start_machine_job("reconcile stands", now, core.value("core.watch_interval"), lambda: reconcile_stands(core, engines))
     core.start_machine_job("tend models", now, core.value("daemon.poll_interval"), lambda: tend_models(core, now))

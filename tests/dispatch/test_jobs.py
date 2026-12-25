@@ -123,3 +123,14 @@ def test_a_core_drops_the_tasks_of_a_repository_no_longer_served(tmp_path, monke
     a_cause_that_waits(core, "gone#1")
     core.show_problems(0)
     assert not any("gone#1" in problem.waiting for problem in problems.open_problems(core.state))
+
+
+def test_a_repository_not_handed_over_is_not_asked_for_an_engine(tmp_path, monkeypatch):
+    core, _ = a_core(tmp_path, monkeypatch)
+    engine = tmp_path / "engine.toml"
+    engine.write_text(engine.read_text() + '[repositories.c]\ntracker = "fake:c"\nbase = "main"\n')
+    core.loaded = core.load(None, core.machine_file)
+    asked, of = [], core.engine
+    monkeypatch.setattr(core, "engine", lambda name: asked.append(name) or of(name))
+    jobs.tend_machine(core, 0)
+    assert "c" in core.loaded.names("repositories") and set(asked) == {"a", "b"}

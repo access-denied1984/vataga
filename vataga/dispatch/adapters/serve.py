@@ -474,12 +474,12 @@ class Core:
         self.unmigrated.pop(repository, None)
         self.rounds = {reference for reference in self.rounds if reference.rpartition("#")[0] != repository}
         self.chat_wait = {reference: ref for reference, ref in self.chat_wait.items() if ref.repository != repository}
-        self.log(f"core: {repository} is the daemon's again")
+        self.log(f"core: {repository} is handed over no longer")
 
     # ---- the marks
 
     def mark(self, reference, engine, ref):
-        """The runs of the task are the core's: `<run folder>/core`, which the daemon's watcher leaves alone."""
+        """The runs of the task are the core's: `<run folder>/core`, which the watcher an earlier release left spares."""
         runs.mark(engine, Journal(ref.repository, ref.name(), self.state).read())
 
     def unmark(self, reference):
@@ -759,7 +759,7 @@ class Core:
         return total
 
     def record_held(self):
-        """The slots taken, in the store: the daemon, another process, reports the machine's free slots without them."""
+        """The slots taken, in the store: another process reads there how many of the machine's slots are free."""
         if (found := str(self.held_slots())) != self.store.meta(HELD_SLOTS):
             self.store.set_meta(HELD_SLOTS, found)
 
@@ -1548,9 +1548,8 @@ class Core:
     # ---- the code
 
     def look_at_code(self, now):
-        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the daemon updates the checkout, or the door of a core that serves
-        alone): when it moved,
-        no new step starts, and once the steps in flight have ended (or `daemon.update_wait` seconds passed) the core exits to start again on the
+        """Every `core.watch_interval` seconds the runtime checkout's `HEAD` (the door updates the checkout, or another process): when it
+        moved, no new step starts, and once the steps in flight have ended (or `daemon.update_wait` seconds passed) the core exits to start again on the
         new code."""
         if self.started_at is None or self.exit_code is not None:
             return
@@ -1716,9 +1715,9 @@ def run_core(machine_file, log=print):
             asyncio.run(core.serve(stop))
         finally:
             core.shutdown()
+            bridge.stop_all()      # the adapter programs
         core.log("core stopped")
     if core.exit_code and core.flights:     # an update past `daemon.update_wait`: the exit cuts the steps off, the interpreter would wait for them
-        bridge.stop_all()
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(core.exit_code)

@@ -134,17 +134,17 @@ writes_reserve = 150
 [daemon]
 python = "python3"               # the unit's interpreter: a name = the first on PATH outside a virtual environment (it outlives the one that ran the install); a path is used as given
 poll_interval = 60               # the trackers and code hosts are read; a task whose facts changed is woken
-quiet_poll_interval = 300        # a task whose facts did not change at the last read is read again only this often (a change is followed at `poll_interval`)
+quiet_poll_interval = 300        # does nothing: it went with the daemon's loop
 http_cache_entries = 2000        # GitHub answers kept with their ETag: a repeated read is conditional and a 304 costs no rate limit
 idle_notice = 900                # seconds a repository with a free slot and a task that could start may start nothing before one inbox notice says the queue stands still; 0 = off
 disk_min_mib = 512               # MiB free the state folder and the temporary folder must have before a repository takes a task; 0 = not looked at
 inodes_min = 1000                # free inodes they must have (a file system that counts none is not looked at); 0 = not looked at
 rate_reserve = 500               # GitHub requests left under which the poll reads nothing until the reset time GitHub gave; steps that write still run
 token_lifetime = 300             # the code host login (`gh auth token`, a process each time) is asked for again after this many seconds
-webhook_poll_interval = 1800     # a repository whose webhook is on (`webhooks.<provider>`) is polled this often instead of `poll_interval`: the events wake what they concern, the poll is the safety pass
-queue_refresh = 1800             # the queue tree (and with it the epics' snapshots) is built again from the tracker this often; between, only what a row's counts show is read
+webhook_poll_interval = 1800     # does nothing: it went with the daemon's loop
+queue_refresh = 1800             # does nothing: it went with the daemon's loop
 safety_interval = 3600           # the rare pass that wakes every task, whatever changed
-watch_interval = 2               # the agents' exits, the owner's answers and the settings files are looked at
+watch_interval = 2               # does nothing: it went with the daemon's loop
 failures = 3                     # the same step failing this many times in a row: an inbox entry, no more tries; read only for a round whose scheme says nothing of a failure (an older pin)
 lock_wait = 600                  # seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll
 stop_grace = 10                  # seconds a Stop waits after SIGTERM before it sends SIGKILL to what still runs
@@ -155,7 +155,7 @@ setup_timeout = 600              # seconds the step `setup` may run; then its pr
 output_tail_lines = 20           # lines of a failed command's output kept in its journal entry
 restart_on_update = true         # the code's ref (of `code_repository`, a machine setting; unset = off) moved: no new steps; after the running ones the daemon updates its checkout and exits 75, systemd starts it again
 stop_wait = 60                   # seconds a stopping daemon waits for steps in flight
-start_record_wait = 120          # seconds a starting daemon records the results of finished runs before its first poll of the queues
+start_record_wait = 120          # does nothing: it went with the daemon's loop
 lost_limit = 5                   # runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; read only for a round whose scheme says nothing of a failure (an older pin)
 update_wait = 120                # seconds an update waits for the steps in flight, counted from the moment the code moved; then the daemon exits 75 anyway
 code_ref = ""                    # the branch or tag the daemon runs (machine layer); "" = the base of `code_repository`

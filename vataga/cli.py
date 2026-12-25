@@ -129,7 +129,7 @@ def run_update(args):
         versions.switch(root, commit, pathinstall.user_bin(), command)
         target, stale = pathinstall.site_dirs()
         pathinstall.write_pth(root / "current" / "src", target, stale)
-        print(f"{command}: now runs version {commit[:12]}; restart the daemon to run it there too")
+        print(f"{command}: now runs version {commit[:12]}; restart the core to run it there too")
     return 0
 
 

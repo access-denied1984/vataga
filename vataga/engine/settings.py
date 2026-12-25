@@ -675,17 +675,17 @@ SPEC = Table({
     "daemon": Table({
         "poll_interval": Leaf("int", minimum=1),        # seconds between two reads of the trackers and code hosts
         "python": Leaf("str", machine=True, description="The interpreter the engine's systemd unit runs: a path is used as given; a name (the default `python3`) is the first one on PATH outside a virtual environment."),
-        "quiet_poll_interval": Leaf("int", minimum=1),  # seconds before a task whose facts did not change is read again (poll_interval while they change)
+        "quiet_poll_interval": Leaf("int", minimum=1, description="Does nothing: it went with the daemon's loop."),
         "http_cache_entries": Leaf("int", minimum=1),   # GitHub answers kept with their ETag for conditional reads (the least recently used one is dropped)
         "idle_notice": Leaf("int", minimum=0),          # seconds a repository with free slots and startable tasks may start nothing before the inbox says the queue stands still (0 = never)
         "disk_min_mib": Leaf("int", minimum=0, description="MiB free the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."),
         "inodes_min": Leaf("int", minimum=0, description="Free inodes the state folder and the temporary folder must have before a repository takes a task (0 = not looked at)."),
         "rate_reserve": Leaf("int", minimum=0),         # GitHub requests left under which the poll stops reading until the reset time (writes go on)
         "token_lifetime": Leaf("int", minimum=1),       # seconds the code host login token is kept before `gh auth token` is asked again
-        "queue_refresh": Leaf("int", minimum=1),        # seconds between two full rebuilds of the queue tree (the epics' snapshots come from it)
+        "queue_refresh": Leaf("int", minimum=1, description="Does nothing: it went with the daemon's loop."),
         "safety_interval": Leaf("int", minimum=1),      # seconds between two passes over every task, the rare safety net
-        "webhook_poll_interval": Leaf("int", minimum=1),    # seconds between two polls of a repository whose webhook is on (`webhooks.<provider>`): the safety pass of the events
-        "watch_interval": Leaf("int", minimum=1),       # seconds between two looks at what the machine itself shows (agents, answers, settings files)
+        "webhook_poll_interval": Leaf("int", minimum=1, description="Does nothing: it went with the daemon's loop."),
+        "watch_interval": Leaf("int", minimum=1, description="Does nothing: it went with the daemon's loop."),
         "failures": Leaf("int", minimum=1),             # the same step failing this many times in a row goes to the inbox
         "lock_wait": Leaf("int", minimum=0, description="Seconds a merge into a target waits for the integration lock another merge holds; after that the step is `locked` and tried again at the next poll."),
         "stop_grace": Leaf("int", minimum=0, description="Seconds a Stop waits after SIGTERM before it sends SIGKILL to the processes of the task that still run."),
@@ -696,7 +696,7 @@ SPEC = Table({
         "output_tail_lines": Leaf("int", minimum=1, description="Lines of a failed command's output kept in its journal entry."),
         "restart_on_update": Leaf("bool", own=True),              # restart (exit 75) between steps when the code's ref moved
         "stop_wait": Leaf("int", minimum=0, description="Seconds a stopping daemon waits for steps in flight."),
-        "start_record_wait": Leaf("int", minimum=0, description="Seconds a starting daemon records the results of finished runs before its first poll of the queues; what is not recorded then is recorded after the poll."),
+        "start_record_wait": Leaf("int", minimum=0, description="Does nothing: it went with the daemon's loop."),
         "lost_limit": Leaf("int", minimum=1, description="Runs of one step in a row that ended again for a cause outside the model (lost, refused for a cause; not a provider's refusal: `limit`, `unavailable`, `auth`) before the owner is asked `<step>: gave up`; such a run is no failure."),
         "update_wait": Leaf("int", minimum=0, description="Seconds an update waits for the steps in flight, counted from the moment the daemon saw its code move; then it exits with 75 even if a step is still in flight. Runs are never waited for."),
         "code_repository": Leaf("str", machine=True),   # the repository the daemon's own code is of (unset: never restarts)

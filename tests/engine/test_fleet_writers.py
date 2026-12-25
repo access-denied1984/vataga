@@ -960,3 +960,10 @@ def test_a_write_begun_without_a_lease_is_admitted_at_the_lease_the_runner_holds
     world.lease()
     held_leases.hold(world.runner_state, REF, "beta", LEASE_TERM, world.grants)
     assert writer.admit(op((0, "", 0)), REF) == ledger.Granted("1" * 32)
+
+
+def test_a_hand_over_tells_that_the_writer_moved(tmp_path):
+    moving = Moving(tmp_path, "alpha", "beta")
+    moved = []
+    moving.hub.hand_over_writers(SimpleNamespace(loaded=moving.loaded, cache={}, log=moving.logs.append, writer_moved=moved.append))
+    assert moved == [APP]

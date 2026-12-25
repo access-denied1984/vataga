@@ -18,8 +18,8 @@ names the key (and the repository) and nothing is written.
 
 ## Settings that do not load
 
-A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the daemon
-and the core step the others, and one problem of the kind `settings` says what is wrong, at once in the queue, the inbox and Telegram
+A workflow of one repository that does not load, at the start or after a change at work, stops that repository only: the core
+steps the others, and one problem of the kind `settings` says what is wrong, at once in the queue, the inbox and Telegram
 (`GET /api/problems`, `<state>/problems.json`). It closes when the settings load; `seen` puts its row in the inbox away until then.
 What is wrong outside one repository's workflows stops the load as a whole.
 
@@ -62,7 +62,7 @@ so a key with one is quoted: `workflows.task.edges."reviewer: no_go".to = "@owne
 - `options` of an `ask` node are at most three, each of one to three words.
 - A `command` node runs `run`, a program and its arguments, in the task's worktree; no shell parses them. The words `{folder}`, `{branch}`,
   `{head}`, `{ref}`, `{file:PATH}` (the file's content) and `{env:NAME}` are replaced; another `{word}`, or a `NAME` that `env` does not list,
-  is a load error. The process gets the daemon's variables `env` names and `RUN_DIR`, nothing else (list `PATH` or `HOME` if it needs them).
+  is a load error. The process gets the core's variables `env` names and `RUN_DIR`, nothing else (list `PATH` or `HOME` if it needs them).
   The results are `ok` (exit 0), `failed` and `timeout` (killed because it was still running after `timeout` seconds when the engine next
   looked, so one that ended before that look is `ok` or `failed`; without the key there is no limit; a child started without `RUN_DIR`
   in its environment is not found and survives a timeout or a stop), with
@@ -102,14 +102,14 @@ third-party packages, `jsonschema` (version 4 or newer) and `websockets` (versio
 install them where the unit's interpreter can import them too. An adapter whose interpreter lacks one reports it as the reason of its
 `describe` (`the engine's interpreter lacks jsonschema (<interpreter>)`), and a `run` without it ends `failed` with that reason. `vataga doctor` (check `interpreters`) names a launcher or unit file whose interpreter does not exist.
 
-## `daemon.code_repository`, `daemon.code_ref`, `daemon.runtime_path`: the code the daemon runs
+## `daemon.code_repository`, `daemon.code_ref`, `daemon.runtime_path`: the code the core runs
 
-`daemon.code_repository` (machine layer; unset = never restarts) names the repository the daemon's code is of; its `remote`,
+`daemon.code_repository` (machine layer; unset = never restarts) names the repository the core's code is of; its `remote`,
 `base` and inbox are used. `daemon.restart_on_update` (shipped `true`) turns the update off.
 
-`daemon.code_ref` (machine layer, shipped `""`) is the branch or tag the daemon runs; empty: `repositories.<r>.base`, else
+`daemon.code_ref` (machine layer, shipped `""`) is the branch or tag the core runs; empty: `repositories.<r>.base`, else
 the code host's default branch. A branch wins over a tag of the same name. `daemon.runtime_path` (machine layer, shipped `""`)
-is a clone the daemon runs from and only it updates; empty: the checkout the package is in. Then an update checks the ref out
+is a clone the core runs from and only it updates; empty: the checkout the package is in. Then an update checks the ref out
 in that checkout (the ref's branch, or a detached tag), leaving whatever was checked out there, also at start.
 
 `vataga engine install` creates the clone at the ref, from the remote of the source the install runs from, and writes a unit
@@ -209,7 +209,7 @@ take. A slot is held by each running agent and by each started step until it is 
 the repository's `{name, mode, schedule, parallel, in_use}` (400 names the refused field, or `repositories.<r>.engine` for a
 repository the engine does not serve; 404 an unknown repository). On a machine with `hub.url`, `mode` and `schedule` are not the
 machine's own keys: its `engine.toml` may not set them, so the request answers 400 for them; `parallel` is its own. `GET /api/queue`
-has the same rows in `repositories`; `vataga engine queue` prints them (without `in use` when no daemon answers).
+has the same rows in `repositories`; `vataga engine queue` prints them (without `in use` when no core answers).
 
 ## `stack_in_epic`
 
@@ -219,12 +219,10 @@ its own PR is retargeted onto the epic branch, or onto the branch of another ope
 `merge gate` holds it until it is on the epic branch. A member waits (is held, with the base kept) when no open blocker's PR holds the others; a blocker without an open PR is waited for but does not move the member off the open member blocker's branch. `task local` ignores it. The setting needs
 `merge_method = "merge"`: squash and rebase rewrite the blocker's commits, so the settings check refuses the pair, naming both keys.
 
-## `daemon.queue_refresh`
+## The queue tree
 
-Seconds between two full rebuilds of the queue tree from the tracker (shipped 1800; machine and settings layers). It replaces
-`daemon.epic_refresh`: the old key is refused with a message naming the new one. The snapshot of an epic (members, their
-states, dependency order) is derived from the tree, so this is the only timed read of an epic; a member the engine closes
-shows at once.
+The core builds the queue tree again at each pass of a repository; the snapshot of an epic (members, their states, dependency
+order) is derived from it. `daemon.queue_refresh` does nothing. `daemon.epic_refresh` is refused with a message naming it.
 
 ## `sources.<service>.show`, `show_login`, `settle`: where a service that does not answer is shown
 
@@ -247,17 +245,14 @@ for the message; `telegram.notify` does not filter it.
 ## `daemon.idle_notice`
 
 Seconds (shipped 900; machine and settings layers; 0 = off). When a repository has a free slot (fewer running agents and
-steps than `queue.parallel`), the last poll found a task the daemon could start (not held by a blocker, not waiting for an answer, not
-ended or given up), starting is allowed (`queue.mode` or the repository's own, GitHub's rate reserve) and no step of the repository has started for
-this long, the inbox shows one notice, "the queue stands still", in the repository's journal 0 (like the GitHub rate-limit
-notice). The next start of a task of the repository closes it; a stall after that posts a new one.
-
-Independent of this setting, a poll that takes longer than `daemon.poll_interval` is logged with its seconds and the
-transport's request counts of the last hour.
+steps than `queue.parallel`), a task of it is ready (no problem of a service holds it), starting is allowed (`queue.mode` or the
+repository's own, no cause of the machine check) and no step of the repository has started for this long, the inbox shows one
+notice, "the queue stands still", in the repository's journal 0. The next start of a task of the repository closes it; a stall
+after that posts a new one.
 
 ## `daemon.disk_min_mib`, `daemon.inodes_min` and the check of the machine
 
-Before a repository takes a task the daemon checks the machine at each poll of the repository (`engine/machine_check.py`):
+Before a repository takes a task the core checks the machine on the pass interval of the repository (`engine/machine_check.py`):
 
 - the limits of every subscription provider a role lists can be read (a reading that fails is a cause, `limits:<provider>`; a recorded reading younger than `report.reading_reuse` is taken, so the poll of many repositories reads each account once per that time);
 - the tracker's token works (a poll or queue read that fails with a refused login, `Bad credentials` or 401, is the cause `tracker`);
@@ -272,12 +267,12 @@ Before a repository takes a task the daemon checks the machine at each poll of t
   split into words: the check itself tells what is wrong with such a command.
 
 While a repository has a cause it starts no new step (a step that is running goes on to its end), and its journal 0 holds one inbox notice
-per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first poll that finds the cause gone,
-and the repository takes tasks again at that poll (up to one poll interval after the cause clears); nothing is to be restarted. Both settings are in the machine and settings layers.
+per cause, "the machine is not ready: ..." (token `machine:<cause>`). The notice closes by itself at the first check that finds the cause gone,
+and the repository takes tasks again at that check (up to one pass interval after the cause clears); nothing is to be restarted. Both settings are in the machine and settings layers.
 
 ## `machine.needs`: what the machine needs
 
-`[machine.needs.<name>]` is one need. The daemon checks it when it starts and every `every` seconds, and at once when a step
+`[machine.needs.<name>]` is one need. The core checks it when it starts and every `every` seconds, and at once when a step
 reports it missing. A step that may need one not yet checked waits until it is. An unmet need is mended by its `fix`, one at a time and only while no run uses it, once until `every` passes or the
 engine is on another commit. What stays unmet is one problem of the machine (`need:<name>`) with what the command said: only the tasks
 that need it wait (a need unmet in some repositories stops the steps of those alone), nothing is counted against them, and they go on when
@@ -435,7 +430,7 @@ boundary. Do not enable an adapter for a repository that must be isolated yet.
 | `isolation.require` | `shared` (shipped): a repository whose `repositories.<r>.machines` names more than one machine must be isolated; `all`: every repository | the fleet's |
 | `isolation.expose` | paths visible read-only; `~` and `{uid}` expanded, a missing path is skipped | the machine's |
 | `isolation.hide` | paths masked inside the exposed and writable ones; the same expansion. Every file a `*_file` key of the machine names is masked too | the machine's |
-| `isolation.env` | names of the daemon's variables a role gets, besides the launch's own | the machine's |
+| `isolation.env` | names of the core's variables a role gets, besides the launch's own | the machine's |
 | `isolation.protected_env` | `fnmatch` patterns of names that never get inside, whatever their source | the machine's |
 | `isolation.timeout` | `30` (shipped): seconds one command that tries the boundary, or reads a credential for that, may take | the machine's |
 
@@ -446,7 +441,7 @@ The boundary is used only when no protected credential is reachable inside it. T
 machine's `*_file` keys' files hold, the token of `gh auth token` and the password of `git credential fill` for each
 served code host, read outside; a value shorter than 8 characters is ignored. The check refuses, naming the reason,
 when the adapter is `none`, missing or failing; when `git` or `gh` inside answers with a credential (tried once per
-daemon start); when a kept variable holds a value; or when a file of the exposed home paths, the worktree or a run's
+core start); when a kept variable holds a value; or when a file of the exposed home paths, the worktree or a run's
 state folder holds one, or cannot be read. Hidden paths are not read. The first scan reads every such file; later ones
 read only the changed files (`<state>/isolation/scan.json`, which holds paths and no value).
 
@@ -517,12 +512,12 @@ read with the machine's login (`gh auth token` in the repository's `path`).
 `setup` runs in the task's worktree (an epic's: its epic worktree) before any role starts, e.g.
 `ln -s ../../.venv .venv`. The step stands after `branch` in `task` and `task local`, after `epic branch` in `epic` and
 `epic local`; with no command it is skipped. It runs like the `check` command: a process of its own whose handle is
-journalled before it starts, found again after a daemon restart and never started twice. On exit 0 the engine writes
+journalled before it starts, found again after a restart of the core and never started twice. On exit 0 the engine writes
 `<state_root>/setup/<sha256(realpath(worktree))[:16]>` (outside the worktree, removed with it) with the sha256 of the command and records `setup: ok`; a recreated worktree or a changed
 command makes that entry stale, and `setup` runs again before the next role (also before the worker a base conflict
 routes to; an open question is not taken back, and its answer is not refused for `setup` alone). Exit ≠ 0
 or `daemon.setup_timeout` seconds (shipped 600; the process group is killed) record `failed` with the last
-`daemon.output_tail_lines` lines (shipped 20); the daemon tries it again until the task waits for repair (see "A step
+`daemon.output_tail_lines` lines (shipped 20); the core tries it again until the task waits for repair (see "A step
 that keeps failing"). A `setup` that lost its process has not failed: see "A lost run". A Stop during
 `setup` stops its process group before anything is cleaned up. The public listener shows `setup` and does not write it.
 
@@ -535,13 +530,13 @@ A run is lost when it ended without saying how:
   by itself has failed, and one killed for its timeout has not been lost.
 
 The step first stops what is left of the run: SIGTERM, then SIGKILL at its next pass. Once nothing is left it records
-`aborted` with `lost` (`daemon gone`: the orphan watcher stopped the run; `process gone`: any other loss), and the daemon
+`aborted` with `lost` (`daemon gone`: the orphan watcher of an earlier release stopped the run; `process gone`: any other loss), and the core
 runs the step again at once. A lost run is not a failure: `daemon.failures` does not count it. After `daemon.lost_limit` (shipped 5)
 runs of one step in a row that ended again for a cause outside the model (lost, `too large`, `no result` or `client`; none of them a
 failure) the task waits for repair (see "A step that keeps failing"); a result of the step, or an answer of the owner, starts the count again. A result of
 another step does not. A failure of a service (the code host, the tracker or the git remote: no
 connection, a timeout, a 5xx, a rate limit, a refused login), a run its provider refused (`limit`, `unavailable`, `auth`) and a
-merge conflict are counted by neither limit. The daemon and the core count the same way, with the function behind the facts
+merge conflict are counted by neither limit. The core counts them with the function behind the facts
 `failures_in_row` and `aborts_in_row`.
 
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
@@ -585,7 +580,7 @@ For a step that raised, the engine also enters one finding for the cause (`engin
 files `repairs.helpers` lists (globs; shipped: the git and code host helpers and the wrapper of the cache), and its record holds `repair`, the key. A task that
 joins the cause, and a repair that does not cure it, file nothing more; a failure that comes back after every task stopped waiting
 is entered again. Nothing is entered for a failure of the workflow that works on findings, or where the repository is not served;
-one that is served and enables no such workflow is named in the daemon's log when it is loaded.
+one that is served and enables no such workflow is named in the core's log when it is loaded.
 
 The open tasks of such a finding join the order the queue is read in where that repository takes by order (`queue.take =
 "order"`), as `repairs.queue` says: `first`, `last` (shipped) or `none`, only where `queue.order` names them. A task the order
@@ -593,7 +588,7 @@ names keeps its place there. The parts of a split task of a repair stand where i
 
 A round whose scheme has no interrupt that reads `failures_in_row` or `aborts_in_row` (a round pinned before, a workflow of a
 repository without one) asks `<step>: gave up` after `daemon.failures` failures in a row, `daemon.lost_limit` for lost runs.
-New rounds of the shipped workflows do not read the two settings; the daemon's log says so once where a file sets them.
+New rounds of the shipped workflows do not read the two settings; the core's log says so once where a file sets them.
 
 ### A repository that wants to be asked
 
@@ -708,13 +703,13 @@ command shown with the missing skills. `skills.superpowers.<agent>.dirs` is gone
 A role with no model open waits (at its own step or at `stands up` before it), and one notice goes to the inbox. The `waiting` entry of the journal says for what:
 
 - `"waiting_for": "pool"` with `tier_min` and `pools`: the models at or above the floor are closed (limits, budget, an
-  endpoint that does not answer, `models.banned`). The daemon tries again at every poll. A list that model rules left empty
+  endpoint that does not answer, `models.banned`). The core tries again at every pass. A list that model rules left empty
   waits this way too, with no `pools`: a condition that reads live state may clear by itself. So does a role that a
   `replace`, `prepend` or `append` rule not matched now may bring to the floor: the notice names those rules.
 - `"waiting_for": "settings"` with `rules`: the list left after those model rules has only models below the floor, and no
-  other rule may add one at or above it. The poll
+  other rule may add one at or above it. A pass
   does not try again; a settings change does. Anything else that steps the task (a change of its facts, the safety pass, a
-  restart of the daemon) evaluates the rules again, under the same floor.
+  restart of the core) evaluates the rules again, under the same floor.
 
 The start entry of a role records the model's tier as `tier`. The workflow facts `tier_min('<node>')` (the floor of the
 node's role) and `model_tier('<node>')` (the tier of the latest run started at the node) are `""` when there is none.
@@ -798,11 +793,11 @@ and nothing else changes. `[workflows.remainder]` is shipped and enabled already
 ### The former role `architect`
 
 The role `splitter` was named `architect`. A `roles.architect` table in any layer stops the load with the message `roles.architect moved to
-roles.splitter`. The daemon migrates the open journals before it steps their tasks (`vataga/engine/migrations.py`): a round pinned
+roles.splitter`. The core migrates the open journals before it steps their tasks (`vataga/engine/migrations.py`): a round pinned
 with the old name gets, appended, the mapping entry `{"role_renamed": {"architect": "splitter"}, "source": "engine"}` and a new pin of its
 own scheme with the role renamed (node ids, such as `architect` and `architect: round limit`, stay). Journal 0 marks each migration done, once every
 journal is migrated. A journal that is busy or cannot be read is logged with its reference and does not stop the others: its task is not
-stepped and the journal is tried again at the next pass of the daemon. A failure that belongs to no one journal (journal 0 cannot be read)
+stepped and the journal is tried again at the next pass of the core. A failure that belongs to no one journal (journal 0 cannot be read)
 holds every task of the repository.
 
 The Claude adapter names the session after its role (`--name`). A role on a provider whose adapter is `claude`, `codex` or `hermes` runs through `agents.<a>.program` (`codex` over `codex app-server`, `hermes` over the Hermes gateway, both with the command gate): its model ends with one JSON object, which the adapter validates, and `command`, `hooks_args`, `write_args` and `read_args` are refused (`agents.<a>.chat`, which opens a session for the owner, stays; `agents.hermes.profiles` names the profile of each provider, the provider's own name by default, and the adapter gets it as `client.profile`).
@@ -1166,7 +1161,7 @@ taken down, then ends `failed`. Secrets are `***` in outputs and tails; they are
 can no longer be verified.
 
 `stands down` moves every claim of the round to `stopping` and waits until each is released (result `ok`) or `dirty` (`failed`); for a
-role not in `live_check.roles` it does nothing. The `down`s are run by the daemon's reconcile, on every tick. It also takes down
+role not in `live_check.roles` it does nothing. The `down`s are run by the core's reconcile, every `core.watch_interval` seconds. It also takes down
 the claims of a round that is over or whose journal is gone, so a stop, a crash or a restart frees the slot too. For each claim it
 first stops whatever of `up` still runs, then starts `down` as recorded when the slot was taken, in the worktree, or in the
 repository's main checkout when the worktree is gone. `down` runs inside the isolation boundary where the repository's settings,
@@ -1227,7 +1222,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `providers.<p>.window` | int ≥ 1 | – | The context window a managed runtime starts the model with. |
 | `provider_defaults.slots` / `providers.<p>.slots` | int ≥ 1 | `1` | Runs that may use the server at once. |
 | `provider_defaults.port` / `providers.<p>.port` | int 0..65535 | `0` | The port a managed runtime serves on; 0: a free one. |
-| `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the daemon unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the daemon unloads a model nothing uses, whatever this says. |
+| `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the core unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the daemon unloads a model nothing uses, whatever this says. |
 | `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry without a pid lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
 | `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
@@ -1284,7 +1279,7 @@ check|ensure|unload <provider>`.
 |---|---|---|---|
 | `providers.<p>.command` | str | – | The server command of this provider; unset: `runtimes.system.command`. |
 | `runtimes.system.command` | str | `llama-server --host 127.0.0.1 --port {port} --model {model_path} --alias {model_id} --ctx-size {context} --parallel {slots}` | The server command (no idle sleep, no model autoload: the engine decides both). |
-| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the daemon at the servers its runtimes keep, and of the orphan wrapper at the engine that owns its server. |
+| `runtimes.watch_interval` | int ≥ 1 | `30` | Seconds between two looks of the core at the servers its runtimes keep, and of the orphan wrapper at the engine that owns its server. |
 | `runtimes.health_interval` | number > 0 | `1` | Seconds between two `/health` polls while waiting for a server. |
 | `runtimes.system.guard.programs` | list of str | `["llama-server"]` | Process names whose running refuses a start. |
 | `runtimes.system.guard.gtt_max` | number 0..1 | unset | GTT share at which a start is refused; unset: not checked. |
@@ -1379,7 +1374,7 @@ stops no run.
 ## `writes`: open write operations
 
 A write whose outcome is unknown (a crash or a lost answer during the call) holds the writes that overlap it until a read proves
-that it can change nothing any more (`vataga/engine/writes/verify.py`). The daemon reads for the operations open longer than
+that it can change nothing any more (`vataga/engine/writes/verify.py`). The core reads for the operations open longer than
 `writes.recheck_after` seconds (fleet; at least 60, shipped 600), once per that interval. `vataga engine writes` lists the open
 ones; `vataga engine writes recheck [--id ID] [--evidence OBJ]` reads now (`OBJ`: the id of the review, comment, PR or issue the
 write made). What no read proves stays open: a read that finds nothing never closes an operation.
@@ -1395,7 +1390,7 @@ writer per repository"). A single machine without `hub.port` and `hub.url` does 
 
 ## Check by hand
 
-A second daemon on a temporary machine folder, free ports and `telegram.via = "none"` (no repositories) answers the
+A second core on a temporary machine folder, free ports and `telegram.via = "none"` (no repositories) answers the
 whole screen: `GET /api/settings` and its `?section=` reads, a `PUT` of `queue.parallel`, a new provider of kind `local` whose `url` answers
 `GET <url>/models`, `models.banned` and `roles.worker.models`; `vataga --config <folder>/machine.toml engine
 providers --role worker` probes that provider and prints its pick without storing the check, while `?section=roles`
@@ -1419,7 +1414,7 @@ A repository can set `machines`, `prefer`, and `on`; a repository workflow or ro
 
 ### Joining and revoking
 
-`hub.port` is not 0: the daemon also listens on `127.0.0.1:<hub.port>` for runners (put a tunnel or proxy in front of it). That listener serves only `/api/hub/*`; the owner's local and public listeners answer 404 to `/api/hub/*` (except `POST /api/hub/promote` on the local one). At start the hub creates its own row, with a token in `hub.token_file` (mode 0600) when the file is missing; only the token's sha256 is stored. A runner's requests carry `Authorization: Machine <token>`.
+`hub.port` is not 0: the core also listens on `127.0.0.1:<hub.port>` for runners (put a tunnel or proxy in front of it). That listener serves only `/api/hub/*`; the owner's local and public listeners answer 404 to `/api/hub/*` (except `POST /api/hub/promote` on the local one). At start the hub creates its own row, with a token in `hub.token_file` (mode 0600) when the file is missing; only the token's sha256 is stored. A runner's requests carry `Authorization: Machine <token>`.
 
 The owner makes a code with `POST /api/machines/join-code` (local listener only; the answer holds the command to run). It is valid `hub.join_code_ttl` seconds and works once. On the machine that joins, `vataga machine join <hub_url> <code> [--name N]` asks the hub for a token, writes it (mode 0600) to `hub.token_file`, and sets `hub.url` and `machine.name` in `engine.toml`, leaving the rest of the file as it is. It refuses before asking when `hub.token_file` already holds a token, or when `hub.url` is already set. A name that is taken is refused with 409 (the code is spent).
 
