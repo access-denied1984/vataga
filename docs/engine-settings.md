@@ -784,6 +784,29 @@ under it.
 Install the package on every machine that loads these settings (the hub and each machine of the fleet), into the Python vataga runs on:
 a machine without it refuses the settings.
 
+## `task_filing.contract`: what a task has to hold
+
+`repositories.<r>.task_filing.contract.<rule>` (also `repository_defaults.task_filing.contract.<rule>`) is one rule; shipped, there is none.
+
+```toml
+[repository_defaults.task_filing.contract."a plan"]
+holds = "steps > 0"
+says = "the task has no plan"
+
+[repository_defaults.task_filing.contract."a small plan"]
+holds = "steps <= 4"
+says = "the plan has {steps} steps, and a task has at most 4"
+```
+
+- `holds`: a condition a task has to meet, in the language of the schemes' conditions, without its functions.
+- `says`: what is missing when `holds` is false; `{name}` stands for the value of `name`.
+- `disabled = true`: the rule of a lower layer is not asked. A repository asks the rules of `repository_defaults` and then its own; a key it
+  sets for a rule of the defaults wins.
+
+Both read the fields of the repository's parser (`task_filing.parser`) and `labels` (the task's labels, a `list<string>`). The settings are
+refused when the repository names no parser, when `holds` or `says` reads any other name, when a rule lacks one of the two, or when `holds` is
+no condition or `says` no template.
+
 ## `cards`: how the cards a role proposes are filed
 
 `repositories.<r>.cards` (also a table of `repository_defaults`):

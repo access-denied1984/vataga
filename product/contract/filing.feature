@@ -38,7 +38,7 @@ Feature: A task is not started until it keeps the filing contract
 
   Rule: The filing contract asks only for what the parser reads
 
-    @target @task-1548
+    @task-1548
     Scenario Outline: A filing contract the parser cannot answer is refused with the settings
       Given the repository names <parser>
       When the filing contract asks for <what>

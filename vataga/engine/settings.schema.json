@@ -3581,6 +3581,29 @@
             "parser": {
               "type": "string",
               "description": "The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."
+            },
+            "contract": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "holds": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A condition over the fields of the repository's parser and `labels`: false, the task breaks the rule."
+                  },
+                  "says": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What is missing when the rule is broken; `{name}` is a field of the parser or `labels`."
+                  },
+                  "disabled": {
+                    "type": "boolean",
+                    "description": "true: the rule of a lower layer is not asked."
+                  }
+                }
+              }
             }
           }
         },
@@ -4444,6 +4467,29 @@
               "parser": {
                 "type": "string",
                 "description": "The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."
+              },
+              "contract": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "holds": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "A condition over the fields of the repository's parser and `labels`: false, the task breaks the rule."
+                    },
+                    "says": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "What is missing when the rule is broken; `{name}` is a field of the parser or `labels`."
+                    },
+                    "disabled": {
+                      "type": "boolean",
+                      "description": "true: the rule of a lower layer is not asked."
+                    }
+                  }
+                }
               }
             }
           },
