@@ -1,8 +1,8 @@
 Feature: A task worked step by step
-  A task whose body carries a plan is worked one step per run of the worker. Each step is committed and checked by its
+  A task in which the repository's task parser finds a plan is worked one step per run of the worker. Each step is committed and checked by its
   tests; the step runs do not spend the worker's rounds. A task without a plan is worked as before.
 
-  Rule: A plan is read from the task's body
+  Rule: The parser `steps` reads the plan from the task's body
 
     @task-1235
     Scenario Outline: The plan of a body
