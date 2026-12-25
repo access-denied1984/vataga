@@ -186,3 +186,40 @@ def test_an_unproven_test_goes_back_to_triage_with_its_reason(tmp_path):
     assert f"{flow.BUG_TEST}: it passes without the change" in told[1]
     [issue] = engine.tracker.issues.values()
     assert bug_tests.read(issue["body"]) == flow.TRIAGE["tasks"][0]["test"]
+
+
+def unrun(tmp_path):
+    """The shipped workflow of a repository with no rerun command, at the question to the owner."""
+    engine, _ = flow.world_of(tmp_path, {"orchestrator": [flow.investigate("standalone")], "triage": [("confirmed", flow.TRIAGE)]})
+    (tmp_path / "machine" / "engine.toml").write_text(
+        (tmp_path / "machine" / "engine.toml").read_text().replace('rerun = "rerun {tests}"\n', ""))
+    engine.loaded = settings.load(None, machine_file=tmp_path / "machine" / "machine.toml", shipped=shipped.DIR)
+    ref = flow.enter(engine, task=7)
+    asked = flow.drive(engine, ref)
+    assert asked.step == f"{STEP}: not run" and list(asked.options) == ["file standalone", "stop"]
+    assert engine.tracker.issues == {}
+    return engine, ref
+
+
+@pytest.mark.parametrize("choice, filed", [("file standalone", 1), ("stop", 0)])
+def test_a_test_that_was_not_run_is_filed_only_on_the_owners_word_and_says_so(tmp_path, choice, filed):
+    engine, ref = unrun(tmp_path)
+    flow.answer_of(engine, ref, choice)
+    flow.settle(engine, ref)
+    bodies = [issue["body"] for issue in engine.tracker.issues.values()]
+    assert len(bodies) == filed
+    for body in bodies:
+        assert run.NOT_RUN_NOTE in body and bug_tests.read(body) == flow.TRIAGE["tasks"][0]["test"]
+    assert not any(entry.get("token") == f"filed:{ref.name()}" for entry in flow.Journal(flow.REPOSITORY, 0, engine.state).read())
+
+
+@pytest.mark.parametrize("repository, warned", [
+    ('', True),
+    ('rerun = "make rerun {tests}"\n', False),
+    ('enabled_workflows = ["task"]\n', False),
+])
+def test_the_load_warns_of_findings_without_a_rerun_command(tmp_path, repository, warned):
+    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nengine = "new"\ntracker = "github:a/b"\n{repository}')
+    loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
+    found = [(p.path, p.key) for p in loaded.warnings if "rerun" in p.message]
+    assert found == ([("repositories.demo", "rerun")] if warned else [])

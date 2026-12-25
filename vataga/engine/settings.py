@@ -1740,6 +1740,20 @@ class Settings:
                    for name in parts[3:4]}
             for workflow in [*self.names("workflows"), *sorted(own - set(self.names("workflows")))]:
                 self.check_workflow(workflow, repository)
+        self.check_rerun()
+
+    def check_rerun(self):
+        """Warns of a repository that runs a workflow with the action `prove tests` (shipped `finding`) and names no `rerun`."""
+        from . import refs, scheme_check
+        for repository in self.checked_repositories():
+            if self.repository_value(repository, "rerun"):
+                continue
+            for workflow in refs.enabled(self, repository):
+                scheme = self.scheme(repository, workflow)
+                if scheme and any(node.do == "prove tests" for node in scheme.nodes.values()):
+                    self.warnings.append(scheme_check.Problem(
+                        "warning", f"repositories.{repository}", "rerun",
+                        f"the workflow {workflow} cannot run the test of a finding without a `rerun` command: the owner is asked before a task is filed"))
 
     def check_live_check(self):
         """A `live_check.env` value is exactly `{file:PATH}`: a literal or `{env:NAME}` would put a secret in a settings file or an

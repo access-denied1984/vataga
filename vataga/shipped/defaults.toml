@@ -6854,6 +6854,13 @@ do = "prove tests"
 args = { from = "triage", field = "tasks" }
 passes = ["ok"]
 
+# Without a `rerun` command nothing was run: only the owner's word files the task, and its text says so.
+[workflows.finding.nodes."prove tests: not run"]
+kind = "ask"
+options = ["file standalone", "stop"]
+recommended = "file standalone"
+shows = "tasks"
+
 # `findings.outcomes`: an outcome not allowed is refused (nothing is made); one that needs the owner's yes waits for it.
 [workflows.finding.nodes."outcome gate"]
 kind = "xor"
@@ -6925,7 +6932,7 @@ next = "close finding: placed"
 [workflows.finding.nodes."close finding: placed"]
 kind = "action"
 do = "close finding"
-args = { from = "triage", unless_asked = ["owner yes on tasks", "owner decides place"] }     # filed with nobody asked: the notice `filed`
+args = { from = "triage", unless_asked = ["owner yes on tasks", "owner decides place", "prove tests: not run"] }     # filed with nobody asked: the notice `filed`
 passes = ["ok"]
 tags = ["closes"]
 next = "done"
@@ -7201,7 +7208,28 @@ order = 2
 return = true
 limit_of = "triage"
 
-# `not run`: nothing is filed unproven unasked.
+[workflows.finding.edges."prove tests: not run"]
+from = "prove tests"
+to = "prove tests: not run"
+when = "result == 'not run'"
+order = 3
+
+[workflows.finding.edges."prove tests: not run: file standalone"]
+from = "prove tests: not run"
+to = "add tasks: standalone"
+when = "result == 'file standalone'"
+order = 1
+
+[workflows.finding.edges."prove tests: not run: stop"]
+from = "prove tests: not run"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+
+[workflows.finding.edges."prove tests: not run: owner"]
+from = "prove tests: not run"
+to = "@owner"
+
 [workflows.finding.edges."prove tests: owner"]
 from = "prove tests"
 to = "@owner"

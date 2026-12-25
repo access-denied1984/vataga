@@ -523,6 +523,9 @@ def with_tests(text, items):
     return text
 
 
+NOT_RUN_NOTE = "The engine did not run the test below: the repository names no `rerun` command."
+
+
 def run_add_tasks(ctx, node):
     """Each item of the list `args.field` (default `findings`) of the last verdict of the role `args.from` becomes a task, with the status of the event
     `args.status`; the subject stays open. `args.parent`: `subject` (default; a sub-task of the subject), `none` (standing alone) or `epic` (a sub-task of the
@@ -530,7 +533,7 @@ def run_add_tasks(ctx, node):
     new one) or `epic` (the origin task's epic does); a blocker already closed counts as written. The origin is the task of the reference, else `facts.origin`.
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
     `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement. The body of an
-    item with a `test` ends with its section `## Test`.
+    item with a `test` ends with its section `## Test`, after `NOT_RUN_NOTE` when `prove tests` did not run it.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
     a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
     makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
@@ -563,6 +566,7 @@ def run_add_tasks(ctx, node):
     if wrong:
         return Aborted("add tasks: " + "; ".join(wrong))
     placed = placed_note(ctx, ctx.args["placed_by"]) if ctx.args.get("placed_by") else ""
+    unrun = any(entry.get("result") == "not run" and is_engine_entry(entry) for entry in getattr(ctx, "entries", [])[generation + 1:])
     subject = subject_id(ctx.subject) if ctx.subject is not None else ctx.ref.name()
     parent = tracker_id(subject) if parent_of == "subject" else None      # an adapter takes the epic's id as the tracker names it
     blocker, blocker_written = None, False
@@ -591,6 +595,8 @@ def run_add_tasks(ctx, node):
         marker = ADD_MARKER.format(subject=subject, generation=generation, index=index)
         title, body = finding_task(finding, index + 1, body_fields)
         title, body = own_paths(ctx, title, "\n\n".join(part for part in (body, placed) if part))
+        if unrun and with_tests("", [finding]):
+            body = "\n\n".join(part for part in (body, NOT_RUN_NOTE) if part)
         body = with_tests(body, [finding])
         what = f"finding {index + 1}"
         try:

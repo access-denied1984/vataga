@@ -838,6 +838,7 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
 - `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
 - `tests` (shipped `tests/bugs/`): the folder a new test of a bug is written in; the action `prove tests` runs it there on the target and it has to fail.
+  The load of the settings warns of a repository that runs such a workflow and names no `rerun`: nothing can run the test there.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
