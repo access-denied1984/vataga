@@ -153,7 +153,7 @@ QUESTIONS = Table({
 
 # `repository_defaults.rules` and `repositories.<r>.rules`: the rules a task may not change (docs/engine-settings.md, "rules").
 RULES = Table({
-    "paths": Leaf("list", empty=True, description="The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."),
+    "paths": Leaf("list", empty=True, description="The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no `{rules}` part, and no check but that of the test the text of a task gives."),
     "task_tag": Leaf("str", description="The tag that names a task's examples; `{number}` is the task's number."),
     "target_tag": Leaf("str", description="The tag that keeps an example that is not built yet out of the run."),
     "question_kind": Leaf("str", description="The kind a role marks a question about a wrong rule with; one of questions.always_owner."),
@@ -1759,6 +1759,7 @@ class Settings:
             for workflow in [*self.names("workflows"), *sorted(own - set(self.names("workflows")))]:
                 self.check_workflow(workflow, repository)
         self.check_rerun()
+        self.check_bug_tests_run()
 
     def check_rerun(self):
         """Warns of a repository that runs a workflow with the action `prove tests` (shipped `finding`) and names no `rerun`."""
@@ -1772,6 +1773,20 @@ class Settings:
                     self.warnings.append(scheme_check.Problem(
                         "warning", f"repositories.{repository}", "rerun",
                         f"the workflow {workflow} cannot run the test of a finding without a `rerun` command: the owner is asked before a task is filed"))
+
+    def check_bug_tests_run(self):
+        """Warns of a repository that runs the workflow `finding` and whose `check` does not name the folder `findings.tests`: nothing
+        sees that the test of a bug passes."""
+        from . import refs, scheme_check
+        for repository in self.checked_repositories():
+            if "finding" not in refs.enabled(self, repository):
+                continue
+            folder = self.repository_value(repository, "findings.tests").rstrip("/")
+            # the folder itself: not a longer name (`tests/bugs_old`), not one file in it
+            if not re.search(rf"(?<![\w.-]){re.escape(folder)}/?(?![\w./-])", self.repository_value(repository, "check") or ""):
+                self.warnings.append(scheme_check.Problem(
+                    "warning", f"repositories.{repository}", "check",
+                    f"`check` does not name the folder {folder}/: nothing runs the tests of bugs, so none is seen to pass"))
 
     def check_live_check(self):
         """A `live_check.env` value is exactly `{file:PATH}`: a literal or `{env:NAME}` would put a secret in a settings file or an

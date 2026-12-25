@@ -1805,11 +1805,13 @@ def unheld(ctx, head):
 
 def run_rules(ctx, step):
     """the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
-    a part of; for an epic, of its members), and leaves none of its own examples off (`own_numbers`). `ok`, or `changed` with the problems.
-    A read of the tracker that fails holds the step."""
+    a part of; for an epic, of its members), and leaves none of its own examples off (`own_numbers`). The test the task's text gave when its
+    round began is in the head as it was written, and may be added to the rules; a repository with no `rules.paths` holds the head to that too.
+    `ok`, or `changed` with the problems. A read of the tracker that fails holds the step."""
     paths = repository_value(ctx, "rules.paths")
+    given = given_test(ctx)
     head = ctx.facts.head
-    if not paths or not head:
+    if not (paths or given) or not head:
         return Done("ok", head=head)
     base_from, fetch = ctx.source()
     branch = merge_target(ctx, ctx.args["merge"])
@@ -1817,16 +1819,29 @@ def run_rules(ctx, step):
     if fetch:
         ctx.git.fetch(branch, *unheld(ctx, head))
     try:
-        numbers, own = numbers_of_rules(ctx), own_numbers(ctx)
+        numbers, own = (numbers_of_rules(ctx), own_numbers(ctx)) if paths else ([], [])
     except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker
         return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
-    task_tag, target_tag = repository_value(ctx, "rules.task_tag"), repository_value(ctx, "rules.target_tag")
-    found = rules_module.problems(rules_module.own_tags(task_tag, numbers), target_tag,
-                                  {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
-    found += examples_off(ctx, head, own)
+    found = []
+    if given and "problem" in given:
+        found.append(given["problem"])
+    elif given:
+        path = given["path"]
+        found, settled = bug_tests.held(given, ctx.git.text_at(fork, path), ctx.git.text_at(head, path))
+        if settled:
+            changed = [other for other in changed if other != path]
+    found += rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
+                                   {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    if paths:
+        found += examples_off(ctx, head, own)
     return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
+
+
+def given_test(ctx):
+    """The test the round's journal holds (`keep_given_test`), or None."""
+    return next((e["given_test"] for e in reversed(ctx.entries[last_ended(ctx.entries) + 1:]) if "given_test" in e), None)
 
 
 def examples_off(ctx, head, own):
@@ -2503,6 +2518,25 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
+def given_part(ctx, role: str) -> str:
+    """What the prompt of `role` says, after `{rules}`, of the test the task's text gave when its round began (`run_rules` holds the head
+    to it): the worker and the fixer add the file as it is, the reviewer judges whether it shows the cause. Empty with no such test, for a
+    run that answers a question and for any other role."""
+    given = given_test(ctx)
+    if not given or ctx.answers or role not in ("worker", "fixer", "reviewer"):
+        return ""
+    ask = f"ask, with `\"kind\": \"{repository_value(ctx, 'rules.question_kind')}\"` in the data of your question"
+    if "problem" in given:
+        return "" if role == "reviewer" else f"\nNo head of this task passes: {given['problem']}. Do not guess the test: {ask}."
+    path = given["path"]
+    if role == "reviewer":
+        return (f"\nThe test `{path}` is given by the text of the task, and the engine holds the head to it as written: do not ask to change "
+                f"it. Adding `{path}` exactly as the task gives it is allowed, also under the rules, and is not a `must`. Judge whether it "
+                f"shows the cause of the bug.")
+    return (f"\nThe text of the task gives the test `{path}` in its section `## Test`. Add that file as it is: the engine sends back a head "
+            f"that leaves it out or changes it, and the rules allow adding it. When the test is wrong, {ask}.")
+
+
 def last_result(ctx, role):
     """The latest result entry of a run of `role` on the reference, or None."""
     roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
@@ -2602,7 +2636,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     writes = loaded.value(f"roles.{role}.writes_code")
     merge = MERGE.format(**(MERGED_PUSHED if merging_pushed(ctx) else MERGED_BASE)) if ctx.facts.conflict else ""
     work = ((merge + WORKS) if writes else RESOLVES if resolved else READS).format(**words)
-    rules = rules_part(ctx, role)
+    rules = rules_part(ctx, role) + given_part(ctx, role)
     facts, part = ctx.facts, resolved
     if given:           # the run holds the step, not the task: the card without its plan, and the one step
         plan, progress = given
@@ -4466,6 +4500,7 @@ def advance_step(ctx):
             return replace(busy, tokens=tokens)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         ask_first(ctx, decision.answers)
+        keep_given_test(ctx)
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -4488,6 +4523,22 @@ def advance_step(ctx):
     if engine.hold and isinstance(decisions[0], Step):      # a wait with a note: tried again at a later poll
         return Outcome(Wait(decisions[0].name), None, "nothing new starts now", tokens=tokens)
     return Outcome(decisions[0], tokens=tokens)
+
+
+def keep_given_test(ctx):
+    """Before the first step of a task's round, the test its text gives is journalled as `{given_test}`: the round keeps that one,
+    whatever the text says later. An answer of the owner is no step of the round: one may come before the first."""
+    if ctx.works is not WORKS_ON["task"]:
+        return
+    entries = ctx.journal.read()
+    if any("given_test" in e or e.get("source") != "owner" and (e.get("step") or e.get("started")) not in (None, ctx.flow.on_end())
+           for e in entries[last_ended(entries) + 1:]):
+        return
+    if (found := bug_tests.given(ctx.subject.body)) is None:
+        return
+    ctx.journal.append({"given_test": found, "source": "engine"})
+    ctx.entries = ctx.journal.read()
+    ctx.round = ctx.flow.round_of(ctx.facts, ctx.entries)[0]
 
 
 def ask_first(ctx, asker):
