@@ -7,6 +7,7 @@ that the loop goes on finding the steps that hang (`hang_the_slow`) while a poll
 and a restart of the core stops nothing (a new epoch takes back the leases of the machine's earlier ones at once).
 
 `Core.tick` is `hang_the_slow` and `work` in turn; `serve` runs `work` on its own thread and `hang_the_slow` on the asyncio loop until it is told to stop.
+A told stop ends within `daemon.stop_wait`, whatever still runs (`serve_until_stopped`).
 """
 import asyncio
 import errno
@@ -351,6 +352,12 @@ class Core:
 
     def value(self, key):
         return self.loaded.value(key)
+
+    def unfinished(self):
+        """The futures of the pool that still run: the interpreter's exit would wait for each of them."""
+        found = (*(flight.future for flight in self.flights.values()), *self.passing.values(), *self.reading.values(), *self.jobs.values(),
+                 *self.chatting.values())
+        return [future for future in found if not future.done()]
 
     # ---- one turn
 
@@ -1747,6 +1754,59 @@ class Core:
             self.log(f"core: {reference}: a run ended")
 
 
+STOP_GRACE = 1      # seconds past `daemon.stop_wait` a stop has to end by itself before `guard_stop` leaves for it
+STOP_LOOK = 0.05    # seconds between two looks at what a told stop waits for
+
+
+def leave(code):
+    """End the process at once with `code`: the adapter programs stop and the log is flushed; what still runs on the pool is not waited for."""
+    bridge.stop_all()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
+def stop_deadline(core, noted) -> float:
+    """When the told stop must be over, by the core's clock; the first who asks sets it (`noted`)."""
+    return noted.setdefault("at", core.clock() + core.value("daemon.stop_wait"))
+
+
+def guard_stop(core, stop, over, noted, leave):
+    """Leave when a told stop is not over in its time: a turn or the close may block for good."""
+    stop.wait()
+    if over.is_set():
+        return
+    deadline = stop_deadline(core, noted)
+    core.log(f"core: the stop waits for what is in flight, at most {core.value('daemon.stop_wait')} seconds")
+    while not over.wait(STOP_LOOK):
+        if core.clock() >= deadline + STOP_GRACE:
+            core.log("core: the stop waited long enough: leaving")
+            leave(core.exit_code or 0)
+            return
+
+
+def serve_until_stopped(core, stop, leave):
+    """Serve `core` until `stop` is set or it asks for its exit, and close it. A told stop waits for the work in flight for `daemon.stop_wait`
+    seconds at most; what still runs then is cut off by `leave(code)`. An exit for an update waits for none (`run_core`)."""
+    over, noted, cut = threading.Event(), {}, False
+    threading.Thread(target=guard_stop, args=(core, stop, over, noted, leave), daemon=True, name="stop-guard").start()
+    try:
+        asyncio.run(core.serve(stop))
+        if stop.is_set() and core.exit_code is None:
+            deadline = stop_deadline(core, noted)
+            while (busy := bool(core.unfinished())) and core.clock() < deadline:
+                time.sleep(STOP_LOOK)
+            cut = busy      # the steps keep what they write through until here: the core closes after the wait
+    finally:
+        core.shutdown()
+        bridge.stop_all()      # the adapter programs
+        over.set()
+        stop.set()      # a guard that was never told to stop ends
+    core.log("core stopped")
+    if cut:
+        leave(core.exit_code or 0)
+
+
 def run_core(machine_file, log=print):
     """Serve in the foreground until SIGTERM or SIGINT; `AlreadyRunning` when another core holds the lock."""
     core = Core(machine_file, log=lambda text: log(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"), door=Door)
@@ -1755,12 +1815,7 @@ def run_core(machine_file, log=print):
         signal.signal(name, lambda *_: stop.set())
     with serving(core.state):
         core.start()
-        try:
-            asyncio.run(core.serve(stop))
-        finally:
-            core.shutdown()
-            bridge.stop_all()      # the adapter programs
-        core.log("core stopped")
+        serve_until_stopped(core, stop, leave)
     if core.exit_code and core.flights:     # an update past `daemon.update_wait`: the exit cuts the steps off, the interpreter would wait for them
         sys.stdout.flush()
         sys.stderr.flush()

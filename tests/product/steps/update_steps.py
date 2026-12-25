@@ -6,6 +6,7 @@ deadline and the new daemon taking over the chat run.
 """
 import json
 import os
+import threading
 import time
 
 from types import SimpleNamespace
@@ -275,6 +276,31 @@ def _task_two_blocked(scene):
     world.block("beta", 2)
     drive(world, lambda: worker_runs(world, "alpha", 1) and "beta#2" in world.busy(),
           "the worker and blocked step")
+
+
+@when("the daemon is told to stop")
+def _told_to_stop(scene):
+    from vataga.dispatch.adapters.serve import serve_until_stopped
+    world = scene.update
+    said, stop, scene.exits = [], threading.Event(), []
+    world.core.log = said.append
+    scene.serving = threading.Thread(target=serve_until_stopped, args=(world.core, stop, scene.exits.append), daemon=True)
+    scene.serving.start()
+    stop.set()
+    world.wait_until(lambda: any("the stop waits" in line for line in said), what="the core to note the stop")
+
+
+@when("daemon.stop_wait seconds pass")
+def _stop_wait_passes(scene):
+    world = scene.update
+    assert scene.serving.is_alive() and not scene.exits       # it still waits for the step
+    world.advance(world.core.value("daemon.stop_wait"))
+
+
+@then("the daemon has exited")
+def _has_exited(scene):
+    scene.serving.join(WAIT)
+    assert not scene.serving.is_alive() and scene.exits == [0]
 
 
 @given("daemon.stop_wait is 120")

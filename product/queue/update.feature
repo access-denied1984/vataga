@@ -188,7 +188,7 @@ Feature: An update of the daemon
 
   Rule: A stop of the daemon ends within its time
 
-    @target @task-1496
+    @task-1496
     Scenario: A stopping daemon waits for a step in flight no longer than daemon.stop_wait
       Given task 1 is in work and its worker runs
       And a step of task 2 is in flight and does not end
