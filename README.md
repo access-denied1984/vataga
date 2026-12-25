@@ -4,8 +4,8 @@ An orchestrator for AI coding agents. vataga takes a task from the tracker to th
 the checks run, and the owner is asked for what only the owner decides. It keeps the work inside the limits of your
 subscriptions.
 
-It is a deterministic program: it does not run a model itself. The writing and the review are runs of Claude Code, Codex or
-[Hermes Agent](https://hermes-agent.nousresearch.com/docs), started by an adapter of each.
+It is a deterministic program: it does not run a model itself. The writing and the review are runs of the agents you
+already use, each started by its adapter (see [Agents](#agents)).
 
 ## What it does
 
@@ -34,8 +34,12 @@ The process itself is settings: its steps, the conditions between them, the role
 ## Requirements
 
 - Python 3.11 or newer
-- One of the agents, signed in: Claude Code, Codex or Hermes Agent
+- An agent from the list below, signed in
 - A repository whose tasks are GitHub or Forgejo issues, or a [tracker plugin](docs/engine-trackers.md)
+
+## Agents
+
+An agent works through its adapter. Adapters today: Claude Code, Codex, [Hermes Agent](https://hermes-agent.nousresearch.com/docs).
 
 ## Usage
 
