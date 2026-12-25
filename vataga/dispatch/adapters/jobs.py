@@ -127,12 +127,13 @@ def tend_models(core, now):
 
 def scrub_leftovers(core):
     """Once: the runs' folders that a killed engine left unscrubbed (`pending_scrubs`), but those an unfinished step of any journal waits on. Not
-    while a step or a chat turn is in flight, which may hold a run its journal does not name yet, nor before every journal is read; called on the
+    while a step or a chat turn is in flight, which may hold a run its journal does not name yet, nor before every journal is read, nor while
+    one cannot be read, as the folders it waits on are not known; called on the
     turn's thread, before the dispatch."""
     if core.leftovers_done or core.flights or core.chatting or core.unmigrated:
         return
     engines = {id(engine.agent): engine for name in core.pulled if (engine := core.engine(name)) is not None}
-    if not engines:
+    if not engines or any(Journal(repository, name, core.state).unreadable() for repository, name in Journal.all(core.state)):
         return
     core.leftovers_done = True
     keep = {handle for name, journal in Journal.all(core.state) for handle in daemon.handles_of(Journal(name, journal, core.state).read())}

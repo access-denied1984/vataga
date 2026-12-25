@@ -67,10 +67,11 @@ class RulesWaits:
     its own journal says the wait is over.
 
     `waits(engine, reference, ref)`: the waits for the tracker in force; `over(reference)`: whether the task has ended or is not this
-    machine's."""
+    machine's; `unknown(reference)`: whether its waits cannot be read now, so that a notice stays as it is."""
 
-    def __init__(self, waits, over, source, answer_wait, log):
+    def __init__(self, waits, over, source, answer_wait, log, unknown=lambda reference: False):
         self.waits, self.over, self.source, self.answer_wait, self.log = waits, over, source, answer_wait, log
+        self.unknown = unknown
 
     def watch(self, repository, engine, state, tasks, now) -> bool:
         """`tasks`: `(reference, ref)` of the tasks of the repository that have not ended; whether a notice was opened or closed."""
@@ -109,4 +110,6 @@ class RulesWaits:
             return False
         if self.over(ref.text()):
             return False
+        if self.unknown(ref.text()):
+            return True
         return any(found == int(index) for found, _ in self.waits(engine, ref.text(), ref))

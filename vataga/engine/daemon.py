@@ -425,6 +425,8 @@ class RepairProblems:
         return any(repository not in self.read for repository in engines)
 
     def look(self, engine, ref, entries=None):
+        if entries is None and Journal(ref.repository, ref.name(), engine.state).unreadable():
+            return      # what it waits for is not known: what was seen before stands
         entries = Journal(ref.repository, ref.name(), engine.state).read() if entries is None else entries
         found = None
         if any("repair" in entry for entry in entries):
