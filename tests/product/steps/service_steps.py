@@ -5,7 +5,7 @@ adapter over a remote nothing listens on."""
 from pytest_bdd import given, parsers, then, when
 
 from tests.engine.test_daemon import Machine
-from tests.engine.test_finding_workflow import TRIAGE, Tracker, enter, investigate, world_of
+from tests.engine.test_finding_workflow import BUG, TRIAGE, Tracker, enter, investigate, world_of
 from vataga.adapters.github.issues_transport import Transport
 from vataga.engine import application, inbox, run
 from vataga.engine.adapters.git import GitAdapter
@@ -112,7 +112,7 @@ def _goes_on(scene):
 
 @given("GitHub does not answer after the first of 2 tasks of a finding was filed")
 def _fails_after_the_first(scene):
-    tasks = [{"title": "first", "body": "one"}, {"title": "second", "body": "two"}]
+    tasks = [{"title": "first", "body": "one", "test": BUG}, {"title": "second", "body": "two", "test": {**BUG, "path": "tests/bugs/test_other.py"}}]
     tracker = Outage()
     scene.tmp.mkdir()
     scene.machine = Machine(scene.tmp)
