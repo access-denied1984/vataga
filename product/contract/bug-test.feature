@@ -47,7 +47,7 @@ Feature: A bug starts with its test
       Then the work of task 1 is not delivered
       And the worker of task 1 was started again and told "tests/bugs/test_total.py"
 
-    @target @task-1528
+    @task-1528
     Scenario: A head without the test of its bug is not merged
       Given the text of task 1 holds the test of a bug
       And the worker of task 1 leaves out the test
@@ -55,7 +55,7 @@ Feature: A bug starts with its test
       Then the work of task 1 is not delivered
       And the worker of task 1 was started again and told "tests/bugs/test_total.py"
 
-    @target @task-1528
+    @task-1528
     Scenario: A head that holds the test of its bug as it was written is merged
       Given the text of task 1 holds the test of a bug
       And the worker of task 1 keeps the test
