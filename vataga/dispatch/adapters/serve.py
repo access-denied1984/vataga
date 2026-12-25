@@ -181,6 +181,7 @@ class Core:
         self.failed_pass = set()        # the repositories whose last pass failed: an event does not bring the next one forward
         self.busy_until = {}            # by repository, when the source that ended its last pass may be asked: no pass starts before
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
+        self.after_pass = {}     # by repository, the tasks whose step ended while its pass ran: reference -> the far time each is due at until the next one begins
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
         self.next_run_check = 0.0
         self.watching, self.reported, self.reaped = {}, {}, set()      # the runs of the held tasks: reference -> {handle: kind of run}; the handles whose end was an event; the leaders reaped
@@ -508,6 +509,7 @@ class Core:
             self.reaped -= self.watching.pop(reference).keys()
             self.reported.pop(reference, None)
         self.next_pass.pop(repository, None)
+        self.after_pass.pop(repository, None)
         self.busy_until.pop(repository, None)
         self.migrated.discard(repository)
         self.unmigrated.pop(repository, None)
@@ -619,6 +621,24 @@ class Core:
                 continue
             self.next_pass[repository] = now + self.pass_interval(repository)
             self.passing[repository] = self.pool.submit(self.discover, engine)
+            self.due_as_it_begins(repository, now)
+
+    def due_at_next_pass(self, reference, repository, now):
+        """When a task that only the next read may help is due. While a pass runs, the next one has not begun and its time is not known:
+        the task is due when it begins (`due_as_it_begins`), and the time given here, for a core restarted before that, is the safety sweep's."""
+        due = self.next_pass.get(repository, now)
+        if repository not in self.passing:
+            return due
+        far = max(due, now) + self.value("daemon.safety_interval")
+        self.after_pass.setdefault(repository, {})[reference] = far
+        return far
+
+    def due_as_it_begins(self, repository, now):
+        """A pass begins: the tasks held for it are due. One taken or given another time meanwhile stays as it is."""
+        held = self.after_pass.pop(repository, {})
+        for item in self.store.ready() if held else ():
+            if held.get(item.reference) == item.due:
+                self.store.add_ready(replace(item, due=now))
 
     def brought_forward(self, repository, engine, now):
         """An event marked a list of the repository stale: its pass comes at once, unless the last one failed (it waits its interval)
@@ -1095,7 +1115,7 @@ class Core:
             self.chat_wait[reference] = flight.ref        # after each step the messages of the task are sent
             self.watch(reference, entries)
             self.mark(reference, flight.engine, flight.ref)
-            self.applied(flight.lease, outcome, now, running=running, next_pass=self.next_pass.get(flight.ref.repository, now))
+            self.applied(flight.lease, outcome, now, running=running, next_pass=self.due_at_next_pass(reference, flight.ref.repository, now))
 
     def watch_repairs(self):
         """The problems of the causes tasks of the pulled repositories wait for repair, as `Daemon.watch_repairs` keeps them."""

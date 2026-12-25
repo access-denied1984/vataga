@@ -5,8 +5,11 @@ from concurrent.futures import Future
 
 import pytest
 
-from tests.dispatch.unstarted_core import Found, Inline, core_of
+from tests.dispatch.unstarted_core import INTERVAL, Found, Inline, core_of
 from vataga.dispatch.adapters import serve
+from vataga.dispatch.domain.lease import Executor, Ready
+from vataga.engine import run
+from vataga.engine.decisions import Wait
 from vataga.intake.domain.cache import Key
 
 WAITED = Key("host", "pr_for_branch", ("sp-1",), "alpha")
@@ -103,6 +106,46 @@ def test_a_pass_that_fails_loses_no_task_whose_fact_it_read(core, monkeypatch):
     core.run_passes(core.clock())
     turns(core)
     assert core.readied == [("read", "alpha#1")]
+
+
+class HeldPass(Inline):
+    """A pool whose passes end when the test ends them (`passes[n].set_result`)."""
+
+    def __init__(self):
+        self.passes = []
+
+    def submit(self, call, *args):
+        if call.__name__ != "discover":
+            return super().submit(call, *args)
+        self.passes.append(Future())
+        return self.passes[-1]
+
+
+def test_a_task_due_at_the_next_pass_is_stepped_once_while_a_pass_runs(core):
+    core.cache["alpha"].state = core.state
+    stepped = []
+
+    def step(engine, ref):
+        stepped.append(core.clock())
+        return run.Outcome(Wait("merge"), None, "checks pending")
+
+    def turn(seconds):
+        core.now[0] += seconds
+        core.harvest(core.clock())
+        core.run_passes(core.clock())
+        core.dispatch(core.clock())
+
+    core.pool, core.step, core.executor = HeldPass(), step, Executor(core.machine, 1)
+    core.may_start = lambda repository: True        # its mode is not the rule here
+    core.run_passes(core.clock())
+    core.store.add_ready(Ready("alpha#1", "alpha", "changed", core.clock(), core.clock()))
+    for seconds in (0, 1, INTERVAL, 1, 1, 3 * INTERVAL, 1):
+        turn(seconds)
+    assert len(stepped) == 1
+    core.pool.passes[0].set_result((None, None, []))
+    for seconds in (1, 1, 1):
+        turn(seconds)
+    assert len(core.pool.passes) == 2 and len(stepped) == 2, "it is due when the next pass begins, once"
 
 
 def test_a_key_one_read_is_at_is_not_read_by_another(core):
