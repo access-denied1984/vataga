@@ -21,6 +21,8 @@ is the owner's.
 - Only the rooster and the world around him are made of pixels, and his are the coarser ones. The window and the text are
   crisp.
 - The window shows a real moment of work: a decision and what it rests on.
+- Agents are named by their role: writer, reviewer. Kochet belongs to no agent, so no brand of one is in a picture or in a
+  headline.
 - Text stays off the glow. Its contrast is measured at the worst pixel under the letters: at least 4.5:1, for the large
   heading at least 3:1.
 - No huts, no fences, no fairy tale.
