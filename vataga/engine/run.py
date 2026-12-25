@@ -1174,7 +1174,7 @@ def git_merge_locally(ctx, step):
             if stopped is not None:
                 return stopped
             with merge_lock(ctx.engine, target), ctx.git.integration_lock(wait):
-                return merge_under_lock(ctx, step, target, head)
+                return off_under_lock(ctx, head) or note_merged(ctx, merge_under_lock(ctx, step, target, head))
     except LockTimeout:
         return Pending(f"the integration lock is held (waited {wait}s)")
 
@@ -1795,7 +1795,7 @@ def merge_target(ctx, action):
 
 def host_merge_now(ctx, step):
     with merge_lock(ctx.engine, merge_target(ctx, "merge")):        # one merge into a target at a time: the next reads the target the last one left
-        return merge_one(ctx, step)
+        return off_under_lock(ctx, ctx.facts.head) or note_merged(ctx, merge_one(ctx, step))
 
 
 def unheld(ctx, head):
@@ -1805,9 +1805,9 @@ def unheld(ctx, head):
 
 def run_rules(ctx, step):
     """the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
-    a part of; for an epic, of its members). The test the task's text gave when its round began is in the head as it was written, and may be
-    added to the rules; a repository with no `rules.paths` holds the head to that too. `ok`, or `changed` with the problems. A parent the
-    tracker cannot read holds the step."""
+    a part of; for an epic, of its members), and leaves none of its own examples off (`own_numbers`). The test the task's text gave when its
+    round began is in the head as it was written, and may be added to the rules; a repository with no `rules.paths` holds the head to that too.
+    `ok`, or `changed` with the problems. A read of the tracker that fails holds the step."""
     paths = repository_value(ctx, "rules.paths")
     given = given_test(ctx)
     head = ctx.facts.head
@@ -1819,7 +1819,7 @@ def run_rules(ctx, step):
     if fetch:
         ctx.git.fetch(branch, *unheld(ctx, head))
     try:
-        numbers = numbers_of_rules(ctx) if paths else []
+        numbers, own = (numbers_of_rules(ctx), own_numbers(ctx)) if paths else ([], [])
     except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker
         return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
@@ -1834,12 +1834,60 @@ def run_rules(ctx, step):
             changed = [other for other in changed if other != path]
     found += rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
                                    {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    if paths:
+        found += examples_off(ctx, head, own)
     return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
 
 
 def given_test(ctx):
     """The test the round's journal holds (`keep_given_test`), or None."""
     return next((e["given_test"] for e in reversed(ctx.entries[last_ended(ctx.entries) + 1:]) if "given_test" in e), None)
+
+
+def examples_off(ctx, head, own):
+    """One problem for each example of the numbers `own` that the features under `rules.paths` at `head` leave off."""
+    paths = repository_value(ctx, "rules.paths")
+    features = [path for path in ctx.git.paths_at(head) if path.endswith(".feature") and rules_module.under(path, paths)]
+    return rules_module.still_off(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), own), repository_value(ctx, "rules.target_tag"),
+                                  {path: ctx.git.text_at(head, path) for path in features})
+
+
+def off_under_lock(ctx, head):
+    """Asked again under the lock of a merge, since another part may have been merged after the `rules` step: `still off` with the problems, a
+    `Pending` for a tracker that cannot be read, None to merge. Only for a task whose workflow checked its rules."""
+    if ctx.works is not WORKS_ON["task"] or not repository_value(ctx, "rules.paths") or not flow_module.tagged(ctx.flow, ctx.entries, "rules_check", "ok"):
+        return None
+    try:
+        found = examples_off(ctx, head, own_numbers(ctx))
+    except Unreadable as why:
+        return Pending(str(why), wait={"waiting_for": "tracker_read"})
+    return Done("still off", {"problems": found}, head=head) if found else None
+
+
+WORK_MERGED = "work_merged"
+MERGE_MADE = ("ok", "unchecked", "checkout not updated")       # the results of a merge after which the target holds the work
+
+
+def note_merged(ctx, outcome):
+    """Journals `{work_merged: head}` while the lock of the merge is still held: the step's entry is written after it, and the task is closed later still
+    (a part delivered into an epic's branch stays open), so `part_merged` of the next part to merge reads this."""
+    if ctx.works is WORKS_ON["task"] and repository_value(ctx, "rules.paths") and isinstance(outcome, Done) and outcome.result in MERGE_MADE:
+        ctx.journal.append({WORK_MERGED: outcome.head, "source": "engine"})
+    return outcome
+
+
+def part_merged(ctx, number):
+    """The journal of the task `number` holds a merge of its work (`note_merged`, or the delivering step a recovery settled) and no round began after it."""
+    journal = Journal(ctx.engine.repository, replace(ctx.ref, id=str(number)).name(), ctx.engine.state)
+    if journal.unreadable():        # not known to be merged
+        return False
+    entries = journal.read()
+    merged = max((i for i, e in enumerate(entries) if WORK_MERGED in e or epics.delivering(ctx.flow, e)), default=None)
+    if merged is None:
+        return False
+    later = entries[merged + 1:]
+    ended = last_ended(later)
+    return ended < 0 or not begun(later[ended + 1:], ctx.flow.on_end())
 
 
 class Unreadable(Exception):
@@ -1851,6 +1899,27 @@ def parents_of(ctx, number):
         return trackers_module.parents(ctx.tracker, number)
     except TrackerError as error:
         raise Unreadable(f"the parent of #{number} is not readable: {error}") from error
+
+
+def own_numbers(ctx):
+    """The numbers none of whose examples may stay off at the head: a task's own, and those of each task it is the last open part of (every other
+    part of that one is closed or its work is merged; so on up the parents); for an epic, those of its members. The parts are read fresh."""
+    if ctx.works is not WORKS_ON["epic"]:
+        found = [int(ctx.ref.id)]
+        with context.at_most(0):
+            for parent in parents_of(ctx, found[0]):
+                try:
+                    parts = ctx.tracker.epic_members(str(parent))
+                except TrackerError as error:
+                    raise Unreadable(f"the parts of #{parent} are not readable: {error}") from error
+                if any(part.state != "closed" and part.number != found[-1] and not part_merged(ctx, part.number) for part in parts):
+                    break
+                found.append(parent)
+        return found
+    try:
+        return [int(n) for n in ctx.tracker.epic_tasks(ctx.ref.id)]
+    except TrackerError as error:
+        raise Unreadable(f"the tasks of epic {ctx.ref.id} are not readable: {error}") from error
 
 
 def numbers_of_rules(ctx):
@@ -3544,7 +3613,7 @@ ACTIONS = {      # the actions a node's `do` names
     "push": action("git", git_push, "ok", "changed", "moved", "refused", "content refused", "rewritten", "dropped", "not shown", standing=APPROVALS + "push", approved_by="owner yes on push", payload=commit_payload, refuses_moved=True),
     "push target": action("git", git_push_target, "ok", "changed", "diverged", "moved", "refused", standing=APPROVALS + "push target", approved_by="owner yes on push target",
                           gated=True, payload=target_payload, refuses_moved=True),
-    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "checkout not updated", recover=git_recover,
+    "merge locally": action("git", git_merge_locally, "ok", *_MERGE_BEHIND, "still off", "checkout not updated", recover=git_recover,
                             approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "epic branch": action("git", git_epic_branch, "ok", "no target"),
     "cleanup": action("git", git_cleanup, "ok", KEPT),
@@ -3553,7 +3622,7 @@ ACTIONS = {      # the actions a node's `do` names
     "prove tests": action("command", prove_tests_run, "ok", "unproven", "not run", recover=prove_tests_recover),
     "checks": action("codehost", host_checks, "none", "changed", "passed", "failed", "base moved", recover=command_recover, needs_host=("checks",)),
     "open PR": action("codehost", host_open_pr, "ok", recover=open_pr_recover, needs_host=("open_pr",)),
-    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, recover=merge_recover, needs_host=("merge",),
+    "merge": action("codehost", host_merge, "ok", "unchecked", "closed", "refused", *_MERGE_BEHIND, "still off", recover=merge_recover, needs_host=("merge",),
                     approved_by="owner yes on merge", gated=True, standing="merge_without_owner", payload=head_payload),
     "retarget": action("codehost", host_retarget, "ok"),
     "close replaced PR": action("codehost", host_close_replaced_pr, "ok", "none", needs_host=("close_pr",)),

@@ -1076,3 +1076,18 @@ def test_a_refusal_that_names_no_content_is_a_plain_one(world, monkeypatch, text
     with pytest.raises(ports.PushRefused) as caught:
         git.push(folder, first)
     assert not isinstance(caught.value, ports.PushContentRefused)
+
+
+def test_the_paths_at_a_commit_are_listed(world):
+    repo, origin, git = world
+    (repo / "deep" / "er").mkdir(parents=True)
+    commit(repo, "deep/er/b c.txt")
+    commit(repo, "ünï.txt")
+    first = run(repo, "rev-parse", "HEAD")
+    run(repo, "rm", "-q", "a.txt")
+    run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "drop a.txt")
+    (repo / "loose.txt").write_text("not committed\n")
+    assert sorted(git.paths_at(first)) == ["a.txt", "deep/er/b c.txt", "ünï.txt"]          # the commit's, not the checkout's
+    assert sorted(git.paths_at("HEAD")) == ["deep/er/b c.txt", "ünï.txt"]
+    with pytest.raises(subprocess.CalledProcessError):          # an unknown commit is not a commit with no files
+        git.paths_at("0" * 40)

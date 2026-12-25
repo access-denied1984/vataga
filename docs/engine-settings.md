@@ -921,8 +921,8 @@ After each run the step `step tests` runs the step's `Green:` ids with `reposito
 designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges.
 
 - `paths` (shipped `[]`): the folders (an entry ending in `/`), files and globs of the rules (a glob is matched with `fnmatchcase`,
-  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing is checked and the roles are told
-  nothing of them. A path that is listed is guarded also while it does not exist: a task does not create the rules either.
+  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing of them is checked and the roles are
+  told nothing of them (the given test of a task, below, is still held). A path that is listed is guarded also while it does not exist: a task does not create the rules either.
 - `task_tag` (shipped `"@task-{number}"`): the tag that names a task's examples; `{number}` is the task's number (the engine's
   reference, never the branch name).
 - `target_tag` (shipped `"@target"`): the tag that keeps an example that is not built yet out of the run.
@@ -932,6 +932,11 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
   inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
   waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice.
+
+A task whose text gives a test (the section `## Test`) is held to it, with or without `paths`: the first step of a round journals the
+path and the text, and `rules` lets a head add that file, also among the rules, as it was given. A head without the file or with another
+text is the problem `<path>: it is not the test the task gives`, and a section that cannot be read is a problem too. The prompts of the
+worker and the reviewer name the file. Once merged it is a rule like any other when it is among `paths`.
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
@@ -943,9 +948,20 @@ or table row, a changed `Background` or description of a `Feature` or `Rule`, a 
 taken out of an example of another task, a `.feature` that does not parse or holds two examples with one key, and any change of a
 file of the rules that is no `.feature` (compared whole). Each problem names its path and line.
 
+A head must also leave none of its own examples off. Every `.feature` under `paths` at the head is read, also one the head did not
+change, and each example that carries both a tag of an own number and `target_tag` is the problem
+`<path>:<line>: this example of the task is still off`. A task's own number is its own. The examples of a split task are asked of its
+last open part: the part whose every other sibling (`epic_members` of the parent in the tracker) is closed or has its work merged (its
+journal holds the merge and no new round began after it), so on up the parents. For an epic the own numbers are those of `epic_tasks`.
+
+The action `merge` or `merge locally` of a task whose workflow passed this check asks the same again under the lock of the merge, since
+another part may have been merged meanwhile. A problem makes its result `still off`, which leads back to `rules`; nothing is merged.
+After a merge it journals `{work_merged: <head>}` before the lock is released, for the next part to read.
+
 - `ok`: the node passes. `changed` in `task` and `task local`: the task goes back to its worker with the problems (the edge
   `rules: changed`, counted as a round of the worker); in `epic` and `epic local` the owner is asked (`rules: changed`, options
-  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent holds the step (`Pending`).
+  `retry` and `stop`; an approval, never sent to a role). A tracker that cannot read a parent, the parts of a parent or the tasks of an
+  epic holds the step, and the merge (`Pending`).
 - For an epic the tags it may turn on are its own (when its id is a number), those of every member of `epic_tasks`, and their parents.
 - The scheme check warns, for a repository with `paths` set, of every workflow in which a `merge` or `merge locally` node is
   reachable without passing a `rules` node that has `per = ["head"]` and the same merge in `args.merge`.

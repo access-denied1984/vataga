@@ -385,6 +385,7 @@ class Git(Protocol):
     def checkout_state(self, target: str, checkout: str) -> bool | None: ...   # None: `checkout` is not on `target`; else whether its files are the target's head
     def contains(self, ancestor: str, head: str, fetch: bool) -> bool: ...       # `head` has the commit `ancestor` in its history (`git fetch` first only when `fetch`)
     def changed_paths(self, base: str, head: str, renames: bool = True) -> list[str]: ...   # `git diff --name-only <base>...<head>`: the paths `head` changes since it left `base`; `renames=False` (`--no-renames`): a moved file is its old path and its new path
+    def paths_at(self, rev: str) -> list[str]: ...                    # the paths of the files at the commit `rev`; fails on a commit that is not held
     def text_at(self, rev: str, path: str) -> str | None: ...         # `git show <rev>:<path>`; None when no file is there
     def fork_point(self, base: str, head: str) -> str: ...            # `git merge-base <base> <head>`
     def changed_lines(self, base: str, head: str, path: str) -> list[tuple[int, int]]: ...   # `git diff -U0 <base>...<head> -- <path>`: the `(first, last)` lines `head` changes, as numbered in `base` and as numbered in `head` (both kinds in one list)
