@@ -6,12 +6,31 @@ Scenario names are unique within a file, its rules included; a repeated name fai
 
 ## Tags
 
-- `@target`: the behaviour is not built yet; the example is deselected. It must carry `@task-<n>` (the task that builds
-  it), else the collection fails.
+- `@target`: the behaviour is not built yet; the example runs and has to fail. One that passes fails the suite: it shows
+  nothing, or its task is done and left the tag on. One with a step nobody wrote fails it too: the code of the steps
+  comes with the example. It must carry `@task-<n>` (the task that builds it), else the collection fails.
 - `@live`: needs a real outside system; deselected from the normal run.
 - `@doc`: documents a rule and is not executable; deselected.
 
 A `Rule:` without examples is accepted.
+
+## Contracts
+
+`product/contract/` holds what vataga promises whatever does the work inside. Each example reads as one thing the owner,
+or somebody outside of the engine, sees. `tests/contract/` runs them, a suite of its own that takes nothing from the
+other tests: its steps change what is outside of the engine, let time pass and look at what can be seen.
+
+    python -m pytest -c tests/contract/pytest.ini --rootdir=. --confcutdir=tests/contract tests/contract
+
+- Whoever writes the promise writes its test: the architect in the design, triage for a finding. The worker changes neither:
+  `product/`, `tests/contract/` and `tests/bugs/` are rules, and the machine's `check` command runs the suite first.
+- Here a `@target` example has to fail in the assertion of a `Then` step. An error in a step fails the suite.
+- Each example runs once for each engine in `SERVING` of `tests/contract/stand.py`. Another implementation is added there,
+  and passes, before a machine can choose it.
+- A bug that reached the owner adds the example that would have caught it, or says why no promise was broken.
+- A task that makes an example of another task pass cannot turn it on: its worker asks, and the architect takes the tag off.
+
+The other examples of `product/` keep their step code in `tests/product/steps/`, which a task may change.
 
 ## Designs
 

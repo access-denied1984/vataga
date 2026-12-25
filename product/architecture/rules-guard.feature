@@ -339,6 +339,13 @@ Feature: A task does not change the rules
       When the engine steps task 12 until it waits
       Then task 12 was merged
 
+    Scenario: The code of the steps is a rule once the repository lists its folder
+      Given the repository's rules are "product/" and "tests/contract/"
+      And the head of task 12 changes the code of a step in "tests/contract/steps.py"
+      When the engine steps task 12 until it waits
+      Then task 12 was not merged
+      And the worker of task 12 was started again with a problem that says "tests/contract/steps.py: changed"
+
     @task-1145
     Scenario: The step code and the plain words are not rules
       Given the repository's rules are "product/" and "docs/adr/"

@@ -98,7 +98,7 @@ jobs:
       - run: pip install -e .[test]
       - run: python -m compileall -q vataga tools/coverage
       - run: python -c "import vataga.cli, vataga.engine.daemon, vataga.engine.run, vataga.engine.api"
-      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product | tee "$RUNNER_TEMP/pytest.log"
+      - run: python -m pytest -q -n auto tests --ignore=tests/engine --ignore=tests/product --ignore=tests/contract | tee "$RUNNER_TEMP/pytest.log"
         shell: bash      # with pipefail: the result is that of pytest
       - if: failure()
         run: .github/annotate-failures.sh "$RUNNER_TEMP/pytest.log"
