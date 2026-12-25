@@ -1,6 +1,4 @@
 """A head of a task whose own example still carries the target tag (`rules.still_off`, `run.run_rules`)."""
-import threading
-import time
 import tomllib
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -11,8 +9,9 @@ from vataga import shipped
 from tests.engine import staged
 from tests.engine.cases import e, facts
 from tests.engine.order_cases import CHECKED
-from vataga.engine import interpret, rules, run
+from vataga.engine import interpret, refs, rules, run
 from vataga.engine.decisions import Step
+from vataga.engine.journal import Journal
 from vataga.ports.tracker import TrackerError
 
 FEATURE = "Feature: A\n\n  @target @task-{}\n  Scenario: x\n    Given a\n"
@@ -66,7 +65,8 @@ def split_tracker(states, parents, unreadable=()):
 
 
 def ask_part(tracker, number=4):
-    return run.own_numbers(SimpleNamespace(works=run.WORKS_ON["task"], ref=SimpleNamespace(id=str(number)), tracker=tracker))
+    return run.own_numbers(SimpleNamespace(works=run.WORKS_ON["task"], ref=refs.Ref("demo", "task", str(number)), tracker=tracker,
+                                           engine=SimpleNamespace(repository="demo", state="/nonexistent")))
 
 
 @pytest.mark.parametrize("open_tasks, own", [
@@ -85,16 +85,20 @@ def test_siblings_that_cannot_be_read_hold_the_step():
 
 
 class Parts:
-    """Two parts, 2 and 3, of task 1, whose example is off at both heads; a merge closes the part it merges."""
+    """Two parts, 2 and 3, of task 1, whose example is off at both heads. A merge closes no task: a later step does."""
 
     def __init__(self):
-        self.states, self.merged = {2: "open", 3: "open"}, []
-        self.tracker = split_tracker(self.states, {2: 1, 3: 1})
+        self.states, self.merged, self.events = {2: "open", 3: "open"}, [], []
+        tracker = split_tracker(self.states, {2: 1, 3: 1})
+
+        def members(id):
+            self.events.append("parts read")
+            return tracker.epic_members(id)
+        self.tracker = SimpleNamespace(parent_of=tracker.parent_of, epic_members=members)
 
     def merge(self, number):
-        time.sleep(0.05)        # an unlocked second merge would read the first part open meanwhile
-        self.states[number] = "closed"
         self.merged.append(number)
+        self.events.append(f"merge {number}")
 
 
 class PartsGit:
@@ -118,35 +122,57 @@ class PartsGit:
         return "applied"
 
 
+def journal_of_part(folder, number):
+    return Journal("demo", str(number), folder)
+
+
 def part(tmp_path, parts, number, checked=True):
     values = {"rules.paths": ["product/**"], "rules.task_tag": "@task-{number}", "rules.target_tag": "@target",
               "merge_via": "host", "merge_method": "merge", "merge_message": "merge {number}: {title}"}
     host = SimpleNamespace(pr_for_branch=lambda branch: None, branch_head=lambda branch: "t0", merge=lambda pr, head: parts.merge(number),
                            pr=lambda pr: SimpleNamespace(merge_commit="mc", state="merged", head="h", commits=1),
                            first_parents=lambda sha, count: ["t0"])
+    tags = {"rules": {"rules_check"}, "merge": {"delivers"}, "merge locally": {"delivers"}}
     return SimpleNamespace(
-        engine=SimpleNamespace(repository="demo", state=tmp_path), host=host, git=PartsGit(parts, number, tmp_path), tracker=parts.tracker,
-        ref=SimpleNamespace(id=str(number)), subject=SimpleNamespace(id=number, number=number, title="x"), branch=f"feat/{number}",
-        flow=SimpleNamespace(tags=lambda node: {"rules_check"} if node == "rules" else set()),
+        engine=SimpleNamespace(repository="demo", state=tmp_path), host=host, git=PartsGit(parts, number, str(tmp_path)), tracker=parts.tracker,
+        ref=refs.Ref("demo", "task", str(number)), subject=SimpleNamespace(id=number, number=number, title="x"), branch=f"feat/{number}",
+        flow=SimpleNamespace(tags=lambda node: tags.get(node, set()), on_end=lambda: ""),
         entries=[{"step": "rules", "result": "ok", "head": "h"}] if checked else [],
         facts=SimpleNamespace(base="master", head="h", pr=7, wanted=None, target="master", in_epic_branch=False, epic=None),
-        source=lambda: ("local", False), journal=SimpleNamespace(append=lambda entry: None),
+        source=lambda: ("local", False), journal=journal_of_part(tmp_path, number),
         loaded=SimpleNamespace(repository_value=lambda repository, key: values.get(key), value=lambda key, default=None: 1),
         works=run.WORKS_ON["task"])
 
 
 @pytest.mark.parametrize("merge", [lambda ctx: run.host_merge_now(ctx, "merge"), lambda ctx: run.git_merge_locally(ctx, "merge locally")],
                          ids=["code host", "local"])
-def test_of_two_last_parts_at_once_the_second_one_answers(tmp_path, merge):
-    parts, found = Parts(), []
-    threads = [threading.Thread(target=lambda n=n: found.append(merge(part(tmp_path, parts, n)))) for n in (2, 3)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(5)
-    assert sorted(done.result for done in found) == ["ok", "still off"] and len(parts.merged) == 1
-    [second] = [done for done in found if done.result == "still off"]
-    assert second.data["problems"] == [f"{PATH}:4: this example of the task is still off"]
+def test_of_two_last_parts_the_second_one_answers_before_the_first_is_closed(tmp_path, monkeypatch, merge):
+    parts = Parts()
+
+    @contextmanager
+    def lock(engine, target):
+        parts.events.append("lock")
+        yield
+        parts.events.append("unlock")
+    monkeypatch.setattr(run, "merge_lock", lock)
+    assert merge(part(tmp_path, parts, 2)).result == "ok"
+    second = merge(part(tmp_path, parts, 3))
+    assert second.result == "still off" and second.data["problems"] == [f"{PATH}:4: this example of the task is still off"]
+    # each asks for the parts under the lock it merges under
+    assert parts.events == ["lock", "parts read", "merge 2", "unlock", "lock", "parts read", "unlock"]
+
+
+@pytest.mark.parametrize("record, still_off", [
+    ([{"step": "merge", "result": "ok"}], True),                                    # settled by recovery: no record from under the lock
+    ([{"work_merged": "h"}, {"ended": "done"}], True),                                # delivered into the epic's branch: it stays open
+    ([{"work_merged": "h"}, {"ended": "done"}, {"step": "worker", "result": "done"}], False),     # reopened: a new round
+    ([{"step": "merge", "result": "behind"}], False),
+])
+def test_a_part_whose_work_is_merged_counts_as_done(tmp_path, record, still_off):
+    for entry in record:
+        journal_of_part(tmp_path, 2).append(entry)
+    found = run.off_under_lock(part(tmp_path, Parts(), 3), "h")
+    assert (found is not None and found.result == "still off") == still_off
 
 
 def test_a_flow_that_never_checked_the_rules_merges_as_before(tmp_path):
@@ -165,3 +191,9 @@ def test_the_rules_are_asked_again_at_the_head_they_passed():
     journal = CHECKED + [e("open PR", "ok", "h1"), e("owner yes on merge", "yes", "h1", "owner"), e("merge", "still off", "h1")]
     decision = interpret.decide(staged.shipped().scheme("", "task"), facts(pr=7), journal, staged.live())[0]
     assert isinstance(decision, Step) and decision.name == "rules"
+
+
+def test_a_merge_that_found_an_example_off_is_still_retargeted():
+    journal = CHECKED + [e("open PR", "ok", "h1"), e("owner yes on merge", "yes", "h1", "owner"), e("merge", "still off", "h1")]
+    decision = interpret.decide(staged.shipped().scheme("", "task"), facts(pr=7, wanted="epic/1"), journal, staged.live())[0]
+    assert isinstance(decision, Step) and decision.name == "retarget"

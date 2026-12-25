@@ -1155,7 +1155,7 @@ def git_merge_locally(ctx, step):
             if stopped is not None:
                 return stopped
             with merge_lock(ctx.engine, target), ctx.git.integration_lock(wait):
-                return off_under_lock(ctx, head) or merge_under_lock(ctx, step, target, head)
+                return off_under_lock(ctx, head) or note_merged(ctx, merge_under_lock(ctx, step, target, head))
     except LockTimeout:
         return Pending(f"the integration lock is held (waited {wait}s)")
 
@@ -1668,7 +1668,7 @@ def merge_target(ctx, action):
 
 def host_merge_now(ctx, step):
     with merge_lock(ctx.engine, merge_target(ctx, "merge")):        # one merge into a target at a time: the next reads the target the last one left
-        return off_under_lock(ctx, ctx.facts.head) or merge_one(ctx, step)
+        return off_under_lock(ctx, ctx.facts.head) or note_merged(ctx, merge_one(ctx, step))
 
 
 def unheld(ctx, head):
@@ -1722,6 +1722,32 @@ def off_under_lock(ctx, head):
     return Done("still off", {"problems": found}, head=head) if found else None
 
 
+WORK_MERGED = "work_merged"
+MERGE_MADE = ("ok", "unchecked", "checkout not updated")       # the results of a merge after which the target holds the work
+
+
+def note_merged(ctx, outcome):
+    """Journals `{work_merged: head}` while the lock of the merge is still held: the step's entry is written after it, and the task is closed later still
+    (a part delivered into an epic's branch stays open), so `part_merged` of the next part to merge reads this."""
+    if ctx.works is WORKS_ON["task"] and repository_value(ctx, "rules.paths") and isinstance(outcome, Done) and outcome.result in MERGE_MADE:
+        ctx.journal.append({WORK_MERGED: outcome.head, "source": "engine"})
+    return outcome
+
+
+def part_merged(ctx, number):
+    """The journal of the task `number` holds a merge of its work (`note_merged`, or the delivering step a recovery settled) and no round began after it."""
+    journal = Journal(ctx.engine.repository, replace(ctx.ref, id=str(number)).name(), ctx.engine.state)
+    if journal.unreadable():        # not known to be merged
+        return False
+    entries = journal.read()
+    merged = max((i for i, e in enumerate(entries) if WORK_MERGED in e or epics.delivering(ctx.flow, e)), default=None)
+    if merged is None:
+        return False
+    later = entries[merged + 1:]
+    ended = last_ended(later)
+    return ended < 0 or not begun(later[ended + 1:], ctx.flow.on_end())
+
+
 class Unreadable(Exception):
     """A read of the tracker that the `rules` step needs failed: the step waits."""
 
@@ -1735,7 +1761,7 @@ def parents_of(ctx, number):
 
 def own_numbers(ctx):
     """The numbers none of whose examples may stay off at the head: a task's own, and those of each task it is the last open part of (every other
-    part of that one is closed; so on up the parents); for an epic, those of its members. The parts are read fresh."""
+    part of that one is closed or its work is merged; so on up the parents); for an epic, those of its members. The parts are read fresh."""
     if ctx.works is not WORKS_ON["epic"]:
         found = [int(ctx.ref.id)]
         with context.at_most(0):
@@ -1744,7 +1770,7 @@ def own_numbers(ctx):
                     parts = ctx.tracker.epic_members(str(parent))
                 except TrackerError as error:
                     raise Unreadable(f"the parts of #{parent} are not readable: {error}") from error
-                if any(part.state != "closed" and part.number != found[-1] for part in parts):
+                if any(part.state != "closed" and part.number != found[-1] and not part_merged(ctx, part.number) for part in parts):
                     break
                 found.append(parent)
         return found
