@@ -84,7 +84,10 @@ def pending(engine, epic_tasks):
         return []
     found = []
     for ref, _ in of_journals(engine, workflow, ""):
-        entries = Journal(engine.repository, ref.name(), engine.state).read()
+        journal = Journal(engine.repository, ref.name(), engine.state)
+        if journal.unreadable():
+            continue
+        entries = journal.read()
         if any("ended" in entry for entry in entries):
             continue
         try:

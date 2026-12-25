@@ -556,7 +556,7 @@ def weekly(loaded, state, facts, week=None, since=None, until=None, epics=None, 
     (`{reference: store.Entry}`), never asked of the code host. `epics` and `tasks`: the store's snapshots and listed tasks."""
     tz = datetime.now().astimezone().tzinfo
     by_ref = {f"{one.reference}~{one.machine}" if one.machine else one.reference: fleet_roots.journal_of(one).read()
-              for one in fleet_roots.physical(state)}
+              for one in fleet_roots.physical(state) if not fleet_roots.journal_of(one).unreadable()}
 
     def entry_of(reference):
         return facts.get(reference)

@@ -7,8 +7,10 @@ import pytest
 from tests.dispatch.unstarted_core import core_of
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.adapters import jobs, notices
+from vataga.dispatch.application.journals import notice_changes
 from vataga.dispatch.application.ready import record_event
-from vataga.engine import api, daemon, findings, inbox, refs, run
+from vataga import cli
+from vataga.engine import api, daemon, epics, findings, inbox, refs, remainders, run, works_on
 from vataga.engine.fleet import roots
 from vataga.engine.journal import Journal
 
@@ -170,9 +172,9 @@ def asked_of(found, repository, number):
 
 
 def test_the_pages_answer_and_show_the_damaged_task_as_standing(world):
-    found, _ = in_work_then_damaged(world)
-    found.start_core()
-    turns(found, 2)
+    found = world(core=False)
+    Journal("alpha", 1, found.state).append({"step": "nothing", "result": "ok", "source": "engine"})
+    damage(found)
     asked_of(found, "beta", 2)
     server = SimpleNamespace(daemon=found.daemon, loaded=found.loaded)
 
@@ -258,3 +260,95 @@ def test_a_notice_answered_as_seen_is_not_told_again_until_the_journal_is_damage
     assert look()
     journal.path.write_bytes(damaged)
     assert look() and len(inbox.open_asks(notice.read())) == 1
+
+
+def test_a_journal_notice_is_opened_once_and_closed_when_the_file_is_read():
+    asked = {"asked": "x", "token": "journal:1"}
+    assert notice_changes([], ["1"]) == (["journal:1"], [])
+    assert notice_changes([asked], ["1"]) == ([], [])
+    assert notice_changes([asked, {"step": "x", "token": "journal:1", "result": "seen"}], ["1"]) == ([], [])
+    assert notice_changes([asked], []) == ([], [asked])
+    assert notice_changes([asked, {"step": "x", "token": "journal:1", "result": "readable"}], ["1"]) == (["journal:1"], [])
+    assert notice_changes([{"asked": "x", "token": "other"}], []) == ([], [])
+
+
+@pytest.fixture
+def beside(tmp_path, monkeypatch):
+    """An engine of alpha with workflow `w`, and the damaged journal of alpha#1."""
+    monkeypatch.setattr(refs, "of_name", lambda loaded, repository, name: refs.Ref(repository, "w", name, ""))
+    broken(tmp_path)
+    loaded = SimpleNamespace(workflow_value=lambda repository, workflow, key, default=None: "task" if key == "works_on" else default,
+                             value=lambda key: 1)
+    return SimpleNamespace(repository="alpha", state=tmp_path, loaded=loaded, git=SimpleNamespace(contains=lambda *_: True))
+
+
+def test_the_findings_of_a_command_are_found_beside_a_journal_that_cannot_be_read(beside):
+    Journal("alpha", 2, beside.state).append({"finding": {}})
+    assert [(ref.id, version) for ref, version in findings.of_command(beside, "w", None)] == [("2", "1")]
+
+
+def test_a_finding_is_compared_with_the_others_beside_a_journal_that_cannot_be_read(beside):
+    record = {"location": "a.py:1", "seen": "s", "why": "w", "status": "unverified"}
+    Journal("alpha", 2, beside.state).append({"finding": record, "place": "here"})
+    place = SimpleNamespace(file="a.py", key=lambda: "here")
+    assert [known.reference for known in findings.covering(beside, "w", refs.Ref("alpha", "w", "3", ""), place)] == ["2"]
+
+
+def test_a_finding_whose_own_journal_cannot_be_read_is_there_already(beside, monkeypatch):
+    monkeypatch.setattr(findings, "workflow_of", lambda *_: "w")
+    monkeypatch.setattr(refs, "of_name", lambda loaded, repository, name: refs.Ref(repository, "w", "1", ""))
+    path = Journal("alpha", 1, beside.state).path
+    before = path.read_bytes()
+    ref, entered = findings.enter(beside, findings.make("a.py:1", "s", "w"), again=True)
+    assert (ref.id, entered, path.read_bytes()) == ("1", False, before)
+
+
+def test_the_tasks_in_an_epic_branch_are_told_beside_a_journal_that_cannot_be_read(beside, monkeypatch):
+    monkeypatch.setattr(epics, "flow_of", lambda engine: SimpleNamespace(tags=lambda step: {"delivers"}))
+    Journal("alpha", 2, beside.state).append({"step": "merge", "result": "ok", "data": {"target": "epic", "merged": "c"}})
+    assert epics.members_in(beside, "epic", "head", False) == (2,)
+
+
+def test_a_member_of_an_epic_whose_journal_cannot_be_read_is_not_taken_as_delivered(beside, monkeypatch):
+    monkeypatch.setattr(epics, "flow_of", lambda engine: SimpleNamespace(tags=lambda step: {"delivers"}))
+    route = epics.Route(beside, refs.Ref("alpha", "w", "2", ""), "7", ("main", "epic"), (1, 2), False)
+    assert not route.delivered(1) and not route.done(1)
+
+
+def test_the_remainders_of_an_epic_are_told_beside_a_journal_that_cannot_be_read(beside, monkeypatch):
+    monkeypatch.setattr(remainders, "workflow_of", lambda *_: "w")
+    Journal("alpha", 2, beside.state).append({"remainder": {"text": "t", "task": 5, "epic": "7"}})
+    assert [found.task for found in remainders.pending(beside, {5})] == [5]
+
+
+def test_the_comments_of_a_pr_wait_while_a_journal_of_it_cannot_be_read(beside, monkeypatch):
+    monkeypatch.setattr(works_on, "of_name", refs.of_name)
+    beside.loaded.workflow_value = lambda *_: "pr"
+    beside.host = SimpleNamespace(me=lambda: "me")
+    comment = SimpleNamespace(id="c", author="other", bot=False, updated="1")
+    assert works_on.comments_needing_work(beside, 1, [SimpleNamespace(id="t", comments=[comment])]) == ()
+
+
+def test_the_stop_of_a_providers_runs_reaches_the_tasks_beside_a_journal_that_cannot_be_read(tmp_path):
+    broken(tmp_path)
+    Journal("alpha", 2, tmp_path).append({"started": "work", "runs": "agent", "handle": "h", "model": "p:m"})
+    engine = SimpleNamespace(state=tmp_path, loaded=SimpleNamespace(value=lambda key: 1))
+    assert run.release_runs(engine, "p") == ["alpha#2"]
+
+
+def test_the_weekly_report_answers_beside_a_journal_that_cannot_be_read(tmp_path):
+    broken(tmp_path)
+    assert api.weekly(core_of(tmp_path).cache["alpha"].loaded, tmp_path, {})[0] == 200
+
+
+def test_the_running_tasks_are_listed_beside_a_journal_that_cannot_be_read(beside):
+    assert cli.running_refs(beside.loaded, beside.state, {"alpha": beside}) == []
+
+
+def test_no_epic_is_found_from_a_journal_that_cannot_be_read(beside, monkeypatch):
+    monkeypatch.setattr(epics, "enabled", lambda engine: True)
+    monkeypatch.setattr(epics, "journal_name", lambda engine, epic: ("w", epic))
+    monkeypatch.setattr(epics, "flow_of", lambda engine: SimpleNamespace(tags=lambda step: set()))
+    queue = SimpleNamespace(entries=[SimpleNamespace(kind="epic", epic=SimpleNamespace(id=id, state="open")) for id in ("1", "2")])
+    found = works_on.epics_in_queue(beside, "w", None, queue)
+    assert [ref.id for ref, _ in found] == ["2"]

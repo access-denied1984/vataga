@@ -3476,6 +3476,8 @@ def release_runs(engine, provider):
         while True:
             try:
                 with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+                    if journal.unreadable():
+                        break
                     entries = journal.read()
                     if stopping_of(entries):
                         break
