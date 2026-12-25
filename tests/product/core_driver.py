@@ -8,7 +8,7 @@ from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
 
-from vataga.dispatch.adapters.door import Door
+from vataga.dispatch.adapters.door import Door, wire
 from vataga.dispatch.adapters.serve import Core
 from vataga.dispatch.application.ready import record_event
 from vataga.engine import daemon, run, settings
@@ -40,6 +40,7 @@ class QuietDoor(Door):
         front = self.front = daemon.Daemon(core.machine_file, state=core.state, connect=core.connect, load=core.load, clock=core.clock,
                                            log=core.log, pool=core.pool, checkout=core.checkout)
         front.awaited, front.started_at = core.flights, core.started_at
+        wire(front, core)
 
     def listen(self):
         pass
@@ -86,6 +87,8 @@ class CoreDriver:
                     load=self._load, checkout=checkout, door=QuietDoor if checkout else None)
         front = None if checkout else daemon.Daemon(machine_file, state=state, connect=connect, clock=self._now, log=log, pool=core.pool,
                                                     load=self._load)
+        if front is not None:
+            wire(front, core)      # as the core's door does
         self.__dict__.update(core=core, front=front, turns=turns)
         core.start()
         if checkout:        # the checkout the core runs is moved by its door, so the front is the door's
@@ -144,9 +147,11 @@ class CoreDriver:
     def tick(self):
         self.core.next_holds = self.core.next_rules_waits = 0.0        # a turn of a test looks at them, whenever the last one did
         if self.turns == 1:
-            self.core.next_watch = 0.0      # the loop looked at the agents at every tick
+            self.core.next_watch = self.core.next_look = 0.0      # the loop looked at the agents and the settings at every tick
             self.core.look_at_settings(self._now())
             self.core.run_passes(self._now())      # what is due is read before the turn takes what it found, as the loop's poll was
+        if self.core.door is None:          # the front reads the settings as the core's door does at each turn
+            self.front.reload()
         for _ in range(self.turns):
             self.core.tick()
         if self.core.door is None:          # a door of its own does these in the core's turn
@@ -173,8 +178,20 @@ class CoreDriver:
     def flying(self):
         return self.core.flying
 
-    def held_slots(self):
-        return self.core.held_slots()
+    def held_slots(self, repository=None):
+        return self.core.held_slots(repository)
+
+    def slots_in_use(self, repository):
+        return self.core.held_slots(repository)
+
+    def free_slots(self):
+        return self.core.value("queue.parallel") - self.core.held_slots()
+
+    def free_for(self, repository):
+        return self.core.free_for(repository)
+
+    def may_start(self, repository):
+        return self.core.may_start(repository)
 
     def close(self):
         self.core.shutdown()

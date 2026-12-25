@@ -591,6 +591,16 @@ class RepairProblems:
         return problems.repairs_held(state, waits, set(engines), now) or retired
 
 
+def report_old_keys(loaded, said: set, log, who: str) -> None:
+    """Log every old key a load read as the new one, once per load, and once (`said`) every failure limit a file still sets."""
+    for file, old in loaded.renamed:
+        log(f"{who}: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
+    for file, key in loaded.unread_limits():
+        if (file, key) not in said:
+            said.add((file, key))
+            log(f"{who}: {file}: {key} is set, but new rounds do not read it: a task whose step keeps failing waits for repair")
+
+
 def report_unrepairable(loaded, repository, log):
     """Say at the load that `repairs.repository` names a repository no failure of the engine can be entered in."""
     if repository != loaded.value("repairs.repository"):
@@ -765,13 +775,8 @@ class Daemon:
         return settings_signature(self.machine_file, self.loaded)
 
     def report_old_keys(self, loaded):
-        """Log every old key a load read as the new one, once per load, and once every failure limit a file still sets."""
-        for file, old in loaded.renamed:
-            self.log(f"engine: {file}: {old} is read as repository_defaults.enabled_workflows; rename it")
-        for file, key in loaded.unread_limits():
-            if (file, key) not in self.unread_said:
-                self.unread_said.add((file, key))
-                self.log(f"engine: {file}: {key} is set, but new rounds do not read it: a task whose step keeps failing waits for repair")
+        """`report_old_keys` of a load of this daemon."""
+        report_old_keys(loaded, self.unread_said, self.log, "engine")
 
     def reload(self, force=False):
         """Read the settings again when a file changed (`force`: whatever the files' times say, as after the API's own edit)."""

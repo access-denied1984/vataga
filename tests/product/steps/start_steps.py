@@ -135,6 +135,8 @@ def dispatch_in_world(scene):
         reviewer = last_handle(world, "alpha", 1, "reviewer")
         if reviewer is not None and world.agent.poll(reviewer) == RUNNING:
             world.agent.finish(reviewer)            # the review of task 1 ends, so its slot frees for the others
+        elif reviewer is None or world.agent.poll(reviewer) != RUNNING:
+            world.advance(1)        # a run that ended before the core watched it is found at the next look, `core.watch_interval` on
         return {3, 4} <= {int(ref.rpartition("#")[2]) for _, _, ref in world.steps[scene.steps_before:]}
     drive(world, stepped, "every task to be stepped")
 

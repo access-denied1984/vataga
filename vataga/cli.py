@@ -271,6 +271,7 @@ def run_engine_answer(args):
     An option is an id of the role's question or an option of the engine; `--words` (or `text`) is the owner's own answer.
     With nothing asked, `retry` tries a task that waits for repair at once."""
     from types import SimpleNamespace
+    from .dispatch.adapters import front, serve
     from .engine import inbox, run as engine_run, settings
     from .engine.journal import NOTICES, Journal
     from .ports.tracker import TrackerError
@@ -319,6 +320,8 @@ def run_engine_answer(args):
             inbox.apply_answer(engine, qid, inbox.resolve_answer(asked, args.option, args.words or args.text))
         if daemon.running(engine.state):        # the daemon moves the task on, under its queue
             print(f"answered {args.reference}: the daemon moves it on")
+        elif front.is_pulled(engine.loaded, ref.repository) and serve.running(engine.state):
+            print(f"answered {args.reference}: the core moves it on")
         else:
             print(engine_run.render(engine_run.step(engine, ref)))
     except inbox.AnswerError as error:

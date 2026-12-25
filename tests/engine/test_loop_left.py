@@ -107,7 +107,7 @@ def test_a_lifted_guard_refuses_nothing_though_another_patch_puts_it_back():
     assert loop().serve() == "serve" and calls == []
 
 
-@pytest.mark.parametrize("part", [part if part == "epics" else
+@pytest.mark.parametrize("part", [part if part in ("epics", "daemon") else
                                   pytest.param(part, marks=pytest.mark.xfail(strict=True, reason="a later step of #1298"))
                                   for part in PARTS])
 def test_no_test_of_the_part_needs_the_loop(part):

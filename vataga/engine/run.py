@@ -116,6 +116,9 @@ class Engine:
             self.choose = partial(providers.choose, state=self.state if self.state is not None else state_root())
 
 
+WAITS_FOR_FACTS = "waits for facts"      # the reason of a wait whose step asked a source for what it has not read
+
+
 @dataclass(frozen=True)
 class Outcome:
     decision: object            # Step (done or started), Wait, Ask or End
@@ -4106,7 +4109,7 @@ def step(engine, ref):
     try:
         return step_of(engine, ref, cached)
     except NeedsFacts as needs:
-        return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+        return Outcome(Wait(f"{WAITS_FOR_FACTS}: {needs.source}"), None, "", tokens=0, retry=False)
     except RateLimited as busy:     # not a failure: the task is ready again when the source takes requests
         return Outcome(Wait(busy_text(busy.source, busy.until)), None, "", tokens=0, retry=False, retry_at=busy.until)
 

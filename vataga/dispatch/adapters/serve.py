@@ -50,6 +50,7 @@ from vataga.engine.writes import held, ledger, verify
 LOCK_HELD = 3           # the exit of `vataga engine core` when another core holds the lock
 HUNG = "step hung"      # the kind of the notice of a step past `core.step_timeout`
 POOL = "pool hung"      # the token of the notice that every thread of the pool is hung
+READ_HOLD = 60          # seconds a slot is kept for a task whose step waits for the facts it asked for, so a source that does not answer holds nothing long
 
 
 class AlreadyRunning(Exception):
@@ -71,6 +72,15 @@ def serving(state):
         except BlockingIOError:
             raise AlreadyRunning(f"engine: a core is already running (lock {path})") from None
         yield
+
+
+def running(state) -> bool:
+    """Whether a core serves the state now."""
+    try:
+        with serving(state):
+            return False
+    except AlreadyRunning:
+        return True
 
 
 def read_queue(engine, now):
@@ -144,6 +154,8 @@ class Core:
         self.make_door, self.door = door, None     # `door(core)` makes the front door the core opens while it serves alone
         self.clock, self.log, self.load = clock, log, load
         self.loaded = load(None, self.machine_file)
+        self.unread_said = set()     # the failure limits no round reads, said once
+        daemon.report_old_keys(self.loaded, self.unread_said, log, "core")
         self.machine = machine or settings.machine_name(self.loaded)
         self.remote = remote or (hub_link.client(lambda: self.loaded, self.machine_file) if self.loaded.value("hub.url") else None)
         self.unreported = {}     # a runner's steps whose outcome the hub does not have yet: reference -> the body of `done`
@@ -172,6 +184,9 @@ class Core:
         self.started_at, self.moved_to, self.moved_at, self.next_head, self.chat_gate = self.checkout.head(), None, None, 0.0, None   # the commit the code runs at
         self.newer = set()      # the tasks that wait on a run of a newer release: they are stepped while it counts as running
         self.cursor, self.rounds, self.chat_wait, self.chatting = 0, set(), {}, {}      # the last event of the front door read; tasks whose stop or release goes on; chats to flush
+        self.base_heads = {}     # repository -> {base branch: its head at the last pass}
+        self.blocker_marks = {}  # repository -> {blocker: the length of its journal at the last pass}
+        self.asked_facts = {}    # reference -> since when its step waits for the facts it asked a source for
         self.jobs, self.job_due, self.migrated, self.unmigrated = {}, {}, set(), {}       # the timed jobs in flight and when each is next due; the migrations
         self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
         self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
@@ -276,6 +291,7 @@ class Core:
                     daemon.tell_unloaded(repository, self.state, error, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                     raise
                 self.unloaded.pop(repository, None)
+                daemon.report_old_keys(loaded, self.unread_said, self.log, "core")
                 daemon.report_unrepairable(loaded, repository, self.log)
                 daemon.close_unloaded(repository, self.state, "core", datetime.fromtimestamp(self.clock(), timezone.utc))
                 self.cache[repository] = self.connected[repository] = found = self.connect(loaded, repository)
@@ -570,12 +586,48 @@ class Core:
             self.record_facts(through, {ref.text() for ref, _ in found})
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
         if self.intake is None or getattr(engine, "intake", None) is None:
-            return (*find(engine), [])
+            return (*find(engine), [*self.moved_under(engine), *self.freed_by(engine)])
         found, readied = self.intake.source_pass(engine, find)
         if found is None:       # a busy source ended the pass: what it did not read is no answer, and it comes again when the source may be asked
             return None, None, readied
         items, titles = found
-        return items, titles, [*readied, *self.intake.git_pass(engine)]
+        readied = [*readied, *self.intake.git_pass(engine)]
+        return items, titles, [*readied, *self.moved_under(engine), *self.freed_by(engine)]      # after the fetch
+
+    def moved_under(self, engine):
+        """`[(reference, "changed")]` of the begun tasks whose base branch moved since the last pass: nothing a waiting task reads says so
+        without a push delivery. The heads are the fetched ones, read from the local repository."""
+        known, waiting = facts.load(self.state), {}
+        for reference, _repository, _workflow, over in self.store.refs(engine.repository):
+            entry = known.get(reference)
+            if not over and entry is not None and entry.facts is not None and self.begun(reference):
+                waiting[reference] = entry.facts.base
+        heads = {}
+        for base in set(waiting.values()):
+            try:
+                heads[base] = engine.git.branch_head(base, "remote")
+            except Exception as error:      # one base that cannot be read must not stop the pass
+                self.log(f"core: {engine.repository}: the head of {base} is not read: {error}")
+        seen = self.base_heads.setdefault(engine.repository, {})
+        moved = events.base_moved(waiting, seen, heads)
+        seen.update({base: head for base, head in heads.items() if head is not None})
+        return [(reference, "changed") for reference in moved]
+
+    def freed_by(self, engine):
+        """`[(reference, "changed")]` of the tasks the core knows whose blocker went on since the last pass: a waiting task has read nothing
+        that says its blocker opened a branch and a PR to stack on."""
+        tree = facts.queues(self.state).get(engine.repository)
+        if tree is None:
+            return []
+        blocked = {f"{engine.repository}#{number}": [f"{engine.repository}#{blocker}" for blocker in node.blockers]
+                   for number, node in tree.nodes.items() if node.blockers}
+        marks = {blocker: len(Journal(engine.repository, blocker.rpartition("#")[2], self.state).read())
+                 for blockers in blocked.values() for blocker in blockers}
+        seen = self.blocker_marks.setdefault(engine.repository, {})
+        moved = events.blockers_moved(blocked, seen, marks)
+        seen.update(marks)
+        going = {reference for reference, _repository, _workflow, over in self.store.refs(engine.repository) if not over}
+        return [(reference, "changed") for reference in moved if reference in going]      # a node the queue starts nothing on stays so
 
     def keep_queue(self, repository, queue):
         facts.record_queue(self.state, repository, queue.tree)
@@ -682,8 +734,9 @@ class Core:
         return loaded.workflow_value(repository, ref.workflow, "takes_slot", True)
 
     def held_slots(self, repository=None):
-        """The slots taken: one per step in flight that is not hung, and one per running agent of a held task."""
-        total = 0
+        """The slots taken: one per step in flight that is not hung, one per running agent of a held task, and one per chat turn that has not ended."""
+        total = sum(1 for reference, future in dict(self.chatting).items()
+                    if not future.done() and (repository is None or reference.rpartition("#")[0] == repository))
         for reference, flight in dict(self.flights).items():
             if (repository is None or flight.ref.repository == repository) and self.takes_slot(flight.ref.repository, flight.ref):
                 total += (0 if flight.hung else 1) + (self.flying.get(reference, 0))
@@ -767,7 +820,20 @@ class Core:
                     and problem_cases.may_ask(found, reference, {*self.flights, *taken})
                     and (not on_hub or hub.may_take(state, self.loaded, self.store, self.machine, reference)))
 
-        taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may)
+        def takes_slot(reference):
+            ref = self.parsed(reference)
+            return ref is None or self.takes_slot(ref.repository, ref)
+
+        total = max(0, self.value("queue.parallel") - self.held_slots())
+        reading = [reference for reference, since in self.asked_facts.items()
+                   if now - since < READ_HOLD and reference not in self.flights and self.class_of(reference) < 2 and takes_slot(reference)]
+
+        def may_take(reference, taken):
+            if reading and takes_slot(reference) and events.yields_to_a_read(self.class_of(reference), total - sum(map(takes_slot, taken)), len(reading)):
+                return False
+            return may(reference, taken)
+
+        taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may_take, total=total, takes_slot=takes_slot)
         if on_hub:
             hub.raise_fences(self.state, self.loaded, taken, self.log)
             hub.note_waits(state, self.loaded, self.store, free, now)
@@ -886,6 +952,7 @@ class Core:
 
     def start_step(self, lease, now):
         reference, repository = lease.reference, lease.reference.rpartition("#")[0]
+        self.asked_facts.pop(reference, None)
         engine = self.engine(repository)
         try:
             ref = refs.parse(engine.loaded, reference) if engine is not None else None
@@ -900,7 +967,8 @@ class Core:
         self.log(f"core: {reference}: step")
         self.moving(repository)
         self.mark(reference, engine, ref)
-        self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, engine, ref), now)
+        stepped = engine if self.may_start(repository) else replace(engine, hold=True)      # held: it records a finished run and starts nothing
+        self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, stepped, ref), now)
 
     def release(self, lease, now):
         self.applied(lease, run.Outcome(Wait("none"), None, "", retry=False), now)
@@ -930,6 +998,8 @@ class Core:
                 self.close_in_tree(flight, outcome)
             self.stepped.append(flight.ref)
             self.log(f"core: {reference}: {run.render(outcome)}")
+            if isinstance(outcome.decision, Wait) and outcome.decision.step.startswith(run.WAITS_FOR_FACTS) and outcome.retry_at is None:
+                self.asked_facts[reference] = now
             entries = Journal(flight.ref.repository, flight.ref.name(), self.state).read()
             running = daemon.agents_running(flight.engine, daemon.handles_of(entries))
             if running:
@@ -1223,6 +1293,19 @@ class Core:
                 continue
             if run.stopping_of(entries) or run.open_releases(entries):
                 self.rounds.add(reference)
+        self.look_for_chats(repositories=repositories)
+
+    def send_unsent(self, sending_only=False):
+        """An update ended without a restart: the messages left unsent are flushed now, also when it is to be tried again later.
+        `sending_only` is the daemon's word for a part of them; the core flushes them all."""
+        self.harvest_chats()        # a flush that ended is not to keep its task from a new one
+        self.look_for_chats()
+        for ref in list(self.chat_wait.values()):
+            self.flush_chat(ref)
+
+    def look_for_chats(self, repositories=None):
+        """The outboxes of `repositories`, else of every pulled one, are looked at for messages left unsent (queued, or sending without a reply)."""
+        repositories = self.pulled if repositories is None else repositories
         for repository, name in chat.outboxes(self.state):
             if repository in repositories:
                 try:
@@ -1256,14 +1339,17 @@ class Core:
     def flush_chats(self, now):
         """The messages the owner wrote to the tasks that wait (`chat` events, a step that ended, the start): each is sent on the pool under the
         slot check, once the role of the task is not running."""
+        self.harvest_chats()
+        if not self.holds_for_update() and self.exit_code is None:
+            for ref in list(self.chat_wait.values()):
+                self.flush_chat(ref)
+
+    def harvest_chats(self):
         for reference, future in list(self.chatting.items()):
             if future.done():
                 del self.chatting[reference]
                 if future.exception() is not None:
                     self.log(f"core: {reference}: the chat flush failed: {future.exception()!r}")
-        if not self.holds_for_update() and self.exit_code is None:
-            for ref in list(self.chat_wait.values()):
-                self.flush_chat(ref)
 
     def flush_chat(self, ref):
         reference, engine = ref.text(), self.engine(ref.repository)

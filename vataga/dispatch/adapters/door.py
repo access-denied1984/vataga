@@ -9,12 +9,19 @@ import threading
 from vataga.engine import api, daemon, events, watch
 
 
+def wire(front, core):
+    """What the front asks of the loop that serves: the slots the queue shows are the core's, and the messages left unsent when an update ends
+    without a restart are the core's to send."""
+    front.slots_in_use, front.flush_chats = core.held_slots, core.send_unsent
+
+
 class Door:
     def __init__(self, core):
         self.core, self.server, self.refused, self.next_look = core, None, None, 0.0
         front = self.front = daemon.Daemon(core.machine_file, state=core.state, connect=core.connect, load=core.load, clock=core.clock,
                                            log=core.log, pool=core.pool, checkout=core.checkout)
         front.awaited, front.started_at = core.flights, core.started_at     # an update waits for the core's steps, from the commit the core runs
+        wire(front, core)
         front.event_log = events.Log(front.state, front.value("api.events_keep"))
         self.stopped = threading.Event()
         self.watcher = threading.Thread(target=watch.run, daemon=True, name="events", args=(
