@@ -353,7 +353,7 @@ def test_starter_timeout_keeps_unit_for_other_waiter(tmp_path, machine, monkeypa
 
     def other_waiter(url, timeout):
         def add(found):
-            found["starting"]["other"] = {"since": datetime.now(timezone.utc).isoformat()}
+            found["starting"]["other"] = {"since": datetime.now(timezone.utc).isoformat(), "waiter": True}
             return found
         runtimes.update(state, "box", add, loaded)
         clock.pass_deadline()
@@ -543,3 +543,14 @@ def test_engine_replaced_when_joining(tmp_path, machine):
     runtimes.own(state, "box", 999999, 1.0)
     system.System().ensure(loaded, "box", state, later())
     assert runtimes.read(state, "box")["engine"]["pid"] == os.getpid() and len(machine.started()) == 1
+
+
+def test_timeout_stops_with_caller_reservation(tmp_path, machine, monkeypatch):
+    loaded = load(tmp_path)
+    state = tmp_path / "state"
+    runtimes.starting(loaded, state, "box", "caller")
+    clock = Clock(monkeypatch)
+    monkeypatch.setattr(system, "health", lambda url, timeout: clock.pass_deadline() or False)
+    result = system.System().ensure(loaded, "box", state, clock.deadline)
+    assert isinstance(result, Failed)
+    assert not machine.active

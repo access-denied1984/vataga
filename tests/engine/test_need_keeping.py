@@ -15,6 +15,7 @@ from vataga.engine import command_node, inbox, machine_check, run, settings, sta
 from vataga.engine.journal import Journal
 from vataga.engine import problems as problem_store
 from tests.engine.test_machine_needs import load
+from tests.engine.test_daemon import settle
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 UNMET = machine_check.unmet        # taken at import: the autouse `machine_ready` fixture stubs it for each test
@@ -179,8 +180,8 @@ def test_a_full_disk_in_a_step_is_the_need_of_the_disk_and_is_not_counted(tmp_pa
         raise OSError(errno.ENOSPC, "No space left on device")
     machine.behaviour = full
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     entries = machine.journal(1).read()
     assert not [e for e in entries if "error" in e]
     assert any(e.get("waiting_for") == "machine" and e.get("need") == "disk" for e in entries)

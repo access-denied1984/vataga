@@ -158,7 +158,7 @@ def holds(server, machine, op, reference):
     if reference.rpartition("#")[0] != op.repository:
         return False
     # only a task of a pulled repository is leased to a runner
-    return settings.pulled(server.loaded, op.repository) and leasing.held_at(server.state, server.loaded, machine, reference, op.generation)
+    return settings.handed_over(server.loaded, op.repository) and leasing.held_at(server.state, server.loaded, machine, reference, op.generation)
 
 
 def is_generation(given):

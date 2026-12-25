@@ -462,7 +462,7 @@ def test_the_daemon_rechecks_old_open_operations_once_per_interval(tmp_path, mon
     seen = []
     monkeypatch.setattr(verify, "recheck", lambda engine, state, repository, ids=None, evidence=None, log=None:
                         seen.append((repository, ids)) or {})
-    found = machine.daemon()
+    found = machine.core()
     for after, calls in ((0, 0), (99, 0), (150, 1), (249, 1), (250, 2)):
         machine.time = at + after
         found.tick()
@@ -474,13 +474,16 @@ def test_the_daemon_with_nothing_open_rechecks_nothing(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = machine_tests.Machine(tmp_path)
     monkeypatch.setattr(verify, "recheck", lambda *args, **kwargs: pytest.fail("nothing is open"))
-    machine.daemon().tick()
+    looked, real = [], ledger.open_ops
+    monkeypatch.setattr(ledger, "open_ops", lambda *args: looked.append(args) or real(*args))
+    machine.core().tick()
+    assert looked, "the core did look at the open writes"
 
 
 def test_recheck_after_has_a_floor_and_a_shipped_value(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = machine_tests.Machine(tmp_path)
-    assert machine.daemon().value("writes.recheck_after") == 600
+    assert machine.core().value("writes.recheck_after") == 600
     with pytest.raises(settings.SettingsError):
         settings.validate(machine.machine, "[writes]\nrecheck_after = 59\n")
 

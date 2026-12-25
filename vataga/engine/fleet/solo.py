@@ -1,14 +1,11 @@
-"""A daemon that runs every task locally."""
-from .ports import Here
+"""A machine that runs every task itself."""
 
 
 class Solo:
     def __init__(self, loaded, state, machine_file):
         pass
 
-    def place(self, daemon, reference, begun, local_slots): return Here()
     def here(self, reference): return True
-    def discovers(self, repository): return True
     def root_of(self, reference): return None
     def notifies(self): return True
     def runner_problems(self): return {}

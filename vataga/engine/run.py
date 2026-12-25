@@ -109,10 +109,14 @@ class Engine:
     hold: bool = False          # nothing new is begun (`queue.mode`, a drain): only a step already started is finished or run again
     commit: str = ""           # the commit of the code the serving process runs (the fact `engine_commit`); "" outside a daemon or a core
     intake: object = None       # the cache the core's steps read from (`vataga.intake.adapters.wrapped.Intake`); None: a step reads the sources itself
+    noted: object = None       # `noted(engine, ref, facts)` is told what a read of a reference's facts found; a core keeps it for its task list
 
     def __post_init__(self):
         if self.choose is providers.choose:          # the readings of the providers are noted under the state
             self.choose = partial(providers.choose, state=self.state if self.state is not None else state_root())
+
+
+WAITS_FOR_FACTS = "waits for facts"      # the reason of a wait whose step asked a source for what it has not read
 
 
 @dataclass(frozen=True)
@@ -3577,7 +3581,7 @@ def record(ctx, step, done):
         entry = stand_actions.mask_record(stand_actions.mask(ctx, ctx.args["role"]), entry)
     if last.get("runs") == "agent" and (provider := str(last.get("model", "")).partition(":")[0]) and runtimes.managed(ctx.loaded, provider):
         try:        # before the append: once the entry closes the run, the idle clock already counts from now
-            runtimes.used(ctx.engine.state if ctx.engine.state is not None else state_root(), provider)
+            runtimes.touch(ctx.engine.state if ctx.engine.state is not None else state_root(), provider)
         except OSError:
             pass        # a clock not written only unloads the model a little early; the result must still be journaled
     ctx.journal.append(entry)
@@ -3799,9 +3803,11 @@ def read(engine, ref, entries=None):
     facts = replace(works.facts(engine, ref, entries or []), engine_commit=engine.commit, now=engine.now().isoformat())
     flow = workflow_of(engine, ref)
     used = flow.reads("no_setup")
-    if not used or not setup_command(engine):
-        return facts
-    return replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+    if used and setup_command(engine):
+        facts = replace(facts, no_setup=False, setup_mark=setup_mark(engine, works, facts))
+    if engine.noted is not None:
+        engine.noted(engine, ref, facts)
+    return facts
 
 
 def error_place(error):
@@ -4103,7 +4109,7 @@ def step(engine, ref):
     try:
         return step_of(engine, ref, cached)
     except NeedsFacts as needs:
-        return Outcome(Wait(f"waits for facts: {needs.source}"), None, "", tokens=0, retry=False)
+        return Outcome(Wait(f"{WAITS_FOR_FACTS}: {needs.source}"), None, "", tokens=0, retry=False)
     except RateLimited as busy:     # not a failure: the task is ready again when the source takes requests
         return Outcome(Wait(busy_text(busy.source, busy.until)), None, "", tokens=0, retry=False, retry_at=busy.until)
 

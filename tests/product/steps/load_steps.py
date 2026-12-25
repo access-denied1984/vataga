@@ -1,8 +1,12 @@
 """Steps of the `@task-1421` scenarios of `step-failed.feature`: settings that do not load, at a start and at an update. The update uses the fake world of `tests/product/update_world.py`."""
+import time
+
 from pytest_bdd import given, then, when
 
-from vataga.engine import api_json, daemon, refs
+from vataga.dispatch.application.ready import record_event
+from vataga.engine import api_json
 from tests.engine.test_daemon import Held, Machine
+from tests.product.core_driver import CoreDriver, pull
 from tests.product.steps.update_steps import world_of
 from tests.product.update_world import git
 
@@ -35,10 +39,13 @@ def _starts(scene, tmp_path):
     folder = tmp_path / "world"
     folder.mkdir()
     world, scene.pool = Machine(folder), Held()
-    scene.started = daemon.Daemon(scene.machine, state=scene.state, connect=world.connect, step=world.step, pool=scene.pool, log=lambda _: None)
+    scene.pool.shutdown = lambda wait=True: None
+    pull(tmp_path, "alpha", "beta")
+    scene.started = CoreDriver(scene.machine, state=scene.state, connect=world.connect, step=world.step, pool=scene.pool)
+    core = scene.started.core
     for number, repository in enumerate(("alpha", "beta"), 1):
-        scene.started.add(refs.Ref(repository, "task", str(number), ""), "test")
-    scene.started.dispatch()
+        record_event(core.store, "retry", repository, f"{repository}#{number}", {}, time.time())
+    core.dispatch(time.time())
 
 
 @then("the tasks of the repository beta are stepped")
@@ -72,7 +79,7 @@ def _to_be_updated(scene):
 @then("the engine goes on with the commit it runs")
 def _goes_on(scene):
     world = scene.update
-    assert world.running.exit_code is None and world.daemon.moved_to is None
+    assert world.exit_code is None and world.daemon.moved_to is None
     assert world.remote.head() == world.remote.first
 
 

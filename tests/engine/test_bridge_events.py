@@ -7,6 +7,9 @@ import time
 
 import pytest
 
+from types import SimpleNamespace
+
+from tests.engine.test_daemon import settle
 from vataga.engine import bridge, daemon, inbox, notify
 from vataga.engine.ports import NotifyError
 from vataga.engine.refs import Ref
@@ -14,6 +17,7 @@ from tests.engine import test_daemon
 from tests.engine.test_bridge import Setup
 from tests.engine.test_bridge import setup as _setup  # noqa: F401  the fixture
 from tests.engine.test_daemon import REPOSITORY, Machine
+from tests.engine.test_daemon import settle
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed: the example adapter cannot run")
 setup = _setup
@@ -103,7 +107,7 @@ def test_the_daemon_answers_a_tap_through_answer_tap_and_the_inbox(tmp_path, mon
     machine.engine_file.write_text(setup.toml())
     answered = []
     monkeypatch.setattr(inbox, "answer_qid", lambda engine, qid, option, text=None: answered.append((qid, option)))
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=test_daemon.Inline(),
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, pool=test_daemon.Inline(),
                           clock=lambda: machine.time, now=lambda: machine.clock_now, log=setup.logs.append)
     found.connect_notifier()
     assert found.tapped
@@ -118,11 +122,11 @@ def test_a_notifier_that_fails_to_start_is_logged_and_the_daemon_goes_on(tmp_pat
     setup.adapter["timeout"] = 3
     setup.extra = '[telegram]\nvia = "process:file"\nowners = [7]\n[web]\napi_url = "https://x.example"\n'
     machine.engine_file.write_text(setup.toml())
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=test_daemon.Inline(),
-                          clock=lambda: machine.time, now=lambda: machine.clock_now, log=setup.logs.append)
+    found = machine.core()
+    found.log = setup.logs.append
     found.connect_notifier()
     assert not found.tapped and any("notifications" in line for line in setup.logs)
-    found.tick()
+    settle(found)
 
 
 # ---- the events
@@ -142,7 +146,7 @@ def served(tmp_path, monkeypatch, setup):
     setup.extra = "[queue]\nparallel = 3\n[daemon]\nsafety_interval = 100000000\npoll_interval = 1000\n"
     machine.engine_file.write_text(setup.toml())
     machine.tracker.add(12, status="taken")
-    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, step=machine.step, pool=test_daemon.Inline(),
+    found = daemon.Daemon(machine.machine, state=machine.state, connect=machine.connect, pool=test_daemon.Inline(),
                           clock=lambda: machine.time, now=lambda: machine.clock_now, log=setup.logs.append)
     process = bridge.process_for(found.loaded, "file", REPOSITORY)
 
@@ -155,53 +159,65 @@ def served(tmp_path, monkeypatch, setup):
     return found
 
 
-def test_changed_refs_wake_an_unknown_reference_at_the_next_tick_with_the_adapter_as_reason(served):
-    served.emit({"method": "changed", "params": {"refs": [f"{REPOSITORY}#12"]}})
-    served.read_adapter_events()
-    assert f"{REPOSITORY}#12" in served.known and served.woken[f"{REPOSITORY}#12"] == "adapter file"
+@pytest.fixture
+def pulled(tmp_path, monkeypatch, setup):
+    """`served` for the core, which counts the passes it makes."""
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    machine = Machine(tmp_path, "")
+    setup.wrapper(before=emitting(setup))
+    setup.extra = "[queue]\nparallel = 3\n[daemon]\nsafety_interval = 100000000\n[sources.github]\npoll_interval = 1000\n"
+    machine.engine_file.write_text(setup.toml())
+    machine.pulled = True
+    machine.tracker.add(12, status="taken")
+    found = machine.core(cached=True, log=setup.logs.append)
+    process = bridge.process_for(found.loaded, "file", REPOSITORY)
+    passes, discover = [], found.core.discover
+    found.core.discover = lambda engine: (passes.append(engine.repository), discover(engine))[1]
+
+    def emit(message, via="queue"):
+        (setup.root / "emit.json").write_text(json.dumps(message))
+        process.call("tracker", via, {})
+        assert wait_for(lambda: not process.events.empty())
+
+    return SimpleNamespace(core=found, emit=emit, machine=machine, setup=setup, passes=passes)
 
 
-def test_changed_refs_reopen_an_ended_reference(served):
+def test_changed_refs_reopen_an_ended_reference(pulled):
     reference = f"{REPOSITORY}#12"
-    served.add(Ref(REPOSITORY, "task", "12", ""), "test")
-    served.known[reference].ended = True
-    served.emit({"method": "changed", "params": {"refs": [reference]}})
-    served.read_adapter_events()
-    assert served.known[reference].ended is False and served.woken[reference] == "adapter file"
+    store = pulled.core.core.store
+    with store.transaction() as tx:
+        tx.put_ref(reference, REPOSITORY, "task", True)
+    pulled.emit({"method": "changed", "params": {"refs": [reference]}})
+    pulled.core.core.read_changes(pulled.machine.time)
+    assert [(item.reference, item.reason) for item in store.ready()] == [(reference, "changed")]
 
 
-def test_a_tick_steps_the_reference_a_changed_event_named(served):
-    served.emit({"method": "changed", "params": {"refs": [f"{REPOSITORY}#12"]}})
-    served.tick()
-    assert 12 in served.machine.calls
+def test_a_tick_steps_the_reference_a_changed_event_named(pulled):
+    pulled.emit({"method": "changed", "params": {"refs": [f"{REPOSITORY}#12"]}})
+    settle(pulled.core)
+    assert 12 in pulled.machine.calls
 
 
-def test_a_repository_event_polls_that_repository_at_the_next_tick_once(served, monkeypatch):
-    polled = []
-    real = served.poll_repository
-    monkeypatch.setattr(served, "poll_repository", lambda repository, engine: (polled.append(repository), real(repository, engine))[1])
-    served.tick()
-    assert polled == [REPOSITORY]
-    served.tick()
-    assert polled == [REPOSITORY]               # its interval has not passed
-    served.emit({"method": "changed", "params": {"repository": REPOSITORY}})
-    served.tick()
-    assert polled == [REPOSITORY, REPOSITORY]
-    served.tick()
-    assert polled == [REPOSITORY, REPOSITORY]
+def test_a_repository_event_polls_that_repository_at_the_next_tick_once(pulled):
+    settle(pulled.core)
+    assert pulled.passes == [REPOSITORY]        # its interval has not passed
+    pulled.emit({"method": "changed", "params": {"repository": REPOSITORY}})
+    settle(pulled.core)
+    assert pulled.passes == [REPOSITORY, REPOSITORY]
+    settle(pulled.core)
+    assert pulled.passes == [REPOSITORY, REPOSITORY]
 
 
-def test_a_reference_of_another_repository_is_dropped_and_logged(served):
-    served.emit({"method": "changed", "params": {"refs": ["other#3", f"{REPOSITORY}#12"]}})
-    served.read_adapter_events()
-    assert "other#3" not in served.known and f"{REPOSITORY}#12" in served.known
-    assert any("other#3" in line and "dropped" in line for line in served.setup.logs)
+def test_a_reference_of_another_repository_is_dropped_and_logged(pulled):
+    pulled.emit({"method": "changed", "params": {"refs": ["other#3", f"{REPOSITORY}#12"]}})
+    pulled.core.core.read_changes(pulled.machine.time)
+    assert [item.reference for item in pulled.core.core.store.ready()] == [f"{REPOSITORY}#12"]
+    assert any("other#3" in line and "dropped" in line for line in pulled.setup.logs)
 
 
-def test_a_repository_the_process_does_not_serve_is_not_polled(served, monkeypatch):
-    served.tick()
-    polled = []
-    monkeypatch.setattr(served, "poll_repository", lambda repository, engine: polled.append(repository))
-    served.emit({"method": "changed", "params": {"repository": "other"}})
-    served.tick()
-    assert polled == [] and any("other" in line and "dropped" in line for line in served.setup.logs)
+def test_a_repository_the_process_does_not_serve_is_not_polled(pulled):
+    settle(pulled.core)
+    pulled.emit({"method": "changed", "params": {"repository": "other"}})
+    settle(pulled.core)
+    assert pulled.passes == [REPOSITORY] and any("other" in line and "dropped" in line for line in pulled.setup.logs)
+

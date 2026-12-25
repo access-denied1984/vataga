@@ -7,13 +7,14 @@ from pytest_bdd import given, parsers, then, when
 
 from vataga.engine import run
 from vataga.engine.agent import RUNNING
-from vataga.engine.daemon import SWEEPS
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
+from vataga.dispatch.application.ready import record_event
 from tests.product.steps.update_steps import drive, last_handle, worker_runs
 from tests.product.update_world import UpdateWorld
 
 SLOW = 467          # the seconds the tracker took to answer on 16 December
+GONE = 3600         # the seconds no daemon ran: what an old one read of the sources is stale by then
 NAMES = {1: "alpha", 2: "beta", 3: "gamma", 4: "delta"}
 
 
@@ -45,7 +46,7 @@ def finish_workers(scene, numbers):
               f"the worker of task {number} to run with its step harvested")
     for number in numbers:
         world.agent.finish(world.worker(NAMES[number], number))
-    world.running.stop()
+    world.kill_core()
     scene.starts_before = len(world.agent.starts)
 
 
@@ -82,13 +83,19 @@ def start_new_daemon(scene):
     if getattr(scene, "parallel", None):
         world.set_queue(parallel=scene.parallel)
     world.queue_reads.clear()
+    world.advance(GONE)
     world.restart()
 
 
 def first_read(scene):
-    """The world as it was at the first read of a queue after the new daemon started (the poll of its first tick)."""
+    """The world as it was at the first read of a queue after the new daemon started. A turn of the core waits for no step and no pass,
+    so turns are taken, each with what it put on the pool ended, until the queue is read."""
     world = scene.update
-    world.tick()
+    for _ in range(20):
+        world.tick()
+        world.settle()
+        if world.queue_reads:
+            break
     assert world.queue_reads, "the queue was not read"
     return world.queue_reads[0]
 
@@ -127,13 +134,16 @@ def _owner_tasks_and_a_finished_worker(scene):
 def dispatch_in_world(scene):
     """`the daemon dispatches` of a scenario over the update world (`branch_steps` has the step, for the others)."""
     world = scene.update
-    world.daemon.wake_all(SWEEPS[1])                    # a sweep wakes every task, the answers of the owner their own tasks
-    for number in (3, 4):
-        world.daemon.wake(f"{NAMES[number]}#{number}", "answered")
+    world.advance(world.core.value("core.watch_interval") + 1)     # the core looks at the runs again: the worker's end is found
+    for number, name in NAMES.items():      # a sweep makes every begun task ready, the answers of the owner their own tasks
+        if name in world.repositories:
+            record_event(world.core.store, "answered" if number in (3, 4) else "settings", name, f"{name}#{number}", {}, world.clock())
     def stepped():
         reviewer = last_handle(world, "alpha", 1, "reviewer")
         if reviewer is not None and world.agent.poll(reviewer) == RUNNING:
             world.agent.finish(reviewer)            # the review of task 1 ends, so its slot frees for the others
+        elif reviewer is None or world.agent.poll(reviewer) != RUNNING:
+            world.advance(1)        # a run that ended before the core watched it is found at the next look, `core.watch_interval` on
         return {3, 4} <= {int(ref.rpartition("#")[2]) for _, _, ref in world.steps[scene.steps_before:]}
     drive(world, stepped, "every task to be stepped")
 

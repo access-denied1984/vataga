@@ -7,10 +7,13 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.engine.test_daemon import Held, Machine
+from tests.product.core_driver import CoreDriver
+from vataga.dispatch.adapters import remote
 from vataga.engine import daemon as daemon_, holds, problems, refs
 from vataga.engine.fleet import begun, clock, keys, runner as runner_
 from vataga.engine.fleet.ports import Hold
@@ -77,20 +80,28 @@ class World:
         self.hub, self.logs, self.started = hub, [], []
         self.machine.engine_file.write_text(f'[machine]\nname = "beta"\n[hub]\nurl = "{hub.url}"\npoll_wait = 1\nretry_wait = 1\n'
                                             '[queue]\nparallel = 1\n'
-                                            f'[repositories."{REPOSITORY}"]\nengine = "new"\n')
+                                            f'[repositories."{REPOSITORY}"]\ncore = "pull"\nengine = "new"\n')
         (root / "fleet.toml").write_text(fleet_text)
         (root / "hub-token").write_text(TOKEN + "\n")
         self.pool = Held()
+        self.machine.agent.home = lambda handle: root / "runs" / handle      # the core marks a run's folder; this fake keeps none
 
     def daemon(self):
-        found = daemon_.Daemon(self.machine.machine, state=self.machine.state, connect=self.machine.connect, step=self.machine.step,
-                               pool=self.pool, clock=lambda: self.machine.time, now=lambda: self.machine.clock_now, log=self.logs.append)
+        """The runner's core, its front door's fleet the runner: a `tick` is one turn of it. Its hub is not reached for leases."""
+        found = CoreDriver(self.machine.machine, state=self.machine.state, connect=self.machine.connect, step=self.machine.step, pool=self.pool,
+                           clock=lambda: self.machine.time, now=lambda: self.machine.clock_now, log=self.logs.append, turns=1,
+                           checkout=SimpleNamespace(head=lambda: None), remote=no_leases)
         self.started.append(found)
         return found
 
     def stop(self):
         for found in self.started:
             found.fleet.stop()
+            found.close()
+
+
+def no_leases(what, body):
+    raise remote.Unreachable("these cases are about the runner's polls, not its leases")
 
 
 @pytest.fixture
@@ -138,9 +149,9 @@ def test_runner_discovers_and_notifies_nothing(world):
     daemon = world.daemon()
     fleet = daemon.fleet
     assert isinstance(fleet, runner_.Runner)
-    assert not fleet.discovers(REPOSITORY) and not fleet.notifies()
+    daemon.poll()
+    assert not daemon.core.passing and not daemon.core.next_pass and not fleet.notifies()
     assert fleet.here(f"{REPOSITORY}#1") and fleet.root_of(f"{REPOSITORY}#1") is None
-    assert fleet.place(daemon, f"{REPOSITORY}#1", False, 1) == Hold("a runner takes only the tasks of a pulled repository")
 
 
 def test_heartbeat_capabilities(world, hub):
@@ -248,11 +259,12 @@ def test_revoked_writes_notice_once(world, hub):
 
 
 def test_handlers_run_in_tick_before_dispatch(world, monkeypatch):
+    """A command of the hub is carried out in the turn that takes it, before that turn starts a step."""
     daemon = world.daemon()
     order = []
     monkeypatch.setitem(runner_.HANDLERS, "wake", lambda found, args: order.append("handler") or ("ok", {}))
-    real = daemon.dispatch
-    monkeypatch.setattr(daemon, "dispatch", lambda: order.append("dispatch") or real())
+    real = daemon.core.dispatch
+    monkeypatch.setattr(daemon.core, "dispatch", lambda now: order.append("dispatch") or real(now))
     daemon.fleet.answers.put(("answer", {"commands": [command("wake", reference="x#1")]}))
     daemon.tick()
     assert order[:2] == ["handler", "dispatch"]
@@ -748,8 +760,6 @@ def test_the_poll_reports_the_open_problems_of_the_runner(world, hub):
 
 
 def test_a_pulled_task_that_waits_for_a_held_provider_is_reported(world):
-    with world.machine.engine_file.open("a") as file:
-        file.write('core = "pull"\n')       # the table of the repository is the last one
     held_task(world)
 
     [found] = reported_by(world.daemon())
@@ -759,8 +769,6 @@ def test_a_pulled_task_that_waits_for_a_held_provider_is_reported(world):
 
 
 def test_a_pulled_task_that_ended_waits_for_no_provider(world):
-    with world.machine.engine_file.open("a") as file:
-        file.write('core = "pull"\n')
     held_task(world, ends=[{"ended": "stopped", "source": "engine"}, {"step": "cleanup", "result": "ok", "source": "engine"}])
 
     assert reported_by(world.daemon()) == []

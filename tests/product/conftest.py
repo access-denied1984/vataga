@@ -1,5 +1,6 @@
 """The spec's features run under pytest-bdd; the tags `@target`, `@live` and `@doc` keep an example out of the normal run."""
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,3 +56,5 @@ def scene(request, tmp_path, nothing_left_running):
     world = getattr(ns, "update", None)      # a threaded world must not outlive its scenario
     if world is not None:
         world.stop()
+    if drivers := sys.modules.get("tests.product.core_driver"):     # not imported here: a test copies this file into a project without it
+        drivers.close_all()

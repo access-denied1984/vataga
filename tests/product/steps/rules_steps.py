@@ -412,10 +412,9 @@ def world_of(scene):
 
 def serve_with(folder, loaded, parents=True, apart=False, verdicts=None):
     """`workflow_steps.serve` over settings of the plan."""
-    from vataga.engine import daemon
+    from tests.product.steps.workflow_steps import drive
     world, engine = build(folder, verdicts, loaded=loaded, parents=parents, apart=apart)
-    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=lambda text: None)
-    found.poll()
+    found = drive(folder, engine)
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder)
 
 

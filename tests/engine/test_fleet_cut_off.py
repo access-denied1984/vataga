@@ -57,9 +57,9 @@ def test_a_cut_off_runner_takes_nothing_and_starts_no_step(make, fleet_text):
     world = make(fleet_text)
     world.machine.tracker.add(1)
     daemon = disconnected(world)
-    assert not daemon.fleet.discovers(REPOSITORY)
     daemon.tick()
     world.pool.release()
+    assert daemon.core.remote and not daemon.core.passing and not daemon.core.next_pass       # a runner makes no discovery pass
     assert world.machine.calls == []
     assert daemon.fleet.cut_off(daemon.loaded)
 
@@ -69,7 +69,8 @@ def test_a_reachable_hub_leaves_discovery_off(make):
     daemon = world.daemon()
     daemon.fleet.start(daemon)
     wait_heard(daemon)
-    assert not daemon.fleet.discovers(REPOSITORY)
+    daemon.tick()
+    assert daemon.core.remote and not daemon.core.passing and not daemon.core.next_pass
     assert not daemon.fleet.cut_off(daemon.loaded)
 
 

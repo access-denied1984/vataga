@@ -5,7 +5,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from vataga import shipped
+from tests.product.core_driver import CoreDriver
 from vataga.engine import daemon, runtimes, settings
+from tests.engine.test_daemon import settle
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(seconds=901)).isoformat()
@@ -137,19 +139,18 @@ def test_restart_records_engine_and_keeps_clock(tmp_path, monkeypatch):
 
 def test_tick_adopts_cli_started_unit(tmp_path, monkeypatch):
     (tmp_path / "machine.toml").write_text("")
-    (tmp_path / "engine.toml").write_text(TEXT)
+    (tmp_path / "engine.toml").write_text(TEXT + '[repositories.demo]\nengine = "new"\ncore = "pull"\ntracker = "github:acme/demo"\n')
     state = tmp_path / "state"
     Fake(monkeypatch, state)
     ready(state, engine=None, last_use=NOW.isoformat(), ready_at=NOW.isoformat())
-    found = daemon.Daemon(tmp_path / "machine.toml", state=state, log=lambda text: None, connect=lambda loaded, name: None, clock=lambda: NOW.timestamp())
-    monkeypatch.setattr(found, "poll", lambda now, asked: None)
+    found = CoreDriver(tmp_path / "machine.toml", state=state, connect=lambda loaded, name: None, clock=lambda: NOW.timestamp())
     found.tick()
     assert runtimes.read(state, "box")["engine"]["pid"] == os.getpid()
 
 
 def test_used_sets_last_use(tmp_path):
     state = tmp_path / "state"
-    runtimes.used(state, "box", NOW)
+    runtimes.touch(state, "box", NOW)
     assert runtimes.read(state, "box")["last_use"] == NOW.isoformat()
 
 
@@ -157,7 +158,7 @@ def run_worker(tmp_path, monkeypatch, used):
     """One worker run on a provider made managed, its `used` replaced; returns the result entries of the worker."""
     from tests.engine import test_run
     monkeypatch.setattr(runtimes, "managed", lambda loaded, provider: sys._getframe(1).f_code.co_name == "record")     # the start path stays as it is
-    monkeypatch.setattr(runtimes, "used", used)
+    monkeypatch.setattr(runtimes, "touch", used)
     world, agent, engine = test_run.build(tmp_path, test_run.SCRIPT)
     test_run.drive(engine, 6)
     return test_run.journal(tmp_path)

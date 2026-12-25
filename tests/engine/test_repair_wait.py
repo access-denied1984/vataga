@@ -14,6 +14,7 @@ from vataga.engine.settings import SettingsLive
 from tests.product.update_world import UpdateWorld
 from tests.engine.test_run import SCRIPT, TASK, build, journal
 from tests.product.world import LOADED
+from vataga.dispatch.adapters import serve as core_serve
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 SHIPPED = ("task", "task local", "epic", "epic local", "epic close", "pr review", "pr comments", "mention", "finding", "remainder")
@@ -188,15 +189,15 @@ def test_engine_answer_retry_tries_a_task_that_waits_for_repair(tmp_path, monkey
     engine = waiting_engine(tmp_path, *raised(3), REPAIR)
     stepped = []
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, TASK))
-    monkeypatch.setattr(daemon, "running", lambda state: served)
+    monkeypatch.setattr(core_serve, "running", lambda state: served)
     monkeypatch.setattr(run, "step", lambda *a: stepped.append(a))
     monkeypatch.setattr(run, "render", lambda outcome: "stepped")
 
     assert cli.main(["engine", "answer", TASK.text(), "retry"]) == 0
 
     assert journal(tmp_path).read()[-1]["retry"] == "push"
-    assert len(stepped) == (0 if served else 1)                     # with a daemon, the daemon steps it
-    assert ("the daemon moves it on" if served else "stepped") in capsys.readouterr().out
+    assert len(stepped) == (0 if served else 1)                     # with a core, the core steps it
+    assert ("the core moves it on" if served else "stepped") in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("entry, cause, key", [

@@ -378,16 +378,15 @@ def test_advance_registers_before_and_after_the_step_and_a_sweep_error_does_not_
     assert run.advance(ctx) == "stepped"
 
 
-def test_the_daemon_pass_settles_through_sweep_legacy_runs(tmp_path, monkeypatch):
-    from vataga.engine import daemon, run
-    seen = []
+def test_the_core_settles_through_sweep_legacy_runs_and_logs_a_repository_that_fails(tmp_path, monkeypatch):
+    from vataga.dispatch.adapters import jobs
+    from vataga.engine import run
+    seen, said = [], []
+    core = SimpleNamespace(log=said.append)
     monkeypatch.setattr(run, "settle_legacy", lambda engine: seen.append(engine))
-    fake = SimpleNamespace(next_legacy=0.0, looped=lambda: ["a", "b"], engine=lambda repository: None if repository == "b" else repository,
-                           log=lambda text: None)
-    daemon.Daemon.sweep_legacy_runs(fake, 1000.0)
-    assert seen == ["a"] and fake.next_legacy > 1000.0
-    daemon.Daemon.sweep_legacy_runs(fake, 1000.0)
-    assert seen == ["a"]
-    fake.next_legacy = 0.0
+    one = SimpleNamespace(repository="a")
+    jobs.sweep_legacy(core, one)
+    assert seen == [one] and said == []
     monkeypatch.setattr(run, "settle_legacy", lambda engine: 1 / 0)
-    daemon.Daemon.sweep_legacy_runs(fake, 2000.0)      # one failing repository is logged, not raised
+    jobs.sweep_legacy(core, one)      # one failing repository is logged, not raised
+    assert len(said) == 1 and "a:" in said[0]

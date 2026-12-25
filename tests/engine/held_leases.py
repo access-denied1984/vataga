@@ -14,7 +14,7 @@ def hold(state, reference, machine, term=(1, "alpha"), seq=1):
     store = _opened(state)
     try:
         with store.transaction() as tx:
-            tx.put_lease(Lease(reference, Executor(machine, 1), (*term, seq), 0.0, 10.0 ** 12))
+            tx.put_lease(Lease(reference, Executor(machine, 1), (*term, seq), 0.0, 10.0 ** 10))          # far off, and still a date the rows can show
     finally:
         store.close()
     return (*term, seq)

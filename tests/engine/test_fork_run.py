@@ -17,6 +17,7 @@ from vataga.engine.scheme_check import check
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine.test_daemon import Machine, machine, poll_again  # noqa: F401  (fixture)
 from tests.engine.test_run import NUMBER, REPOSITORY, TASK, build, journal
+from tests.engine.test_daemon import settle
 
 TABLE = tomllib.loads((Path(__file__).parents[1] / "schemes" / "fork.toml").read_text())
 A, B = "fork/a", "fork/b"
@@ -118,12 +119,12 @@ def queued(machine, parallel, table=TABLE):
     machine.tracker.add(NUMBER)
     machine.connect = lambda loaded, repository: engine
     machine.by_ref = lambda found, ref: run.step(engine, ref) if ref.id == str(NUMBER) else machine.script(found, int(ref.id))
-    return agent, machine.daemon()
+    return agent, machine.core()
 
 
 def test_queue_parallel_counts_both(machine):
     agent, found = queued(machine, 2)
-    found.tick()
+    settle(found)
     assert [s["role"] for s in agent.started] == ["reviewer", "reviewer"]
     assert found.flying == {f"{REPOSITORY}#{NUMBER}": 2}
     machine.tracker.add(2)
@@ -133,7 +134,7 @@ def test_queue_parallel_counts_both(machine):
 
 def test_queue_parallel_three_lets_another_reference_start(machine):
     agent, found = queued(machine, 3)
-    found.tick()
+    settle(found)
     assert len(agent.started) == 2
     machine.tracker.add(2)
     poll_again(machine, found)
@@ -186,7 +187,7 @@ def ending_a():
 
 def test_an_end_in_a_branch_stops_the_other_branchs_agent_as_an_owner_stop_does(machine):
     agent, found = queued(machine, 2, table=ending_a())
-    found.tick()
+    settle(found)
     handles = [s["handle"] for s in agent.started]
     assert len(handles) == 2
     agent.waiting[handles[0]] = 0                           # branch a's agent ends: its result leads to the `end`

@@ -16,19 +16,23 @@ class After(NamedTuple):
 
 
 def after(kind: str, result, more: bool, retry_at: float | None, retry: bool, note: str, now: float, running: int,
-          next_pass: float | None) -> After:
+          next_pass: float | None, branches: int = 1) -> After:
     """The task after a step whose decision is of `kind` (`step`, `wait`, `ask` or `end`): an End ends it; a wait that is due at a time is ready then; another branch, or a next step, is ready at once; a
     wait that the next read may end (a `retry` with a note) is ready at the repository's next discovery pass; the rest waits for an event.
-    The lease stays while a run of the task goes on."""
+    The lease stays while a run of the task goes on; such a task is ready at once only for another of its `branches` (the agents it may hold):
+    one stays launchable (`more`), or this step recorded a result."""
     keep = running > 0
     if kind == "end":
         return After(True, False, None, "")
     if retry_at is not None:
         return After(False, keep, retry_at, "retry")
+    if keep:
+        again = kind == "step" and (more or result not in (None, "started") and branches > 1)
+        return After(False, True, now, "step ended") if again else After(False, True, None, "")
     if more:
-        return After(False, keep, now, "step ended")
-    if keep or kind == "ask":
-        return After(False, keep, None, "")
+        return After(False, False, now, "step ended")
+    if kind == "ask":
+        return After(False, False, None, "")
     if kind == "wait":
         due = next_pass if retry and note else None
         return After(False, False, due, "retry" if due is not None else "")
@@ -50,8 +54,56 @@ def with_repairs(order: list[str], repairs: list[str], place: str) -> list[str]:
     return [*added, *order] if place == "first" else [*order, *added]
 
 
+def base_moved(waiting: dict[str, str], seen: dict[str, str], heads: dict[str, str | None]) -> list[str]:
+    """The tasks of `waiting` (`{reference: base branch}`) whose base is at another head than the one `seen` before."""
+    return [reference for reference, base in waiting.items() if base in seen and heads.get(base) not in (None, seen[base])]
+
+
+def blockers_moved(blocked: dict[str, list[str]], seen: dict[str, int], marks: dict[str, int]) -> list[str]:
+    """The tasks of `blocked` (`{reference: its blockers}`) with a blocker whose journal has another length (`marks`) than the one `seen`
+    before: a blocker that went on may offer the branch and the PR to stack on."""
+    return [reference for reference, blockers in blocked.items()
+            if any(blocker in seen and marks.get(blocker) != seen[blocker] for blocker in blockers)]
+
+
+def unlisted_to_read(references: list[str], listed: set[str], closed: set[str]) -> list[str]:
+    """The known tasks whose facts a discovery pass reads besides those it listed. One known closed is not read again (a reopened one is
+    listed again), so the reads do not grow with the history."""
+    return [reference for reference in references if reference not in listed and reference not in closed]
+
+
+def yields_to_a_read(rank: int, free: int, reading: int) -> bool:
+    """Whether a task of class `rank` leaves the `free` slots alone: `reading` tasks with work are between a step and the facts it asked
+    for, and their slots are not for a task that waits for the owner (2) or has not begun (3)."""
+    return rank >= 2 and 0 < reading >= free
+
+
 def ended(entries: list[dict]) -> bool:
     """Whether the last round of a journal ended and its closing step ran: an `ended` entry that a step with an `ok` or a `kept` result
     followed (`journal_class`'s `ended` without the workflow's own names)."""
     last = max((i for i, e in enumerate(entries) if "ended" in e), default=-1)
     return last >= 0 and any(e.get("step") and e.get("result") in ("ok", "kept") for e in entries[last + 1:])
+
+
+def records_over(now: float, until: float, reading: bool, running: bool) -> bool:
+    """Whether the recording of the finished runs found at a start is over: its time (`until`) has passed, or no read is under way
+    (`reading`) and no step that is not hung runs (`running`)."""
+    return now >= until or not (reading or running)
+
+
+def pause_notices(paused: list) -> dict:
+    """What each repository's notice of paused reads is to tell: the account's reserve for the first repository that reads through a paused
+    account, else None. `paused` is `[(repository, (account, reserve) or None)]`."""
+    notices, told = {}, set()
+    for repository, found in paused:
+        notices[repository] = None
+        if found is not None and found[0] not in told:
+            told.add(found[0])
+            notices[repository] = found[1]
+    return notices
+
+
+def tell_again(told: dict, repository: str, reserve) -> bool:
+    """Whether the repository's notice is to be asked anew: at the first look at it, and when the reset it tells (`told`; None: no notice)
+    is no longer that of `reserve`."""
+    return repository not in told or told[repository] != (None if reserve is None else reserve.reset)

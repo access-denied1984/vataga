@@ -19,6 +19,7 @@ from vataga.engine.ports import Facts, LockTimeout, Pr
 from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine import schemes, test_run as base
 from tests.engine.test_git_adapter import commit, run as sh, world  # noqa: F401  (fixture)
+from tests.engine.test_daemon import settle
 
 BRANCH = "feat/sp-7/calc-add-power"
 TEXT = '[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\n{standing}{repository}\n[repositories.demo.workflows.task]\nbase_from = "local"\nfetch = false\n{daemon}'
@@ -509,10 +510,12 @@ def test_a_begun_journal_of_a_disabled_workflow_is_listed_answerable_and_starts_
     journal.append({"step": "review checkout", "result": "ok", "head": "h1", "source": "engine"})
     journal.append({"asked": "owner yes on review", "options": {}, "head": "h1", "source": "engine"})
     assert journal.read()[0]["workflow"] == "pr review"
-    found = machine.daemon()
-    found.tick()
-    found.tick()
-    assert machine.refs == []                                    # nothing new starts, nothing is stepped
+    machine.by_ref = run.step                   # as it is served: a step of a journal that is not stepped starts nothing
+    before = journal.read()
+    found = machine.core()
+    settle(found)
+    settle(found)
+    assert journal.read() == before and machine.agent.state == {}      # nothing new starts
     engine = found.engines()[d.REPOSITORY]
     shown = inbox.listing(machine.state, lambda repository: engine)
     assert [(i.reference, i.step) for i in shown] == [("demo#review-8", "workflow pr review is not enabled"),

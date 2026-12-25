@@ -64,9 +64,12 @@ def inherit(held: Lease, executor: Executor) -> Lease:
     return replace(held, executor=executor)
 
 
-def take(reference: str, held: Lease | None, executor: Executor, now: float, ttl: int, generation: Generation) -> Taken | Busy:
+def take(reference: str, held: Lease | None, executor: Executor, now: float, ttl: int, generation: Generation, again: bool = False) -> Taken | Busy:
     """A live lease of another machine, or of this executor itself, is Busy; none, an expired one, or one of the same
-    machine's earlier epoch is taken."""
+    machine's earlier epoch is taken. With `again` (another branch of the task is to be started while an agent of it runs) the executor takes
+    its own live lease again, at the generation that agent writes under."""
+    if again and held is not None and held.executor == executor and held.until > now:
+        return Taken(Lease(reference, executor, held.generation, held.since, now + ttl))
     if held is not None and held.until > now and not (continues(held.executor, executor) and held.executor != executor):
         return Busy(held.executor)
     return Taken(Lease(reference, executor, generation, now, now + ttl))

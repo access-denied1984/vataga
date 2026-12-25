@@ -4,7 +4,7 @@ Feature: The core serves the repositories
 
   Rule: The core serves every repository that is handed over
 
-    @target @task-1298
+    @task-1298
     Scenario: A repository is served by the core with nothing said of it
       Given the repositories alpha and beta each have a queued task
       And alpha and beta are handed over and their settings do not say core
@@ -12,7 +12,7 @@ Feature: The core serves the repositories
       Then the core found and stepped task 1 of alpha
       And the core found and stepped task 1 of beta
 
-    @target @task-1298
+    @task-1298
     Scenario Outline: A key that went with the loop of the daemon is read and changes nothing
       Given the settings still say <key>
       When the core starts and later reads the settings again
@@ -24,7 +24,7 @@ Feature: The core serves the repositories
         | repositories.alpha.core        |
         | daemon.orphan_grace            |
 
-    @target @task-1298
+    @task-1298
     Scenario: A run goes on however long the core is gone
       Given task 1 is in work and its worker runs
       When the core is killed and none runs for 2 hours
@@ -33,7 +33,7 @@ Feature: The core serves the repositories
       Then the result of the worker of task 1 is recorded once
       And the journal of task 1 holds no stop
 
-    @target @task-1298
+    @task-1298
     Scenario: The watcher an earlier release left stops no run
       Given the watcher of an earlier release still runs
       And task 1 is in work and its worker runs
@@ -187,20 +187,20 @@ Feature: The core serves the repositories
 
   Rule: The core serves alone
 
-    @target @task-1298
+    @task-1298
     Scenario: The core answers the API, the bot and the chats when every repository is pulled
       Given the machine serves the repositories alpha and beta
       When the machine's engine is installed and started
       Then the core answers the API, the bot and the chats
 
-    @target @task-1298
+    @task-1298
     Scenario: The core updates its own code when it serves alone
       Given the core serves alone and a step of task 1 is in flight
       When the code of the engine moves
       Then the core updates the checkout after the step ends and exits to start again
       And it takes its leases back at once on the new code
 
-    @target @task-1298
+    @task-1298
     Scenario: The core tends the machine when it serves alone
       Given the core serves alone
       And a stand is up that no round holds
@@ -208,14 +208,14 @@ Feature: The core serves the repositories
       Then the stand is taken down
       And the local models and the leftovers of runs are tended as the daemon did
 
-    @target @task-1298
+    @task-1298
     Scenario: No daemon loop is left
       Given the machine serves the repositories alpha and beta
       When the machine's engine is installed
       Then only the unit of the core is written
       And the command that ran the daemon's loop is gone
 
-    @target @task-1298
+    @task-1298
     Scenario: An install takes away the unit of the daemon
       Given the machine has the unit of the daemon of an earlier release, enabled and running
       When the machine's engine is installed and started

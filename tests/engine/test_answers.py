@@ -14,8 +14,11 @@ import pytest
 
 from tests.engine.older_scheme import pin_older
 from vataga import cli
+from vataga.engine import refs
 from vataga.engine import api, daemon, inbox, run
 from vataga.engine.journal import Journal
+from tests.engine.test_daemon import settle
+from vataga.dispatch.adapters import serve as core_serve
 
 
 def load(name, file):
@@ -46,28 +49,10 @@ def open_qid(tmp_path):
     return inbox.qid_of(REF, journal(tmp_path).read())
 
 
-def test_answer_wakes_the_daemon(tmp_path, monkeypatch):
-    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    machine = dfakes.Machine(tmp_path, "[queue]\nparallel = 1\n")
-    machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
-    machine.finish(1)
-    found.tick()
-    machine.journal(1).append({"asked": "owner yes on merge", "options": {}, "head": "h1", "source": "engine"})
-    ref = f"{dfakes.REPOSITORY}#1"
-    engine = machine.connect(found.loaded, dfakes.REPOSITORY)
-    parked = len(machine.calls)
-    inbox.answer_qid(engine, inbox.qid_of(ref, machine.journal(1).read()), "yes", None)
-    assert daemon.wakes(machine.state) == [ref]
-    found.tick()
-    assert len(machine.calls) == parked + 1 and machine.calls[-1] == 1
-
-
 def test_cli_answer_without_daemon_runs_a_step(tmp_path, monkeypatch, capsys):
     world, engine = at_merge_question(tmp_path)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, fakes.TASK))
-    assert not daemon.running(engine.state)
+    assert not core_serve.running(engine.state)
     code = cli.run(["engine", "answer", REF, "yes"])
     assert code == 0 and "step merge" in capsys.readouterr().out and world.merged
     assert [e["result"] for e in journal(tmp_path).read() if e.get("source") == "owner"] == ["yes"]
@@ -170,12 +155,19 @@ def test_step_asking_while_answer_waits(tmp_path):
     assert open_qid(tmp_path) != old and not any(e.get("source") == "owner" for e in journal(tmp_path).read())
 
 
+def give_up(found, ref, step, reason):
+    """What the core does with a failure it counts: it asks the owner when there were enough of them."""
+    engine = found.engines()[dfakes.REPOSITORY]
+    flight = SimpleNamespace(engine=engine, ref=refs.parse(engine.loaded, ref), lease=SimpleNamespace(reference=ref))
+    return found.core.give_up(flight, Journal(dfakes.REPOSITORY, "1", found.core.state), step, reason)
+
+
 def failed_machine(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = dfakes.Machine(tmp_path, "[daemon]\nfailures = 3\n")
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     entries = [{"asked": "owner yes on merge", "options": {}, "head": "h1", "source": "engine"}]
     entries += [{"aborted": "merge", "reason": "the head moved", "source": "engine"}] * 3
     for entry in entries:
@@ -191,7 +183,7 @@ def test_daemon_fail_ask_races_old_answer(tmp_path, monkeypatch):
     errors = []
     with inbox.step_lock(journal_, 1):          # a step holds the lock
         answering = threading.Thread(target=lambda: errors.append(_answer(engine, old)))
-        failing = threading.Thread(target=found.fail, args=(ref, "merge", "the head moved"))
+        failing = threading.Thread(target=give_up, args=(found, ref, "merge", "the head moved"))
         answering.start()
         failing.start()
         answering.join(0.3)
@@ -219,7 +211,7 @@ def test_daemon_fail_after_answer_writes_nothing(tmp_path, monkeypatch):
     machine, found, engine, ref = failed_machine(tmp_path, monkeypatch)
     inbox.answer_qid(engine, inbox.qid_of(ref, machine.journal(1).read()), "stop", None)
     before = machine.journal(1).read()
-    found.fail(ref, "merge", "the head moved")
+    give_up(found, ref, "merge", "the head moved")
     assert machine.journal(1).read() == before
 
 
@@ -227,7 +219,7 @@ def test_daemon_fail_asks_when_no_answer_came(tmp_path, monkeypatch):
     machine, found, engine, ref = failed_machine(tmp_path, monkeypatch)
     old = inbox.qid_of(ref, machine.journal(1).read())
     pin_older(machine.journal(1), found.loaded, dfakes.REPOSITORY)          # a newer scheme holds the task and asks nothing
-    found.fail(ref, "merge", "the head moved")
+    give_up(found, ref, "merge", "the head moved")
     assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
     with pytest.raises(inbox.AnswerError, match="already answered"):
         inbox.answer_qid(engine, old, "stop", None)

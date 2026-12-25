@@ -20,7 +20,6 @@ from ..scheme_flow import SchemeFlow
 from ..settings import SettingsError, machine_name
 from ..writes import context, ledger
 from . import channel, claims, clock, placement, reconcile, remote_writer, replica, store, writers
-from .ports import Here, Hold
 
 FORMER_FILE = "former-hub.json"     # {term, url}: the hub this machine replaced, told the term until it answers
 
@@ -123,7 +122,6 @@ class Hub:
 
     # the port
 
-    def discovers(self, repository): return True
     def notifies(self): return True
 
     def stop(self):
@@ -298,6 +296,7 @@ class Hub:
             return wait(reason)
         self._move(repository, to)
         getattr(daemon, "cache", {}).pop(repository, None)     # its engine was connected to the old writer
+        getattr(daemon, "writer_moved", lambda repository: None)(repository)     # and so was the core's
 
     def _carry(self, repository, to, row, wait):
         """Install every hold of the old writer at the new one, as it was (`carried`), and see each acknowledged before the
@@ -355,22 +354,11 @@ class Hub:
         return self.loaded.derived(f"fleet.writer.{repository}", lambda: settings.load(
             repository, machine_file=self.loaded.files[settings.MACHINE], shipped=self.loaded.shipped, others_stop=True))
 
-    def place(self, daemon, reference, begun, local_slots):
-        holder = self.holder(reference)
-        if holder is not None:
-            return Here() if holder == self.name else Hold(f"on {holder}")
-        if begun:
-            return Here()       # begun here stays here, whatever was switched since
-        try:
-            return self.choose(daemon, reference, local_slots)
-        except SettingsError as error:
-            return Hold(str(error))
-
     # what it decides with
 
     def holder(self, reference):
         """The machine that holds the lease of the task; only a task of a pulled repository is leased."""
-        if not settings.pulled(self.loaded, reference.rpartition("#")[0]):
+        if not settings.handed_over(self.loaded, reference.rpartition("#")[0]):
             return None
         from ...dispatch.adapters import hub as leasing       # which imports this package
         return leasing.holder(self.state, self.loaded, reference)
@@ -388,7 +376,7 @@ class Hub:
         so a write at another holder's fence is refused. Any other task: the fence recorded for it (a lease of an earlier release left one),
         else one newer than every grant before this process wrote."""
         repository = reference.rpartition("#")[0]
-        if settings.pulled(self.loaded, repository):
+        if settings.handed_over(self.loaded, repository):
             from ...dispatch.adapters import hub as leasing       # which imports this package
             held = leasing.generations_held(self.state, self.loaded).get(reference)
             return held if held is not None and self.holder(reference) == self.name else context.NO_GENERATION
@@ -398,17 +386,6 @@ class Hub:
         if self.baseline is None:
             self.baseline = (*self.term(), store.next_seq(self.state))
         return self.baseline
-
-    def choose(self, daemon, reference, local_slots):
-        ref = daemon.known[reference].ref
-        engine = daemon.engine(ref.repository)
-        roles = self.roles_models(engine, ref, daemon)
-        # A workflow that takes no slot runs however many are taken.
-        slots = local_slots if daemon.takes_slot(reference) else max(local_slots, 1)
-        here = placement.Candidate(self.name, True, frozenset(daemon.served()), slots,
-                                   frozenset(model for models in roles.values() for model in models
-                                             if model.partition(":")[0] in engine.loaded.names("providers")))
-        return placement.choose(engine.loaded, self.name, ref, roles, [here])
 
     def runners(self):
         """The joined runners as candidates: online (C9), the repositories, the models (`provider:model` of a provider that is
@@ -435,7 +412,7 @@ class Hub:
                                              machine.slots_free, frozenset(models)))
         return found
 
-    def roles_models(self, engine, ref, daemon=None):
+    def roles_models(self, engine, ref, listed=None):
         """`{role: its models after the model rules}` of the roles the workflow of `ref` runs. A node whose setting names no
         role (`questions.answered_by = "owner"`) runs no agent. With a `daemon`, a role whose rules read a task fact is planned
         with the facts of the task (`task_keywords`), as the machine that runs it will choose; one whose run may be given
@@ -450,28 +427,26 @@ class Hub:
             if role not in engine.loaded.names("roles"):
                 continue
             each = []
-            for keyword in self.task_keywords(daemon, engine, ref, role):
+            for keyword in self.task_keywords(listed, engine, ref, role):
                 models = providers.plan(role, engine.loaded, engine.now(), self.state, **keyword).models
                 # A list with nothing at or above the floor stays whole: the machine that takes it records the wait for the settings.
                 each.append([model for model in models if providers.meets(engine.loaded, role, model)] or models)
             found[role] = each[0] if all(models == each[0] for models in each) else placement.EveryStep(each)
         return found
 
-    def task_keywords(self, daemon, engine, ref, role):
+    def task_keywords(self, listed, engine, ref, role):
         """The keywords of each choice placement makes for `role`: `{"task": TaskFacts}` when its rules read a task fact and the
-        daemon knows the task, one for each size the run may have, else one empty."""
+        cache holds the task (`listed`: `{reference: Task}`), one for each size the run may have, else one empty."""
         from .. import choice_facts, model_rules, plan_steps
-        if daemon is None or ref is None or not model_rules.reads_task(engine.loaded, role):
+        if listed is None or ref is None or not model_rules.reads_task(engine.loaded, role):
             return [{}]
         reference = ref.text()
-        known = daemon.known.get(reference)
-        task = getattr(getattr(known, "facts", None), "task", None)
-        listed = daemon.listed_tasks.get(reference)
-        labels = task.labels if task is not None else listed.labels if listed is not None else ()
+        task = listed.get(reference)
+        labels = task.labels if task is not None else ()
         entries = tuple(self.journal_entries(ref, reference))
         sizes = [""]
         if role == plan_steps.ROLE:
-            body = getattr(task if task is not None else listed, "body", "")
+            body = getattr(task, "body", "")
             sizes = [plan_steps.size_of_run(engine.loaded, ref.repository, labels, step) for step in self.possible_steps(body, entries)]
         return [{"task": choice_facts.TaskFacts(ref.repository, tuple(labels), entries, size)} for size in dict.fromkeys(sizes)]
 

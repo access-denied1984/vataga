@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from pytest_bdd import given, parsers, then, when
 
 from tests.dispatch.hub_world import HubWorld
+from tests.product.core_driver import QuietDoor
+from vataga.dispatch.adapters import serve
 from vataga.engine import api, daemon, holds
 from vataga.engine.fleet import routes
 from vataga.engine.journal import Journal
@@ -29,8 +31,11 @@ def _hub_and_runner(scene):
     scene.runner = daemon.Daemon(folder / "machine.toml", state=state, log=lambda text: None, clock=lambda: hub.now,
                                  connect=lambda loaded, repository: SimpleNamespace(loaded=loaded, repository=repository, state=state, workflow=None,
                                                                                     now=lambda: datetime.now(timezone.utc)))
+    scene.beta_core = serve.Core(folder / "machine.toml", state=state, connect=scene.runner.connect, log=lambda text: None, clock=lambda: hub.now,
+                                 checkout=SimpleNamespace(head=lambda: None), remote=lambda what, body: (200, {}))
     holds.hold(state, scene.runner.loaded, f"{PROVIDER}:sonnet", {"kind": "auth", "detail": "401"}, "h1", datetime.now(timezone.utc))
-    scene.alpha = daemon.Daemon(hub.machine, state=hub.state, log=lambda text: None, clock=lambda: hub.now)
+    scene.alpha = serve.Core(hub.machine, state=hub.state, log=lambda text: None, clock=lambda: hub.now, checkout=SimpleNamespace(head=lambda: None))
+    scene.alpha.door = QuietDoor(scene.alpha)
 
 
 @when('a task of "beta" waits for that provider')
@@ -38,14 +43,15 @@ def _task_waits(scene):
     beta, hub = scene.runner, scene.hub
     Journal("app", 1, beta.state).append({"waiting": "work", "waiting_for": "pool", "held_models": [f"{PROVIDER}:sonnet"],
                                           "reason": "held", "source": "engine"})
-    beta.watch_holds()
+    scene.beta_core.start()
+    scene.beta_core.watch_holds(hub.now)
     beta.fleet.publish(beta)
     hub.polled(machine="beta")
     body = {**beta.fleet.snapshot, "term": None, "runner_epoch": beta.fleet.epoch, "poll_seq": 1}
     headers = {":machine": "beta", ":machine_sha256": "synthetic-beta"}       # the token of the row `polled` made
     status, answer = routes.HUB_ROUTES[("POST", "/api/hub/poll")](hub.server, {}, headers, json.dumps(body).encode())
     assert status == 200, answer
-    scene.alpha.show_problems()
+    scene.alpha.show_problems(hub.now)
 
 
 @then("the page of the hub shows 1 row for that provider")

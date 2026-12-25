@@ -9,6 +9,7 @@ from vataga.engine.writes import context
 from vataga.engine.adapters.git import FETCHED
 from vataga.intake.adapters.account import Account
 from vataga.intake.adapters.cached import Cached
+from vataga.intake.application.budget import reserve_pause
 from vataga.intake.application.passes import apply_read, marked, plan_pass
 from vataga.intake.domain.budget import Budget, RateLimited, account_of
 from vataga.intake.domain.cache import Key
@@ -26,6 +27,7 @@ class Intake:
     failed: dict = dataclasses.field(default_factory=dict)      # Key -> when its read last failed: it is not read again before the poll interval
     retry_at: dict = dataclasses.field(default_factory=dict)    # repository -> when its last pass, ended by a busy source, may come again
     unread: list = dataclasses.field(default_factory=list)      # `(reference, key, error)`: a task waits for what could not be read; the core takes them
+    unanswered: list = dataclasses.field(default_factory=list)      # `(reference, error)`: a source did not answer a read the task waits for
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
@@ -41,6 +43,16 @@ class Intake:
         reserve = (lambda: loaded.value("daemon.rate_reserve", 0)) if source == "github" else (lambda: 0)
         return Account(self.store, name, budget=lambda: budget_of(loaded, source), rate_reserve=reserve, clock=self.clock,
                        metered=hasattr(getattr(engine, kind), "set_meter"), log=self.log)
+
+    def paused_reads(self, engine):
+        """`(account, Reserve)` while the reads of the repository's GitHub account are paused by `daemon.rate_reserve`, else None."""
+        for kind, source in self.sources(engine).items():
+            if source == "github":
+                name = self.account_name(engine, kind, source)
+                told = reserve_pause(self.store, name, engine.loaded.value("daemon.rate_reserve", 0), self.clock())
+                if told is not None:
+                    return name, told
+        return None
 
     @staticmethod
     def account_name(engine, kind: str, source: str) -> str:
@@ -153,6 +165,8 @@ class Intake:
                     self.failed[key] = now
                     self.log(f"intake: {key.text()}: the read failed: {error}")
                     from vataga.engine import run      # it imports modules that import this one
+                    if failed := run.service_error(error):
+                        self.unanswered += [(reference, failed) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
                     if run.counts_unread(error):       # the core tells the tasks that wait for it
                         self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
                     continue

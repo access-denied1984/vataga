@@ -149,19 +149,29 @@ def _since(entry):
         return None
 
 
+def _held(using):
+    """The `using` entries whose process is there."""
+    return {handle: entry for handle, entry in using.items()
+            if isinstance(entry, dict) and isinstance(entry.get("pid"), int) and _alive(entry["pid"])}
+
+
+def _not_gone(starting):
+    """The `starting` entries but those of a process that is gone; an entry without a pid names no process and stays."""
+    return {handle: entry for handle, entry in starting.items()
+            if "pid" not in entry or (isinstance(entry["pid"], int) and _alive(entry["pid"]))}
+
+
 def _pruned(found, loaded, provider, now_):
-    if loaded is not None:
-        limit = timedelta(seconds=loaded.provider_value(provider, "start_timeout"))
-        found["starting"] = {handle: entry for handle, entry in found["starting"].items()
-                             if (since := _since(entry)) is not None and now_ - since <= limit}
-    found["using"] = {handle: entry for handle, entry in found["using"].items()
-                      if isinstance(entry, dict) and isinstance(entry.get("pid"), int) and _alive(entry["pid"])}
+    limit = timedelta(seconds=loaded.provider_value(provider, "start_timeout")) if loaded is not None else None
+    found["starting"] = {handle: entry for handle, entry in _not_gone(found["starting"]).items()
+                         if "pid" in entry or limit is None or ((since := _since(entry)) is not None and now_ - since <= limit)}
+    found["using"] = _held(found["using"])
     return found
 
 
 def update(state, provider, fn: Callable[[dict], dict], loaded=None, now_=None) -> dict:
     """`fn` of the state file's content under `locked`, written atomically and returned. Before `fn`, `starting` entries older than
-    `start_timeout` (given `loaded`) and `using` entries whose pid is gone are dropped."""
+    `start_timeout` (given `loaded`) and entries whose pid is gone are dropped."""
     now_ = now_ or datetime.now(timezone.utc)
     with locked(state, provider):
         found = fn(_pruned(read(state, provider), loaded, provider, now_))
@@ -189,20 +199,57 @@ def managed(loaded, provider) -> bool:
     return loaded.value(f"providers.{provider}.kind") == "local" and of(loaded, provider).name != "external"
 
 
+def taken(found, running: int, starting_of=None) -> int:
+    """The slots in use: `running` role runs, the places in `starting` (but `starting_of`'s) and the chats in `using`."""
+    return running + len([handle for handle in _not_gone(found["starting"]) if handle != starting_of]) + len(_held(found["using"]))
+
+
 def reserve(loaded, state, provider, handle, running: int) -> bool:
     """Take a place for `handle` in `starting` of the provider's state file, under `locked`; False (nothing written) when
-    `running` + the places taken already reach `slots`. Called under `model_choice.locked`, with `running` counted there."""
-    slots, taken = loaded.provider_value(provider, "slots"), []
+    the slots in use (`taken`) already reach `slots`. Called under `model_choice.locked`, with `running` counted there."""
+    slots, reserved = loaded.provider_value(provider, "slots"), []
 
     def add(found):
-        if running + len(found["starting"]) >= slots:
+        if taken(found, running) >= slots:
             return found
         found["starting"][handle] = {"since": datetime.now(timezone.utc).isoformat()}
-        taken.append(handle)
+        reserved.append(handle)
         return found
 
     update(state, provider, add, loaded)
-    return bool(taken)
+    return bool(reserved)
+
+
+def starting(loaded, state, provider, handle) -> None:
+    """Note that `handle` waits for the model, whatever the slots: a chat turn held while this process lives."""
+
+    def add(found):
+        found["starting"][handle] = {"since": datetime.now(timezone.utc).isoformat(), "pid": os.getpid()}
+        return found
+
+    update(state, provider, add, loaded)
+
+
+def using(state, provider, handle, pid) -> None:
+    """`handle`'s place in `starting` becomes a `using` entry: a chat turn that runs as long as the process `pid` does."""
+
+    def move(found):
+        found["starting"].pop(handle, None)
+        found["using"][handle] = {"since": datetime.now(timezone.utc).isoformat(), "pid": pid}
+        return found
+
+    update(state, provider, move)
+
+
+def release_chat(state, provider, handle) -> None:
+    """Drop what a chat turn holds of the provider: its entry in `starting` or in `using`."""
+
+    def drop(found):
+        found["starting"].pop(handle, None)
+        found["using"].pop(handle, None)
+        return found
+
+    update(state, provider, drop)
 
 
 def release_slot(state, provider, handle) -> None:
@@ -218,7 +265,7 @@ def release_slot(state, provider, handle) -> None:
 def quiet(state, provider, running: int) -> bool:
     """Whether the unit is ready and nothing uses it: no run (`running`), no place taken in `starting`, no chat in `using`."""
     found = read(state, provider)
-    return found["state"] == "ready" and not found["starting"] and not found["using"] and running == 0
+    return found["state"] == "ready" and not _not_gone(found["starting"]) and not _held(found["using"]) and running == 0
 
 
 def idle(loaded, state, provider, now_, running: int) -> bool:
@@ -242,8 +289,8 @@ def unload_if(loaded, state, provider, rule: Callable[[], bool]) -> bool:
         return True
 
 
-def used(state, provider, now_=None) -> None:
-    """Note a run's result on the provider: `last_use` is now."""
+def touch(state, provider, now_=None) -> None:
+    """Note the end of a run or a chat on the provider: `last_use` is now."""
     stamp = (now_ or datetime.now(timezone.utc)).isoformat()
     update(state, provider, lambda found: {**found, "last_use": stamp})
 
@@ -280,6 +327,29 @@ def stop_idle(loaded, state, provider, running: Callable[[], int], log=print) ->
             log(f"engine: {provider}: unloaded at the stop")
     except RuntimeError as error:
         log(f"engine: {provider}: not unloaded at the stop: {error}")
+
+
+def tend_all(loaded, state, now: float, running: Callable[[str], int], log=print) -> None:
+    """`tend` of every provider whose model server the engine keeps, as this process; `now` is in seconds, `running(provider)` counts its runs."""
+    pid = os.getpid()
+    started = system._started(pid)
+    for provider in loaded.names("providers"):
+        try:
+            if managed(loaded, provider):
+                tend(loaded, state, provider, datetime.fromtimestamp(now, timezone.utc), pid, started,
+                     lambda provider=provider: running(provider), log)
+        except OSError as error:
+            log(f"engine: {provider}: the model is not tended: {error}")
+
+
+def stop_idle_all(loaded, state, running: Callable[[str], int], log=print) -> None:
+    """`stop_idle` of every provider whose model server the engine keeps."""
+    for provider in loaded.names("providers"):
+        try:
+            if managed(loaded, provider):
+                stop_idle(loaded, state, provider, lambda provider=provider: running(provider), log)
+        except OSError as error:
+            log(f"engine: {provider}: the model is not unloaded: {error}")
 
 
 RUNTIMES: dict = _registry()     # last: the runtimes import `read` and `update` from here

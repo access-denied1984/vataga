@@ -33,14 +33,14 @@ def test_an_interpreter_given_in_settings_is_used_as_given(tmp_path):
 def test_the_unit_runs_the_stable_interpreter_and_sets_pythonpath(tmp_path):
     venv = fake_python(tmp_path / "tool" / "venv" / "bin", venv=True)
     stable = fake_python(tmp_path / "usr" / "bin")
-    text = daemon.unit_text(Path("/home/x/machine.toml"), path=f"{venv.parent}{os.pathsep}{stable.parent}", clone=Path("/home/x/sp"))
+    text = daemon.core_unit_text(Path("/home/x/machine.toml"), path=f"{venv.parent}{os.pathsep}{stable.parent}", clone=Path("/home/x/sp"))
     assert f"ExecStart={stable} -m vataga" in text and str(venv) not in text.split("ExecStart=")[1]
     assert "Environment=PYTHONPATH=/home/x/sp\n" in text
 
 
 def test_the_unit_uses_the_interpreter_named_in_settings(tmp_path):
     venv = fake_python(tmp_path / "tool" / "venv" / "bin", venv=True)
-    text = daemon.unit_text(Path("/m.toml"), python=str(venv), path="/usr/bin", clone=Path("/c"))
+    text = daemon.core_unit_text(Path("/m.toml"), python=str(venv), path="/usr/bin", clone=Path("/c"))
     assert f"ExecStart={venv} -m vataga" in text
 
 
@@ -88,7 +88,7 @@ def test_the_unit_pythonpath_is_the_source_clone_not_the_running_version(tmp_pat
     root.mkdir()
     (root / "layout.json").write_text(json.dumps({"source": "/home/x/sp", "command": "vataga", "bin_dir": "/b"}))
     monkeypatch.setattr(versions, "default_root", lambda: root)
-    text = daemon.unit_text(Path("/m.toml"), python="/usr/bin/python3", path="/usr/bin")
+    text = daemon.core_unit_text(Path("/m.toml"), python="/usr/bin/python3", path="/usr/bin")
     assert "Environment=PYTHONPATH=/home/x/sp\n" in text
 
 

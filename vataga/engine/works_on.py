@@ -49,6 +49,7 @@ class QueueRead(NamedTuple):
     """The queue as the daemon read it this poll: the tree kept for the repository and the entries of that read (an epic row typed as an epic)."""
     tree: object
     entries: list
+    members: dict | None = None     # the id of an epic -> the rows of its members, where the reader hands them over (the core's)
 
 
 class Found(list):

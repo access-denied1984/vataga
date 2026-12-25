@@ -385,8 +385,7 @@ def managed_verdict(loaded, provider, now_, context):
         return False, reason or (attempt or {}).get("reason") or "the server failed", None, state
     if context.slots:
         slots = loaded.provider_value(provider, "slots")
-        taken = len([handle for handle in found["starting"] if handle != context.starting_of])
-        if model_use.running(root, provider) + taken >= slots:
+        if runtimes.taken(found, model_use.running(root, provider), context.starting_of) >= slots:
             return False, f"all {slots} slots in use", None, state
     return True, state, None, state
 

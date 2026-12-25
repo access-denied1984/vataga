@@ -8,9 +8,11 @@ from vataga.dispatch.domain.lease import Executor, Generation, Lease, Lost, Read
 
 
 def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank=None,
-               may: Callable[[str, set[str]], bool] | None = None) -> list[Lease]:
+               may: Callable[[str, set[str]], bool] | None = None, total: int | None = None,
+               takes_slot: Callable[[str], bool] | None = None) -> list[Lease]:
     """The ready tasks due by `now`, the earliest first (or in the order `rank` gives the due ones), that the executor may hold: at most
-    `free[repository]` of each repository. A task another executor holds, or took in the meantime, is left. A hub whose store was made
+    `free[repository]` of each repository, and `total` of them together. A task for which `takes_slot` says no is taken whatever is free, of the
+    repositories `free` names. A task another executor holds, or took in the meantime, is left. A hub whose store was made
     again grants nothing until `grants_after` (decision 4): every runner that holds a lease renews it first. A task `may(reference,
     taken)` refuses, `taken` the leases this call has granted, stays ready."""
     taken: list[Lease] = []
@@ -18,16 +20,22 @@ def take_ready(store, executor: Executor, free: dict[str, int], now: float, rank
     if now < float(store.meta("grants_after") or 0):
         return taken
     for item in (rank or list)(store.ready(now)):
-        if left.get(item.repository, 0) <= 0 or may is not None and not may(item.reference, {lease.reference for lease in taken}):
+        if item.repository not in left:
+            continue
+        slot = takes_slot is None or takes_slot(item.reference)
+        if slot and (left[item.repository] <= 0 or total is not None and total <= 0) \
+                or may is not None and not may(item.reference, {lease.reference for lease in taken}):
             continue
         with store.transaction() as tx:
             held = tx.lease(item.reference)
-            got = take(item.reference, held, executor, now, store.ttl, store.generation(item.reference))
+            got = take(item.reference, held, executor, now, store.ttl, store.generation(item.reference), again=item.reason == "step ended")
             if not isinstance(got, Taken) or not tx.drop_ready(item.reference):
                 continue
             tx.put_lease(got.lease)
         taken.append(got.lease)
-        left[item.repository] -= 1
+        if slot:
+            left[item.repository] -= 1
+            total = None if total is None else total - 1
     return taken
 
 

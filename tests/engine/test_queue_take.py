@@ -1,5 +1,6 @@
 """`queue.take`: which cards make the queue: every card in the queue status, or only those `queue.order` names."""
 from vataga import shipped
+from vataga.dispatch.adapters import facts as core_facts
 import importlib.util
 import json
 import sys
@@ -10,6 +11,7 @@ import pytest
 from vataga.engine import api, daemon, epics, events, settings, store
 from vataga.engine.refs import Ref
 from vataga.ports.tracker import TrackerError
+from tests.engine.test_daemon import settle
 
 
 def load(name, file):
@@ -51,7 +53,7 @@ def machine(tmp_path, monkeypatch):
 
 def tick(machine, found, seconds=1000):
     machine.time += seconds
-    found.tick()
+    settle(found)
 
 
 def queue_of(found):
@@ -76,7 +78,7 @@ def test_status_mode_takes_every_ready_card(machine):
     for number in (1, 2):
         machine.tracker.add(number)
     machine.tracker.add(3, status="backlog")
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [2, 1]
     body = queue_of(found)
@@ -87,10 +89,10 @@ def test_order_mode_takes_only_named(machine):
     machine.set(queue_toml("order", ["demo#3", "demo#1"]))
     for number in (1, 2, 3):
         machine.tracker.add(number)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [3, 1]
-    assert "demo#2" not in found.known
+    assert "demo#2" not in {reference for reference, *_ in found.core.store.refs()}
 
 
 def test_order_mode_epic_expands_to_open_tasks_in_dependency_order(machine):
@@ -101,17 +103,20 @@ def test_order_mode_epic_expands_to_open_tasks_in_dependency_order(machine):
     machine.tracker.add(4, status="backlog", state="closed")
     machine.tracker.members[10] = [1, 2, 3, 4]
     machine.tracker.blocks[1] = [3]
-    found = machine.daemon()
-    found.tick()
-    assert found.order() == ["demo#2", "demo#3", "demo#1"]
-    assert machine.calls == [2, 3]                      # 1 waits for its blocker
+    started = dfakes.waits_for_blockers(machine)
+    found = machine.core(cached=True)
+    for _ in range(3):                                  # the pass, the facts a step waits for, the step with them
+        settle(found)
+        machine.time += 6
+    assert queue_of(found)["order"] == ["demo#2", "demo#3", "demo#1"]
+    assert started == [2, 3]                            # 1 waits for its blocker
 
 
 def test_order_mode_named_task_without_ready_label_taken(machine):
     machine.set(queue_toml("order", ["demo#1", "demo#2"]))
     machine.tracker.add(1, status="backlog")
     machine.tracker.add(2, status=None)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1, 2]
 
@@ -120,7 +125,7 @@ def test_order_mode_unnamed_ready_card_not_started_and_listed(machine):
     machine.set(queue_toml("order", ["demo#1"]))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     tick(machine, found)
     assert machine.calls == [1]
@@ -138,7 +143,7 @@ def test_repository_value_wins(machine):
     machine.engine_file.write_text(machine.engine_file.read_text().replace('engine = "new"\n', 'engine = "new"\nqueue_take = "order"\n'))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1]
     assert queue_of(found)["take"] == {"demo": "order"}
@@ -148,11 +153,11 @@ def test_change_does_not_touch_running_run(machine):
     machine.set(queue_toml(parallel=1))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     assert machine.calls == [1]
     machine.set(queue_toml("order", ["demo#9"], parallel=1))
-    found.tick()
+    settle(found)
     machine.finish(1)
     tick(machine, found)
     tick(machine, found)
@@ -166,10 +171,10 @@ def test_a_change_applies_to_the_next_pick_with_no_wait_for_the_poll(machine):
     machine.tracker.add(1)
     machine.tracker.add(2)
     machine.tracker.add(3, status="backlog")
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.set(queue_toml("order", ["demo#3"]))
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 3]
 
 
@@ -177,18 +182,29 @@ def test_back_to_status_a_named_card_without_the_label_is_not_started(machine):
     machine.set(queue_toml("order", ["demo#1", "demo#2"], parallel=1))
     machine.tracker.add(1, status="backlog")
     machine.tracker.add(2, status="backlog")
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.set(queue_toml("status", parallel=9))
     tick(machine, found)
     assert machine.calls == [1]
 
 
+def test_a_task_still_queued_after_a_settings_change_starts_when_a_slot_frees(machine):
+    machine.set(queue_toml("status", parallel=1))
+    machine.tracker.add(1)
+    machine.tracker.add(2)
+    found = machine.core()
+    found.tick()                                    # task 1 takes the slot, task 2 waits for it
+    machine.set(queue_toml("status", parallel=2))
+    tick(machine, found)
+    assert machine.calls[:1] == [1] and 2 in machine.calls
+
+
 def test_nothing_unnamed_starts_while_the_queue_cannot_be_read_after_a_change(machine):
     machine.set(queue_toml(parallel=1))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     machine.tracker.down = True
     machine.set(queue_toml("order", ["demo#9"]))
@@ -203,21 +219,21 @@ def test_api_queue_shows_unresolved_names(machine):
     machine.tracker.add(4)
     machine.tracker.add(40, state="closed")
     machine.tracker.members[4] = [40]
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert queue_of(found)["unresolved"] == [{"ref": "demo#2", "reason": "closed"}, {"ref": "demo#3", "reason": "unknown"},
                                               {"ref": "demo#4", "reason": "no open task"}, {"ref": "nowhere#5", "reason": "unknown"}]
     lines = daemon.render_queue(found.loaded, [], queue_of(found))
     assert any("demo#3" in line and "unknown" in line for line in lines)
-    kept = store.load(machine.state).queues["demo"]     # a CLI without a daemon shows the same
+    kept = core_facts.stored(machine.state).queues["demo"]     # a CLI without a daemon shows the same
     assert ("demo#2", "closed") in kept.unresolved
 
 
 def test_a_tracker_failure_is_no_unknown_name(machine):
     machine.set(queue_toml("order", ["demo#1"]))
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     machine.tracker.down = True
     tick(machine, found)
     assert queue_of(found)["unresolved"] == []
@@ -249,7 +265,7 @@ def test_an_epic_named_by_its_workflows_reference_takes_its_tasks(machine):
     for number in (10, 1, 2):
         machine.tracker.add(number, status="backlog")
     machine.tracker.members[10] = [1, 2]
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     assert machine.calls == [1, 2]
     assert queue_of(found)["unresolved"] == []
@@ -289,8 +305,8 @@ def ordered(machine, take, order):
     machine.tracker.add(7)
     machine.tracker.add(8, state="closed")
     machine.tracker.members[10] = [1, 2]
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     return found
 
 
@@ -344,8 +360,8 @@ def test_a_task_moved_above_the_epic_it_is_named_beside_goes_first(machine):
     for number in (10, 1, 2):
         machine.tracker.add(number, status="backlog")
     machine.tracker.members[10] = [1, 2]
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     assert machine.calls == []
-    assert found.order() == ["demo#2", "demo#1"]
+    assert queue_of(found)["order"] == ["demo#2", "demo#1"]
     assert queue_of(found)["order"] == ["demo#2", "demo#1"]

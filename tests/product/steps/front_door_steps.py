@@ -14,9 +14,9 @@ from vataga.engine import api, application, daemon, inbox
 from vataga.engine.decisions import Step
 from vataga.engine.run import Outcome
 from vataga.engine.writes import ledger, scopes
+from vataga.dispatch.adapters import jobs
 from tests.product.steps.core_steps import drive_core, idle
-from tests.product.steps.gone_steps import alive
-from tests.product.steps.lost_steps import context, entries, stop_in_world
+from tests.product.steps.lost_steps import alive, context, entries, stop_in_world
 from tests.product.steps.update_steps import drive, recorded, worker_runs
 from tests.product.update_world import UpdateWorld
 
@@ -40,7 +40,7 @@ def turn_until(world, predicate, what, timeout=10):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         world.advance(2)
-        (world.tick if world.running.exit_code is None else world.core.tick)()
+        (world.tick if world.exit_code is None else world.core.tick)()
         if predicate():
             return
         time.sleep(0.005)
@@ -85,7 +85,7 @@ def _store_holds_event(scene, kind):
 
 @then("no wake file of task 1 is left")
 def _no_wake_file(scene):
-    assert daemon.wakes(scene.update.state) == []
+    assert list((daemon.folder(scene.update.state) / "wake").glob("*")) == []
 
 
 @then("the core steps task 1 with the answer")
@@ -179,7 +179,7 @@ def _step_in_flight(scene):
 def _daemon_updates(scene):
     world = scene.update
     world.move_code()
-    world.wait_until(lambda: world.running.exit_code is not None, what="the daemon to update the checkout")
+    world.wait_until(lambda: world.exit_code is not None, what="the daemon to update the checkout")
     scene.steps_before = len(world.core_steps("alpha"))
 
 
@@ -206,7 +206,7 @@ def _core_exits(scene):
 
 @given("tasks 1 and 2 of the repository alpha are begun and wait")
 def _begun_and_wait(scene):
-    world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), fake=idle, safety_interval=100)
+    world = scene.update = UpdateWorld(scene.tmp, repositories=("alpha",), pulled=(), fake=idle, safety_interval=100)
     for number in (1, 2):
         journal = inbox.Journal("alpha", str(number), world.state)
         journal.append({"step": "merge base", "result": "ok", "workflow": "task"})
@@ -233,8 +233,8 @@ def _both_ready(scene):
 
 @given("the worker of task 1 of the repository alpha has finished and its result is not recorded yet")
 def _finished_unrecorded(scene):
-    world = pulled_world(scene, repositories=("alpha", "beta"), pulled=("alpha",))
-    drive(world, lambda: worker_runs(world, "alpha", 1) and world.daemon.known, "the worker to run and the daemon to know a task")
+    world = pulled_world(scene)
+    drive(world, lambda: worker_runs(world, "alpha", 1) and not world.in_flight("alpha#1"), "the worker to run, its step settled")
     scene.handle, scene.scrubbed = world.worker("alpha", 1), []
     world.agent.pending_scrubs = lambda: [scene.handle]
     world.agent.scrub = lambda handle, data: scene.scrubbed.append(handle) or True
@@ -242,10 +242,11 @@ def _finished_unrecorded(scene):
 
 
 @when("the leftovers of runs are scrubbed")
-def _daemon_scrubs(scene):
-    world = scene.update
-    world.daemon.leftovers_done = False
-    world.daemon.scrub_leftovers()
+def _core_scrubs(scene):
+    core = scene.update.core
+    core.leftovers_done = False
+    jobs.scrub_leftovers(core)
+    assert core.leftovers_done, "the core did not scrub"
 
 
 @then("the run of the worker of task 1 is kept")

@@ -217,21 +217,6 @@ def test_a_refused_pin_is_asked_again_when_another_question_replaced_it(tmp_path
     assert [a["asked"] for a in inbox.open_asks(j.read())] == [run.PIN_REFUSED]
 
 
-def test_the_daemon_wakes_when_a_live_fact_a_condition_names_changes(tmp_path, monkeypatch):
-    named = SchemeFlow(scheme(), None, False)
-    plain = SchemeFlow(parse("task", {"start": "owner", "nodes": {"owner": {"kind": "ask", "options": ["yes"]}}}), None, False)
-    assert plain.wakes(facts(members_open=(), members_in=(1,))) == plain.wakes(facts(members_open=(2,), members_in=(1,))) == ()
-    for flow, expected in ((named, True), (plain, False)):
-        engine = SimpleNamespace(workflow=flow, repository=REPOSITORY, state=tmp_path)
-        seen = iter([facts(members_open=(), members_in=(1,)), facts(members_open=(2,), members_in=(1,))])
-        known = SimpleNamespace(ref=TASK, fingerprint=None)
-        poll = SimpleNamespace(journal=lambda e, r: SimpleNamespace(read=lambda: []), clock=lambda: 0, pr_of=lambda *a: None)
-        monkeypatch.setattr(run, "read", lambda e, r, entries=None: next(seen))
-        monkeypatch.setattr(run, "works_on_of", lambda e, r: SimpleNamespace(fingerprint=lambda f: ()))
-        daemon.Daemon.changed(poll, engine, known)
-        assert daemon.Daemon.changed(poll, engine, known) is expected
-
-
 def test_fingerprint_changes_when_changed_paths_change():
     flow = SchemeFlow(scheme(nodes={**TABLE["nodes"], "hold": {"kind": "wait", "until": "touched('a/**')", "next": "tell"}}), None, False)
     assert flow.wakes(facts(changed_paths=("b",))) != flow.wakes(facts(changed_paths=("b", "a/new")))

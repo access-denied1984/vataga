@@ -1,5 +1,6 @@
 """A role step that fails or ends before its start is journalled: the failure is still counted against its node, and a
 result recorded then still says its `role`, `via` and `answers`."""
+from types import SimpleNamespace
 import pytest
 
 from vataga.engine import daemon, inbox, run
@@ -28,12 +29,12 @@ def raised(engine):
     return found.value
 
 
-def watching(machine, engine):
-    found = machine.daemon()
-    found.engine = lambda repository: engine
-    engine.commit = found.started_at or ""      # as the daemon sets it on an engine it builds: the failures carry this commit
-    found.known[REF.text()] = daemon.Known(REF)
-    return found
+def failed(machine, engine, error):
+    """The core's duty for a step that raised."""
+    found = machine.core()
+    engine.commit = found.core.started_at or ""      # as the core sets it on an engine it builds: the failures carry this commit
+    found.core.state = engine.state      # one state folder, as on a machine
+    found.core.failed(SimpleNamespace(ref=REF, engine=engine, lease=SimpleNamespace(reference=REF.text())), error, machine.time)
 
 
 @pytest.mark.parametrize("preparation", ["workspace", "snapshot_of"])
@@ -42,11 +43,10 @@ def test_a_role_whose_preparation_keeps_raising_is_counted_and_waits_for_repair(
     (tmp_path / "probe").mkdir()
     world, agent, engine = probe(tmp_path / "probe")
     monkeypatch.setattr(run, preparation, broken(preparation))
-    found = watching(machine, engine)
     for _ in range(3):
-        found.failed(REF.text(), raised(engine))
+        failed(machine, engine, raised(engine))
     assert run.step(engine, REF).decision == Wait("wait for repair")     # the scheme's interrupt reads the count
-    assert inbox.open_ask(journal(engine)) is None                      # so the daemon asks no `gave up`
+    assert inbox.open_ask(journal(engine)) is None                      # so the core asks no `gave up`
     assert [e["error"] for e in journal(engine) if "error" in e] == ["worker"] * 3
     assert not of(engine, "worker")[0] and not agent.started
 
@@ -56,7 +56,7 @@ def test_the_failure_is_not_blamed_on_another_nodes_unfinished_start(machine, tm
     monkeypatch.setattr(run, "workspace", broken("workspace"))
     error = raised(engine)
     run.Journal(engine.repository, REF.name(), engine.state).append({"started": "reviewer", "token": "other", "source": "engine"})
-    watching(machine, engine).failed(REF.text(), error)
+    failed(machine, engine, error)
     assert [(e["error"], e.get("token")) for e in journal(engine) if "error" in e] == [("worker", None)]
 
 

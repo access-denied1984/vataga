@@ -9,6 +9,7 @@ from tests.product.steps.finding_steps import say
 from tests.product.steps.rules_steps import plan_of, world_of
 from tests.product.steps.workflow_steps import settings_of
 from tests.product.world import REPOSITORY
+from vataga.dispatch.application.ready import record_event
 from vataga.engine import api_json, application, daemon, findings, inbox, notify
 from vataga.engine.journal import NOTICES, Journal
 
@@ -67,14 +68,14 @@ def _guard_open(scene):
 @when("the daemon checks that nothing has started")
 def _check_idle(scene):
     ctx = world_of(scene)
-    idle, value = ctx.daemon, ctx.daemon.value      # a slot is free and a task could start, but none has started for long
-    idle.value = lambda key: 60 if key == "daemon.idle_notice" else value(key)
-    idle.may_start = lambda repository: True
-    idle.free_for = lambda repository: 1
-    idle.could_start = lambda repository, engine: True
-    idle.moved_to = idle.update_asked = idle.paused_until = None
-    idle.started[REPOSITORY] = 0.0
-    idle.watch_idle(1000.0)
+    core = ctx.daemon.core      # a slot is free and a task could start, but none has started for long
+    value = core.value
+    core.value = lambda key: 60 if key == "daemon.idle_notice" else value(key)
+    core.may_start = lambda repository: True
+    core.free_for = lambda repository: 1
+    core.started[REPOSITORY] = 0.0
+    record_event(core.store, "retry", REPOSITORY, f"{REPOSITORY}#1", {}, 0.0)
+    core.watch_idle(REPOSITORY, 1000.0)
 
 
 class Phone:
@@ -165,8 +166,6 @@ def _idle_still_open(scene):
 @then("task 1 was not stepped")
 def _not_stepped(scene):
     ctx = world_of(scene)
-    for step in list(ctx.daemon.busy.values()):      # a step the tick started runs in the pool: its effect is there once it returns
-        step.result(timeout=5)
     assert ctx.engine.agent.runs("worker", 1) == 0
     assert not [entry for entry in Journal(REPOSITORY, 1, ctx.folder / "state").read() if "step" in entry or "started" in entry]
 

@@ -1,5 +1,6 @@
 """The machine is checked before a repository takes a task (limits read, tracker token works, disk has room, the checks can run);
 a failed check takes nothing for the repository and gives the owner one notice per cause, closed when the cause clears."""
+from vataga.dispatch.adapters.serve import Core
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ from vataga.engine import inbox, machine_check, providers, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import QueueEntry
 from tests.engine.test_daemon import REPOSITORY, machine  # noqa: F401  the fixture
+from tests.engine.test_daemon import settle
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 GOOD = Windows(Window(10, None), Window(10, None))
@@ -104,29 +106,32 @@ def test_causes_with_no_state_look_at_the_default_state_folder(tmp_path, monkeyp
     assert "disk:state" in keys(found) and str(tmp_path / "xdg" / "vataga") in seen
 
 
-def test_the_daemon_checks_the_machine_with_no_state_and_logs_no_failure(tmp_path, monkeypatch):
-    from vataga.engine.daemon import Daemon
+def core_of(tmp_path, state, logged, causes):
+    """A core with one repository `r`, as far as `check_machines` reads it."""
+    engine = SimpleNamespace(loaded=load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), state=state)
+    return SimpleNamespace(state=state, pulled={"r"}, engine=lambda repository: engine, next_check={}, pass_interval=lambda repository: 60,
+                           token_causes={}, machine_causes={}, log=logged.append, check_machine_with=causes, tell_machine=lambda *args: None)
+
+
+def test_the_core_checks_the_machine_with_no_state_and_logs_no_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(machine_check, "causes", REAL_CAUSES)
     monkeypatch.setattr(machine_check.os, "statvfs", lambda path: SimpleNamespace(f_files=0, f_favail=0, f_bavail=1, f_frsize=4096))
     logged = []
-    me = SimpleNamespace(state=None, machine_causes={}, now=lambda: NOW, log=logged.append,
-                         check_machine_with=lambda *args: machine_check.causes(*args))
-    Daemon.check_machine(me, "r", SimpleNamespace(loaded=load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), state=None))
+    me = core_of(tmp_path, None, logged, lambda *args: machine_check.causes(*args))
+    Core.check_machines(me, NOW.timestamp())
     assert logged == [] and "disk:state" in keys(me.machine_causes["r"])
 
 
-def test_the_daemons_own_clock_checks_a_machine_with_an_earlier_reading(tmp_path, monkeypatch):
+def test_the_cores_own_clock_checks_a_machine_with_an_earlier_reading(tmp_path, monkeypatch):
     """The default clock is local with no zone; the recorded readings have one."""
-    from vataga.engine.daemon import Daemon
     monkeypatch.setattr(machine_check.os, "statvfs", lambda path: SimpleNamespace(f_files=0, f_favail=0, f_bavail=1, f_frsize=4096))
     monkeypatch.setitem(providers.READERS, "claude", lambda *a, **k: GOOD)
     monkeypatch.setitem(providers.READERS, "codex", lambda *a, **k: GOOD)
     providers.record_reading(tmp_path, "claude", GOOD, datetime.now(timezone.utc) - timedelta(days=1))
     logged = []
-    me = SimpleNamespace(state=tmp_path, machine_causes={}, now=Daemon.__init__.__kwdefaults__["now"], log=logged.append,
-                         check_machine_with=REAL_CAUSES)
-    Daemon.check_machine(me, "r", SimpleNamespace(loaded=load(tmp_path, "[daemon]\ndisk_min_mib = 512\n"), state=None))
+    me = core_of(tmp_path, tmp_path, logged, REAL_CAUSES)
+    Core.check_machines(me, datetime.now(timezone.utc).timestamp())
     assert logged == [] and "disk:state" in keys(me.machine_causes["r"])
     assert [datetime.fromisoformat(line["at"]).utcoffset() for line in providers.readings(tmp_path) if line["provider"] == "claude"] == [timedelta(0)] * 2
 
@@ -223,28 +228,28 @@ def notices(machine):
 def test_a_failed_check_takes_nothing_posts_one_notice_and_goes_on_when_it_clears(machine):
     causes = [machine_check.Cause("disk:tmp", "/tmp has 3 inodes left")]
     machine.tracker.add(1)
-    found = machine.daemon(machine_check=lambda *args: list(causes))
-    found.tick()
-    found.tick()
+    found = machine.core(machine_check=lambda *args: list(causes))
+    settle(found)
+    settle(found)
     assert machine.calls == []
     [one] = notices(machine)
-    assert one["token"] == "machine:disk:tmp" and "3 inodes" in one["asked"] and one["source"] == "daemon"
+    assert one["token"] == "machine:disk:tmp" and "3 inodes" in one["asked"] and one["source"] == "core"
     machine.time += 61
-    found.tick()
+    settle(found)
     assert len(notices(machine)) == 1                   # the cause stands: still the one notice
     causes.clear()
     machine.time += 61
-    found.tick()
+    settle(found)
     assert machine.calls == [1] and notices(machine) == []
 
 
 def test_two_causes_have_a_notice_each_and_a_restarted_daemon_does_not_repeat_them(machine):
     causes = [machine_check.Cause("disk:tmp", "tmp full"), machine_check.Cause("limits:claude", "limits unreadable")]
     machine.tracker.add(1)
-    machine.daemon(machine_check=lambda *args: causes).tick()
+    settle(machine.core(machine_check=lambda *args: causes))
     assert sorted(e["token"] for e in notices(machine)) == ["machine:disk:tmp", "machine:limits:claude"]
     machine.time += 61
-    machine.daemon(machine_check=lambda *args: causes).tick()
+    settle(machine.core(machine_check=lambda *args: causes))
     assert len(notices(machine)) == 2 and machine.calls == []
 
 
@@ -259,12 +264,12 @@ def test_a_refused_login_in_the_poll_takes_nothing_and_clears_when_the_poll_work
         return real()
     machine.tracker.queue_candidates = candidates
     machine.tracker.queue = lambda: [QueueEntry('task', task=t) for t in candidates()]
-    found = machine.daemon(machine_check=lambda *args: [])
-    found.tick()
+    found = machine.core(machine_check=lambda *args: [])
+    settle(found)
     assert machine.calls == [] and [e["token"] for e in notices(machine)] == ["machine:tracker"]
     failing[0] = False
     machine.time += 61
-    found.tick()
+    settle(found)
     assert machine.calls == [1] and notices(machine) == []
 
 

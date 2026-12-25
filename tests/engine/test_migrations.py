@@ -13,6 +13,7 @@ from pathlib import Path
 
 from vataga.engine.decisions import Ask
 from tests.engine import test_qa_prompt as prompt
+from tests.engine.test_daemon import settle
 
 SPLIT_PATH = (Path(__file__).parents[1] / "fixtures" / "split_path.toml").read_text(encoding="utf-8")
 PARTS = [{"title": "Parse the file", "body": "Read it.", "result": "a file gives records"},
@@ -210,9 +211,7 @@ def two_old_tasks(tmp_path, monkeypatch):
         machine.tracker.add(number)
         machine.journal(number).append(pinned)
     logged = []
-    found = machine.daemon()
-    found.log = logged.append
-    return machine, found, logged
+    return machine, lambda: machine.core(log=logged.append), logged
 
 
 def role_of_pin(journal):
@@ -220,16 +219,16 @@ def role_of_pin(journal):
 
 
 def test_the_daemon_holds_only_the_task_whose_journal_is_not_migrated(tmp_path, monkeypatch):
-    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    machine, start, logged = two_old_tasks(tmp_path, monkeypatch)
     with inbox.step_lock(machine.journal(1), 0):
-        found.tick()
-        found.tick()
+        found = start()
+        settle(found, 2)        # each turn waits `answer_wait` for the held journal
         assert machine.calls == [2]
         assert role_of_pin(machine.journal(1)) == "architect" and role_of_pin(machine.journal(2)) == "splitter"
-        assert [line for line in logged if "not migrated" in line] == [f"engine: {REPOSITORY}#1: the journal is not migrated: busy"]
+        assert [line for line in logged if "not migrated" in line] == [f"core: {REPOSITORY}#1: the journal is not migrated: busy"]
 
     with inbox.step_lock(machine.journal(2), 0):       # a migrated journal is not taken again: its step may hold it
-        found.tick()
+        settle(found, 2)
 
     assert machine.calls[:2] == [2, 1] and role_of_pin(machine.journal(1)) == "splitter"
     assert not any(f"{REPOSITORY}#2: the journal is not migrated" in line for line in logged)
@@ -237,34 +236,36 @@ def test_the_daemon_holds_only_the_task_whose_journal_is_not_migrated(tmp_path, 
 
 
 def test_the_daemon_holds_the_repository_when_the_failure_is_not_of_one_journal(tmp_path, monkeypatch):
-    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    machine, start, logged = two_old_tasks(tmp_path, monkeypatch)
     run_migrations = migrations.run
 
     def unreadable_notices(engine, only=None):
         raise ValueError("journal 0 is not JSON")
 
     monkeypatch.setattr(migrations, "run", unreadable_notices)
-    found.tick()
+    found = start()
+    settle(found)
     assert machine.calls == []
 
     monkeypatch.setattr(migrations, "run", run_migrations)
-    found.tick()
+    settle(found)
     assert machine.calls == [1, 2]
 
 
 def test_an_unreadable_journal_does_not_stop_the_daemons_other_tasks(tmp_path, monkeypatch):
-    machine, found, logged = two_old_tasks(tmp_path, monkeypatch)
+    machine, start, logged = two_old_tasks(tmp_path, monkeypatch)
     path = machine.journal(1).path
     whole = path.read_text()
     path.write_text("not json\n" + whole)
     scrubbed = []      # a folder an unread journal may still wait on is not scrubbed
     machine.agent.pending_scrubs = lambda: ["left"]
     machine.agent.scrub = lambda handle, values: scrubbed.append(handle) or True
-    found.tick()
-    found.tick()
+    found = start()
+    settle(found)
+    settle(found)
     assert machine.calls == [2] and scrubbed == []
 
     path.write_text(whole)
-    found.tick()
+    settle(found)
     assert machine.calls[:2] == [2, 1] and role_of_pin(machine.journal(1)) == "splitter"
     assert scrubbed == ["left"]

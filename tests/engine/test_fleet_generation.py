@@ -70,7 +70,7 @@ def test_a_new_lease_generation_fences_the_previous_one_at_the_writer(machine):
     """The whole acceptance: lease X to beta (seq 1), beta's op granted and left open, lease regranted to gamma (seq 2).
     Beta's new op of the old generation is refused "superseded"; gamma's overlapping op holds until beta's op is settled
     done; gamma's disjoint op is granted."""
-    found = machine.daemon()
+    found = machine.core()
     hub = found.fleet
     hub.start(found)
     # beta holds the lease; the grant fenced generation 1 at the writer.
@@ -102,7 +102,7 @@ def writer_process(state, connection):
 
 
 def test_the_fence_survives_a_writer_restart_between_the_steps(machine):
-    found = machine.daemon()
+    found = machine.core()
     hub = found.fleet
     hub.start(found)
     processes = []
@@ -248,7 +248,7 @@ def test_remote_fence_is_queued_without_waiting_under_admission(tmp_path, monkey
 
 
 def test_a_grant_resolves_the_writer_of_the_repository(machine, monkeypatch):
-    found = machine.daemon()
+    found = machine.core()
     hub = found.fleet
     hub.start(found)
     class Layer:

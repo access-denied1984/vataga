@@ -26,12 +26,13 @@ import fcntl
 import os
 import time
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import adapter_agent, agents, api_json, events, inbox, isolation
+from . import adapter_agent, agents, api_json, events, inbox, isolation, processes, providers, runtimes
 from ..agents import protocol
 from .agent import FINISHED, RUNNING, UNKNOWN, AgentError
 from .journal import Journal, state_root
@@ -206,6 +207,18 @@ def lack_of(engine, model, permission):
     return lacks(model) if lacks else None
 
 
+def model_of(engine, provider, root, handle):
+    """`(url, None)` of the model server of the managed `provider`, started for the turn `handle`, which holds its place in `starting`
+    from before the start; else `(None, why)`."""
+    loaded = engine.loaded
+    runtimes.starting(loaded, root, provider, handle)
+    deadline = engine.now() + timedelta(seconds=loaded.provider_value(provider, "start_timeout"))
+    found = runtimes.of(loaded, provider).ensure(loaded, provider, root, deadline)
+    if isinstance(found, runtimes.Failed):
+        return None, f"model start failed: {found.reason}"
+    return found.url, None
+
+
 def turn(engine, model, session, folder, text, isolate=False, handle=None, started=None, stopped=lambda: False):
     """`(reply, error)` of one message sent as a turn of the adapter's own run that resumes `session`: a `RunSpec` of kind `chat` with the
     permission `chat.permission` and the repository's hooks, started under `handle` (a turn whose run is already known under it is
@@ -213,27 +226,64 @@ def turn(engine, model, session, folder, text, isolate=False, handle=None, start
     event of the run; a client that cannot run the turn, a run that was stopped or failed is the error. `started` is called once the run is
     known under `handle` (started, or found already running), before the wait: the caller lets go of what only the start needs.
     `stopped()` tells whether the owner's Stop was recorded for the turn: a turn so asked is not started, and one asked while `agent.start` ran
-    (the Stop found no run to signal) is stopped once it is known; either way the error is `stopped`."""
-    agent, loaded = engine.agent, engine.loaded
+    (the Stop found no run to signal) is stopped once it is known; either way the error is `stopped`.
+
+    On a managed provider the model server is started first and given to the run as its endpoint, a paused provider refuses, and the turn
+    holds the model until it has finished (`starting`, then `using` with the pid of the run's leader); its end is the provider's `last_use`."""
     handle = handle or uuid.uuid4().hex
+    provider = model.partition(":")[0]
+    if not runtimes.managed(engine.loaded, provider):
+        return _turn(engine, model, session, folder, text, isolate, handle, started, stopped)
+    root = Path(engine.state) if engine.state is not None else state_root()
+    ran = []            # filled once the model is up for this turn, or its run is found going on
+    try:
+        return _turn(engine, model, session, folder, text, isolate, handle, started, stopped, root, ran)
+    finally:
+        if ran:
+            with suppress(OSError):
+                runtimes.touch(root, provider, engine.now())
+        with suppress(OSError):
+            runtimes.release_chat(root, provider, handle)
+
+
+def _turn(engine, model, session, folder, text, isolate, handle, started, stopped, root=None, ran=None):
+    """`turn`; `root` is given for a managed provider only."""
+    agent, loaded = engine.agent, engine.loaded
+    provider = model.partition(":")[0]
     permission = loaded.value("chat.permission", "read")
     secrets = {}
     if agent.poll(handle) == UNKNOWN:
         if stopped():
             return None, STOPPED
+        if root and providers.paused(loaded, provider, engine.now()) is not None:
+            return None, f"{provider} is paused by the owner"
         if reason := lack_of(engine, model, permission):
             return None, reason
         try:
             secrets = agents.secret_env(loaded, model)
         except SettingsError as error:
             return None, str(error)
+        endpoint = None
+        if root:
+            url, reason = model_of(engine, provider, root, handle)
+            if reason:
+                return None, reason
+            ran.append(handle)
+            if stopped():           # the model may take long to start
+                return None, STOPPED
+            endpoint = protocol.Endpoint(url, agents.key_file_of(loaded, provider))
         where = folder if folder and Path(folder).is_dir() else os.getcwd()
-        spec = agents.spec_of(loaded, engine.repository, "chat", model, where, text, None, kind="chat", resume=session, permission=permission)
+        spec = agents.spec_of(loaded, engine.repository, "chat", model, where, text, None, kind="chat", resume=session, permission=permission,
+                              endpoint=endpoint)
         spec = replace(spec, tmpdir=str(adapter_agent.tmp_of(state_root(), where)))
         try:
             agent.start(spec, handle=handle, **({"env": secrets} if secrets else {}), **({"isolate": True} if isolate else {}))
         except (AgentError, OSError) as error:
             return None, str(error)
+    if root:
+        pid = processes.launch_info(agent.home(handle)).get("pid")
+        runtimes.using(root, provider, handle, pid or os.getpid())      # no pid recorded: held as long as this process waits
+        ran.append(handle)
     if started:
         started()
     if stopped():                       # a Stop that came while the run was starting found nothing to signal

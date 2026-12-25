@@ -6,9 +6,10 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from vataga import shipped
-from vataga.engine import application, daemon, inbox, settings
+from vataga.engine import application, inbox, settings
 from vataga.engine.journal import Journal
 from vataga.engine.ports import Pr
+from tests.product.core_driver import CoreDriver, pull
 from tests.product.world import REPOSITORY, build
 
 REFERENCE = f"{REPOSITORY}#1"
@@ -27,9 +28,16 @@ def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None
         loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles, world=world)
     log = []
-    found = daemon.Daemon(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log.append)
-    found.poll()
+    found = drive(folder, engine, log.append)
     return SimpleNamespace(daemon=found, loaded=found.loaded, engine=engine, world=world, folder=folder, answered=False, log=log)
+
+
+def drive(folder, engine, log=lambda text: None):
+    """The core over the settings of `folder` and the world of `engine`, after its first pass."""
+    pull(folder, REPOSITORY)
+    found = CoreDriver(folder / "machine.toml", state=folder / "state", connect=lambda loaded, name: engine, log=log)
+    found.poll()
+    return found
 
 
 def ctx_of(scene):
