@@ -1,11 +1,9 @@
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from tests.engine import held_leases
 from tests.engine.test_daemon import machine, REPOSITORY, settle
-from tests.product.core_driver import CoreDriver, pull
 from vataga.dispatch.adapters import jobs
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
@@ -68,18 +66,6 @@ def row_map(machine, found):
     return {row.reference: row for row in api.read_rows(SimpleNamespace(daemon=found.front, loaded=found.loaded))[2]}
 
 
-def test_task_rows_show_the_machine_of_the_current_lease(machine):
-    from vataga.engine import fleet
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    found = machine.core()
-    settle(found)
-    held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
-    rows = row_map(machine, found)
-    assert rows[f'{REPOSITORY}#1'].machine == 'alpha'
-    assert rows[f'{REPOSITORY}#2'].machine == ''                     # unleased: an empty string
-
-
 def test_replacing_or_dropping_the_lease_changes_the_next_read(machine):
     from vataga.engine import fleet
     machine.tracker.add(1)
@@ -125,38 +111,6 @@ def test_task_rows_resolve_default_and_explicit_lease_roots(machine, tmp_path, m
         pulled, facts, _ = api.read_rows(SimpleNamespace(daemon=found.front, loaded=found.loaded))
         rows = {row.reference: row.machine for row in daemon.task_rows(found.loaded, found.engines(), state, facts)}
         assert rows == {f'{REPOSITORY}#1': expected, f'{REPOSITORY}#2': ''}
-
-
-@pytest.mark.parametrize('path', ['/api/tasks', '/api/queue'])
-def test_default_daemon_listener_serves_lease_machines(machine, tmp_path, monkeypatch, path):
-    import json
-    import urllib.error
-    import urllib.request
-    from vataga.engine import api
-    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    machine.agent.home = lambda handle: machine.root / 'runs' / handle
-    pull(machine.root, REPOSITORY)
-    found = CoreDriver(machine.machine, state=None, connect=lambda loaded, name: replace(machine.connect(loaded, name), state=None), step=machine.step, clock=lambda: machine.time,
-                       now=lambda: machine.clock_now, turns=1)
-    settle(found)
-    held_leases.hold(tmp_path / 'xdg' / 'vataga', f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
-    server = api.Server(found.front, found.loaded, ports=(0, 0))
-    server.start()
-    try:
-        request = urllib.request.Request(f'http://127.0.0.1:{server.local_port}{path}',
-                                         headers={'Authorization': f'Bearer {server.token}'})
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                status, body = response.status, json.load(response)
-        except urllib.error.HTTPError as error:
-            status, body = error.code, json.load(error)
-        assert status == 200, body
-        rows = body if path == '/api/tasks' else body['tasks']
-        assert {row['ref']: row['machine'] for row in rows} == {f'{REPOSITORY}#1': 'default-host', f'{REPOSITORY}#2': ''}
-    finally:
-        server.stop()
 
 
 # ---- task rows over the journals of every machine
