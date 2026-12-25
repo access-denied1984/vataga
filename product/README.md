@@ -23,10 +23,11 @@ other tests: its steps change what is outside of the engine, let time pass and l
     python -m pytest -c tests/contract/pytest.ini --rootdir=. --confcutdir=tests/contract tests/contract
 
 - Whoever writes the promise writes its test: the architect in the design, triage for a finding. The worker changes neither:
-  `product/`, `tests/contract/` and `tests/bugs/` are rules, and the machine's `check` command runs the suite first.
+  `product/`, `tests/contract/` and `tests/bugs/` are rules. The machine's `check` command runs the suite first, on the
+  commit alone: `git archive` puts `vataga/` and these folders into an empty one, so that no other file has a say.
 - Here a `@target` example has to fail in the assertion of a `Then` step. An error in a step fails the suite.
 - Each example runs once for each engine in `SERVING` of `tests/contract/stand.py`. Another implementation is added there,
-  and passes, before a machine can choose it.
+  and passes, before a machine can choose it; `test_serving.py` fails when `vataga engine core` starts any other.
 - A bug that reached the owner adds the example that would have caught it, or says why no promise was broken.
 - A task that makes an example of another task pass cannot turn it on: its worker asks, and the architect takes the tag off.
 

@@ -13,7 +13,7 @@ STEPS = Path(__file__).with_name("steps.py")
 IMPORTS = {("pytest", None), ("pytest_bdd", "given"), ("pytest_bdd", "parsers"), ("pytest_bdd", "then"), ("pytest_bdd", "when"),
            ("tests.contract.stand", "Engine"), ("tests.contract.stand", "Outside")}
 SEEN = {name for one in (Engine, Outside) for name in vars(one) if not name.startswith("_")} | {"parse", "re", "fixture", "branch", "pop", "append", "close"}
-BUILT_IN = {"str", "len", "int"}
+BUILT_IN = {"str", "len", "int", "any"}
 
 
 def shortcuts(text):

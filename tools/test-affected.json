@@ -202,6 +202,7 @@
         "--ignore=tests/client",
         "--ignore=tests/product",
         "--ignore=tests/contract",
+        "--ignore=tests/bugs",
         "--ignore=tests/test_deny_terms.py"
       ],
       "partial": {
@@ -266,9 +267,9 @@
     },
     "contract": {
       "concurrency": "independent: temporary folders and repositories, fake commands",
-      "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "tests/contract"],
+      "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "tests/contract", "tests/bugs"],
       "partial": {
-        "files": ["tests/contract/test_*.py"],
+        "files": ["tests/contract/test_*.py", "tests/bugs/test_*.py"],
         "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "{files}"]
       },
       "comment_only": {"readers": {"tests/contract/test_steps.py": ["tests/contract/steps.py"]}},
@@ -370,6 +371,7 @@
     {"glob": "tests/intake/*", "suites": ["core"]},
     {"glob": "tests/product/*", "suites": ["product"]},
     {"glob": "tests/contract/*", "suites": ["contract"], "despite_ignore": true},
+    {"glob": "tests/bugs/*", "suites": ["contract"], "despite_ignore": true},
     {"glob": "product/contract/*", "suites": ["contract"], "despite_ignore": true},
     {"glob": "tests/product/world.py", "suites": ["engine"]},
     {"glob": "stories/*", "suites": ["stories"]},

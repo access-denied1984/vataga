@@ -121,9 +121,29 @@ def _example():
     """The next step says what its worker does with it."""
 
 
-@given(parsers.re("the worker of task 1 (?P<does>turns|leaves) the example (on|off)"))
-def _worker_and_example(outside, does):
-    outside.example_task(1, does)
+@given(parsers.re(r"the worker of task (?P<number>\d+) (?P<does>turns|leaves) the example (on|off)"))
+def _worker_and_example(outside, number, does):
+    outside.example_task(int(number), does)
+
+
+@given("task 1 was split into tasks 2 and 3, and has an example that is not built yet")
+def _split(outside):
+    outside.split(1, [2, 3])
+
+
+@given("task 3 is done")
+def _part_done(outside):
+    outside.is_done(3)
+
+
+@given("the repository names no command that runs one test")
+def _no_rerun(outside):
+    outside.names_no_rerun()
+
+
+@then("the owner is asked about the finding")
+def _asked_about_finding(serving):
+    assert any("finding-" in str(entry) and entry["options"] for entry in serving().inbox()), f"the inbox holds {serving().inbox()}"
 
 
 @when(parsers.parse("the engine works for {minutes:d} minutes"))
@@ -148,17 +168,17 @@ def _triage_told(outside, problem):
     assert len(told) > 1 and problem in told[1]
 
 
-@then("the work of task 1 is delivered")
-def _merged(outside):
-    assert outside.merged(1)
+@then(parsers.parse("the work of task {number:d} is delivered"))
+def _merged(outside, number):
+    assert outside.merged(number)
 
 
-@then("the work of task 1 is not delivered")
-def _not_merged(outside):
-    assert outside.runs("worker", 1) and not outside.merged(1)
+@then(parsers.parse("the work of task {number:d} is not delivered"))
+def _not_merged(outside, number):
+    assert outside.runs("worker", number) and not outside.merged(number)
 
 
-@then(parsers.parse('the worker of task 1 was started again and told "{problem}"'))
-def _worker_told(outside, problem):
-    told = outside.told("worker", 1)
+@then(parsers.parse('the worker of task {number:d} was started again and told "{problem}"'))
+def _worker_told(outside, number, problem):
+    told = outside.told("worker", number)
     assert len(told) > 1 and problem in told[1]

@@ -1,7 +1,7 @@
 Feature: A task does not change the rules
   A repository that works by designs lists its rules in the setting rules.paths, for vataga the examples, the glossary,
-  the contexts and the README of product/, and the ADRs of docs/adr/; by default a repository has none. They change only
-  through a design pull request the owner merges. Before the checks of a head of a task the engine checks that it
+  the contexts and the README of product/, the ADRs of docs/adr/, the suite of the contract and the tests of bugs; by
+  default a repository has none. They change only through a design pull request the owner merges. Before the checks of a head of a task the engine checks that it
   changes them only by taking the tag target out of the tags of the examples of the task.
 
   Rule: A task may only turn on its own examples

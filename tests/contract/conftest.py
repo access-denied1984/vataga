@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import pytest
+from pytest_bdd.scenario import get_step_function
 
 CONTRACT = Path(__file__).resolve().parents[2] / "product" / "contract"
 TARGET, TASK = "target", re.compile(r"task-\d+")
@@ -25,8 +26,11 @@ def pytest_configure(config):
             config.addinivalue_line("markers", f"{tag}: the task that builds the example")
 
 
-def pytest_bdd_before_scenario(request):
+def pytest_bdd_before_scenario(request, scenario):
+    """Every step is looked up before the first one runs: one that fails would hide a later one nobody wrote."""
     request.node.unmet = None
+    if missing := [step.name for step in scenario.steps if get_step_function(request, step) is None]:
+        pytest.fail(f"steps without code: {', '.join(missing)}", pytrace=False)
 
 
 def pytest_bdd_step_error(request, step, exception):

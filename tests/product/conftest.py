@@ -8,8 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from pytest_bdd.exceptions import StepDefinitionNotFoundError
-from pytest_bdd.scenario import scenario_wrapper_template_registry
+from pytest_bdd.scenario import get_step_function, scenario_wrapper_template_registry
 
 SKIPPED_TAGS = ("live", "doc")
 TARGET = "target"
@@ -56,12 +55,17 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.xfail(reason="@target: not built yet", strict=True))
 
 
+def pytest_bdd_before_scenario(request, scenario):
+    """A `@target` example fails for what is not built, never for a step nobody wrote: each is looked up before the first one runs."""
+    if request.node.get_closest_marker(TARGET):
+        request.node.unwritten = [step.name for step in scenario.steps if get_step_function(request, step) is None]
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
-    """A `@target` example fails for what is not built, never for a step nobody wrote: its step code comes with it."""
     report = yield
-    if call.excinfo is not None and call.excinfo.errisinstance(StepDefinitionNotFoundError) and item.get_closest_marker(TARGET):
-        report.outcome, report.longrepr = "failed", f"{item.nodeid}: a @target example has a step without code: {call.excinfo.value}"
+    if call.when == "call" and (missing := getattr(item, "unwritten", None)):
+        report.outcome, report.longrepr = "failed", f"{item.nodeid}: a @target example has a step without code: {', '.join(missing)}"
         vars(report).pop("wasxfail", None)
     return report
 

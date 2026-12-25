@@ -30,6 +30,14 @@ Feature: A bug starts with its test
       When the engine works for 20 minutes
       Then no task is filed for the finding
 
+    @target @task-1527
+    Scenario: A test that cannot be run is for the owner to decide
+      Given the repository names no command that runs one test
+      And a finding is looked into, and triage confirms it with a test
+      When the engine works for 20 minutes
+      Then no task is filed for the finding
+      And the owner is asked about the finding
+
   Rule: The worker of a bug does not change its test
 
     Scenario: A head that changes the test of its bug is not merged

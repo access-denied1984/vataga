@@ -2,7 +2,7 @@
 
 The real core makes its own turns over its own cache, store and journals. Only what is outside is a stand-in: the tracker, the code host, git,
 the agents and the clock. A step may change the outside, let time pass, and look at what the owner or the outside can see. It never calls the
-engine to make something happen: `test_entrance.py` beside this file reads the steps for that.
+engine to make something happen: `test_steps.py` beside this file reads the steps for that.
 """
 from concurrent.futures import Future
 from types import SimpleNamespace
@@ -119,10 +119,24 @@ class Outside:
 
     def example_task(self, number, does):
         """A task with an example that is not built yet; its worker `turns` it on or `leaves` it off."""
-        off = f"Feature: The basket\n\n  @target @task-{number}\n  Scenario: An empty basket costs nothing\n    Given an empty basket\n"
+        off = f"Feature: The basket\n\n  @target @task-{self.world.parents.get(number, number)}\n  Scenario: An empty basket costs nothing\n    Given an empty basket\n"
         self.task(number)
         self.world.rules_base = {EXAMPLE: off}
         self.world.rules_head = {"shop.py": "changed\n", EXAMPLE: off if does == "leaves" else off.replace("@target ", "")}
+
+    def split(self, number, parts):
+        """The task was split and closed; the example is still its own, the work is its parts'."""
+        self.world.states[number], self.world.members[number] = "closed", parts
+        for part in parts:
+            self.world.parents[part], self.world.states[part], self.world.blockers[part] = number, "open", []
+
+    def is_done(self, number):
+        self.world.states[number] = "closed"
+
+    def names_no_rerun(self):
+        file = self.folder / "engine.toml"
+        file.write_text("".join(line for line in file.read_text().splitlines(keepends=True) if not line.startswith("rerun ")))
+        self.engine.loaded = settings.load(None, machine_file=self.folder / "machine.toml", shipped=shipped.DIR)
 
     def merged(self, number):
         return any(pr.state == "merged" and pr.branch.startswith(f"feat/sp-{number}/") for pr in self.world.prs.values())

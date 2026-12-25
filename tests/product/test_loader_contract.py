@@ -59,9 +59,10 @@ def test_target_has_to_fail(loader):
     path = loader.path / "tests" / "product" / "conftest.py"
     path.write_text(path.read_text() + '\n@given("a step of what is not built")\ndef _not_built():\n    assert False\n')
     loader.feature("t.feature", "Feature: t\n" + "".join(f"  @target @task-1\n  Scenario: {name}\n    Given {step}\n" for name, step in (
-        ("not built", "a step of what is not built"), ("built", "a bound step"), ("no code", "a step nobody defined"))))
+        ("not built", "a step of what is not built"), ("built", "a bound step"), ("no code", "a step nobody defined"),
+        ("no code later", "a step of what is not built\n    And a step nobody defined"))))
     result = loader.run_loader()
-    result.assert_outcomes(xfailed=1, failed=2)
+    result.assert_outcomes(xfailed=1, failed=3)
     assert "XPASS(strict)" in result.stdout.str() and "a @target example has a step without code" in result.stdout.str()
 
 
