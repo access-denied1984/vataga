@@ -1,11 +1,12 @@
 """The test a task's text gives: the first step of a round journals it, and the round keeps that one."""
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from tests.engine.test_run import SCRIPT, Tracker, build, drive, journal
 from vataga import shipped
-from vataga.engine import settings
+from vataga.engine import run, settings
 from vataga.findings.application import bug_tests
 
 PATH = "tests/bugs/test_total.py"
@@ -49,6 +50,13 @@ def test_a_text_that_gains_a_test_under_way_gives_the_round_none(tmp_path):
     tracker.body = BODY
     drive(engine, 2)
     assert kept(tmp_path) == []
+
+
+def test_an_owner_answer_before_the_first_step_does_not_lose_the_test(tmp_path):
+    engine, _ = built(tmp_path, BODY)
+    journal(tmp_path).append({"step": "approve", "result": "yes", "source": "owner"})
+    drive(engine, 1)
+    assert kept(tmp_path) == [{"path": PATH, "text": TEXT}]
 
 
 def test_a_section_that_cannot_be_read_is_journalled_as_a_problem(tmp_path):
@@ -119,6 +127,13 @@ def test_the_worker_and_the_reviewer_are_told_of_the_given_test(tmp_path):
         assert PATH not in prompt
     worker, _ = prompts(tmp_path / "unread", f"the body\n\n## Test\n\nFile: `{PATH}`\n\n```python\nnever closed\n")
     assert bug_tests.UNREADABLE in worker and '"kind": "product"' in worker
+
+
+def test_the_reviewer_is_told_that_adding_the_given_test_under_the_rules_is_allowed():
+    loaded = SimpleNamespace(repository_value=lambda repository, key: {"rules.question_kind": "product"}[key])
+    ctx = SimpleNamespace(entries=[{"given_test": {"path": PATH, "text": TEXT}}], answers="", loaded=loaded,
+                          engine=SimpleNamespace(repository="demo"))
+    assert f"Adding `{PATH}` exactly as the task gives it is allowed, also under the rules, and is not a `must`" in run.given_part(ctx, "reviewer")
 
 
 def test_the_load_warns_when_the_check_does_not_run_the_tests_of_bugs(tmp_path):

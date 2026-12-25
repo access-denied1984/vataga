@@ -2462,7 +2462,8 @@ def given_part(ctx, role: str) -> str:
     path = given["path"]
     if role == "reviewer":
         return (f"\nThe test `{path}` is given by the text of the task, and the engine holds the head to it as written: do not ask to change "
-                f"it. Judge whether it shows the cause of the bug.")
+                f"it. Adding `{path}` exactly as the task gives it is allowed, also under the rules, and is not a `must`. Judge whether it "
+                f"shows the cause of the bug.")
     return (f"\nThe text of the task gives the test `{path}` in its section `## Test`. Add that file as it is: the engine sends back a head "
             f"that leaves it out or changes it, and the rules allow adding it. When the test is wrong, {ask}.")
 
@@ -4452,11 +4453,11 @@ def advance_step(ctx):
 
 def keep_given_test(ctx):
     """Before the first step of a task's round, the test its text gives is journalled as `{given_test}`: the round keeps that one,
-    whatever the text says later."""
+    whatever the text says later. An answer of the owner is no step of the round: one may come before the first."""
     if ctx.works is not WORKS_ON["task"]:
         return
     entries = ctx.journal.read()
-    if any("given_test" in e or (e.get("step") or e.get("started")) not in (None, ctx.flow.on_end())
+    if any("given_test" in e or e.get("source") != "owner" and (e.get("step") or e.get("started")) not in (None, ctx.flow.on_end())
            for e in entries[last_ended(entries) + 1:]):
         return
     if (found := bug_tests.given(ctx.subject.body)) is None:
