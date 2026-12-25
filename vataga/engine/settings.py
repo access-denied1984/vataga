@@ -218,6 +218,7 @@ FINDINGS = Table({
     "role": Leaf("str", description="The role that checks a finding and proposes its outcome."),
     "not_looked_into": Leaf("str", enum=("notice", "journal"), description="What the engine does with a finding nothing looks into: `notice` records it in journal 0 and lists it in the notice `findings not looked into`; `journal` records it only."),
     "notice_lines": Leaf("int", minimum=1, description="The findings the notice `findings not looked into` lists before `… and <n> more`."),
+    "tests": Leaf("str", description="The folder of the repository a new test of a bug is written in (shipped `tests/bugs/`): the action `prove tests` sees it fail there."),
     "outcomes": Table({
         "allowed": Leaf("list", empty=True, description="The outcomes a finding may end in."),
         "needs_owner": Leaf("list", empty=True, description="The allowed outcomes that wait for the owner's yes."),

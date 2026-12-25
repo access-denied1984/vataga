@@ -1,0 +1,169 @@
+"""The action `prove tests`: each test of the tasks a role proposed is run on the target, and has to fail there. The action is
+called as the scheme calls it, over a real worktree folder and a command runner that answers from the test."""
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from vataga import shipped
+from vataga.engine import run, settings
+
+STEP = "prove tests"
+PATH = "tests/bugs/test_total.py"
+TEXT = "def test_total():\n    assert total([]) == 0\n"
+RERUN = "make rerun {tests}"
+
+
+def item(path=PATH, text=TEXT, title="cart: the total of an empty cart"):
+    return {"title": title, "test": {"path": path, "text": text}}
+
+
+class Runner:
+    """A command runner: `report` is the output of every run; `seen` holds, per start, the command and the text of each file it names."""
+    def __init__(self):
+        self.report, self.exit, self.seen, self.done, self.going = "", 1, [], {}, False
+
+    def start(self, handle, folder, command, isolate=False):
+        from pathlib import Path
+        files = {word: (Path(folder) / word).read_text() for word in command.split()[2:]}
+        self.seen.append((command, files))
+        self.done[handle] = self.report
+
+    def poll(self, handle):
+        return "unknown" if handle not in self.done else "running" if self.going else "finished"
+
+    def result(self, handle):
+        return {"exit": self.exit, "tail": self.done[handle]}
+
+    def output(self, handle):
+        return self.done[handle]
+
+    def stop(self, handle, force=False):
+        return "gone"
+
+    def kill(self, handle):
+        return "gone"
+
+    def age(self, handle):
+        return 0
+
+
+def context(tmp_path, items, rerun=RERUN):
+    """The context of the step, after the verdict of `triage` that proposed `items`."""
+    folder = tmp_path / "work"
+    if not folder.exists():
+        folder.mkdir()
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    (tmp_path / "machine.toml").write_text("")
+    line = f'rerun = "{rerun}"\n' if rerun else ""
+    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nengine = "new"\ntracker = "github:a/b"\n{line}')
+    loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
+    entries = [{"step": "triage", "result": "confirmed", "source": "triage", "role": "triage", "data": {"tasks": items}}]
+    git = SimpleNamespace(checkout_detached=lambda start, name, fetch=True: (str(folder), "c0"),
+                          clean=lambda where, keep: subprocess.run(["git", "-C", where, "clean", "-qfd"], check=True) and [])
+    return SimpleNamespace(
+        args={"from": "triage", "field": "tasks"}, entries=entries, journal=SimpleNamespace(append=entries.append),
+        flow=SimpleNamespace(role_of_node=lambda step: "triage" if step == "triage" else None), loaded=loaded, git=git, subject=None,
+        branch=None, folder_name=lambda: "finding-1", source=lambda: ("local", False), folder=folder,
+        facts=SimpleNamespace(base="master", pr=None, mention=None, head=None),
+        engine=SimpleNamespace(repository="demo", state=tmp_path / "state", command=Runner(), commit=""))
+
+
+def started(ctx):
+    return [entry for entry in ctx.entries if entry.get("started") == STEP]
+
+
+def prove(ctx, report="", exit=1):
+    """The result of the action: its start, then the look at the finished run."""
+    action = run.ACTIONS[STEP]
+    ctx.engine.command.report, ctx.engine.command.exit = report, exit
+    found = action.run(ctx, STEP)
+    if isinstance(found, run.Pending):
+        found = action.recover(ctx, STEP, started(ctx))
+    return found
+
+
+def left_behind(ctx):
+    return sorted(str(path.relative_to(ctx.folder)) for path in ctx.folder.rglob("*") if ".git" not in path.parts)
+
+
+def test_a_test_that_fails_on_the_target_is_proven(tmp_path):
+    ctx = context(tmp_path, [item()])
+    found = prove(ctx, f"FAILED {PATH}::test_total - assert 1 == 0\n")
+    assert found.result == "ok"
+    assert ctx.engine.command.seen == [(f"make rerun {PATH}", {PATH: TEXT})]
+    assert left_behind(ctx) == []
+
+
+@pytest.mark.parametrize("report, reason", [
+    (f"PASSED {PATH}::test_total\n", "it passes without the change"),
+    (f"FAILED {PATH}::test_total - boom\nPASSED {PATH}::test_other\n", "it passes without the change"),
+    ("PASSED tests/test_cart.py::test_total\n", "it was not reported when it was run on the target"),
+    (f"ERROR {PATH} - ImportError: no module\n", "it was not reported when it was run on the target"),
+    (f"ERROR {PATH}::test_total - fixture 'cart' not found\n", "it was not reported when it was run on the target"),
+    (f"FAILED {PATH}::test_total - boom\nSKIPPED [1] {PATH}:7: not here\n", "it was not reported when it was run on the target"),
+])
+def test_what_does_not_show_the_bug_is_unproven_with_its_reason(tmp_path, report, reason):
+    ctx = context(tmp_path, [item()])
+    found = prove(ctx, report)
+    assert found.result == "unproven" and found.data["problems"] == [f"{PATH}: {reason}"]
+    assert left_behind(ctx) == []
+
+
+def test_a_run_that_was_killed_reports_no_test(tmp_path):
+    found = prove(context(tmp_path, [item()]), f"FAILED {PATH}::test_total\n", exit=None)
+    assert found.data["problems"] == [f"{PATH}: it was not reported when it was run on the target"]
+
+
+@pytest.mark.parametrize("proposed, problem", [
+    ({"title": "cart: no test"}, "cart: no test: it has no test"),
+    ({"title": "cart: no text", "test": {"path": PATH, "text": " "}}, "cart: no text: it has no test"),
+    ({"title": "cart: a string", "test": "test_total"}, "cart: a string: it has no test"),
+    (item("tests/test_total.py"), "tests/test_total.py: it is outside of tests/bugs/"),
+    (item("tests/bugs/../test_total.py"), "tests/bugs/../test_total.py: it is outside of tests/bugs/"),
+    (item("/tmp/test_total.py"), "/tmp/test_total.py: it is outside of tests/bugs/"),
+    (item("tests/bugs/conftest.py"), "tests/bugs/conftest.py: it is no test file"),
+    (item("tests/bugs/test_old.py"), "tests/bugs/test_old.py: it exists already"),
+])
+def test_a_path_that_holds_no_new_test_is_a_problem_and_nothing_is_run(tmp_path, proposed, problem):
+    ctx = context(tmp_path, [proposed])
+    old = ctx.folder / "tests/bugs/test_old.py"
+    old.parent.mkdir(parents=True)
+    old.write_text("kept\n")
+    subprocess.run(["git", "-C", str(ctx.folder), "add", "."], check=True)
+    found = prove(ctx)
+    assert found.result == "unproven" and found.data["problems"] == [problem]
+    assert ctx.engine.command.seen == [] and old.read_text() == "kept\n"
+
+
+def test_two_tasks_cannot_name_one_file_and_the_good_test_is_still_run(tmp_path):
+    ctx = context(tmp_path, [item(), item(title="cart: again"), {"title": "cart: none"}])
+    found = prove(ctx, f"PASSED {PATH}::test_total\n")
+    assert found.data["problems"] == [f"{PATH}: it exists already", "cart: none: it has no test", f"{PATH}: it passes without the change"]
+    assert len(ctx.engine.command.seen) == 1
+
+
+def test_without_a_rerun_command_nothing_is_run(tmp_path):
+    ctx = context(tmp_path, [item()], rerun="")
+    assert prove(ctx).result == "not run" and ctx.engine.command.seen == []
+
+
+def test_a_run_goes_on_after_a_restart(tmp_path):
+    ctx = context(tmp_path, [item()])
+    action = run.ACTIONS[STEP]
+    ctx.engine.command.report, ctx.engine.command.going = f"FAILED {PATH}::test_total\n", True
+    assert isinstance(action.run(ctx, STEP), run.Pending)
+    [entry] = started(ctx)                                             # what a restarted daemon has: the journal
+    assert entry["handle"] and isinstance(action.recover(ctx, STEP, [entry]), run.Pending)
+    ctx.engine.command.going = False
+    assert action.recover(ctx, STEP, [entry]).result == "ok"
+    assert len(ctx.engine.command.seen) == 1 and left_behind(ctx) == []
+
+
+def test_a_start_whose_process_never_ran_leaves_no_file_and_is_run_again(tmp_path):
+    ctx = context(tmp_path, [item()])
+    action = run.ACTIONS[STEP]
+    action.run(ctx, STEP)
+    ctx.engine.command.done.clear()                                    # the engine died before the process: the file is there
+    assert action.recover(ctx, STEP, started(ctx)) is None
+    assert left_behind(ctx) == []

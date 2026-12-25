@@ -1,9 +1,41 @@
-"""The test of a bug in a text of the tracker: the section `## Test`, written by `write` and read back by `read`."""
+"""The test of a bug: the rules that say where it may stand (`refusal`) and whether a run of it shows the bug (`unshown`), and its
+section `## Test` in a text of the tracker, written by `write` and read back by `read`."""
 import re
+from pathlib import PurePosixPath
+
+from . import checks
 
 HEADING = "## Test"
 _FENCE_LINE = re.compile(r"(\s*)(`{3,}|~{3,}|)(.*)")
 _FILE_LINE = re.compile(r"File: `([^`]+)`")
+_TEST_NAME = re.compile(r"test_[^.]*\.\w+|.+_test\.\w+|.+\.(test|spec)\.\w+")
+NO_TEST = "it has no test"
+EXISTS = "it exists already"
+PASSES = "it passes without the change"
+NOT_REPORTED = "it was not reported when it was run on the target"
+
+
+def outside(folder):
+    return f"it is outside of {folder.rstrip('/')}/"
+
+
+def refusal(path, folder):
+    """Why no new test of the folder `folder` can be written at `path` (of the repository's root), or None. Whether the file
+    exists already is the caller's to see."""
+    parts, root = path.split("/"), PurePosixPath(folder).parts
+    if path.startswith("/") or any(part in ("", ".", "..") for part in parts) or len(parts) <= len(root) or tuple(parts[:len(root)]) != root:
+        return outside(folder)
+    return None if _TEST_NAME.fullmatch(parts[-1]) else "it is no test file"
+
+
+def unshown(path, output, pattern):
+    """Why the output of a run does not show the bug of the test file `path`, or None: every test of the file has to be reported,
+    and as failed. `pattern` reads the outcomes (`checks.outcomes`); a test that was skipped or expected to fail did not run to a failure."""
+    found = [outcome for test, outcome in checks.outcomes(output, pattern).items() if test == path or test.startswith(path + "::")]
+    skipped = re.search(rf"^(SKIPPED \[\d+\]|XFAIL|XPASS) {re.escape(path)}(?=:|\s|$)", output, re.MULTILINE)
+    if not found or skipped or checks.ERROR in found:
+        return NOT_REPORTED
+    return PASSES if checks.PASSED in found else None
 
 
 def write(body, path, text):

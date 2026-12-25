@@ -837,6 +837,7 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
   workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
 - `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
+- `tests` (shipped `tests/bugs/`): the folder a new test of a bug is written in; the action `prove tests` runs it there on the target and it has to fail.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without

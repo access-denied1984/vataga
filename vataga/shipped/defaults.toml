@@ -7660,6 +7660,7 @@ file = ""                          # the Markdown list the source `file` reads: 
 role = "orchestrator"              # informational: the role the first node of `[workflows.finding]` names (a repository that wants another edits that node)
 not_looked_into = "notice"         # what happens to a finding nothing looks into (no workflow for findings, or the item is refused): "notice" = journal 0 and the notice `findings not looked into`, "journal" = journal 0 only
 notice_lines = 30                  # the findings that notice lists before `… and <n> more`
+tests = "tests/bugs/"              # the folder of the repository a new test of a bug is written in, to be seen failing before its task is filed
 
 [repository_defaults.findings.outcomes]
 allowed = ["standalone", "standalone after epic", "attach to epic", "comment on task", "ask owner"]   # the outcomes a confirmed finding may end in; the role names one, any other is refused
