@@ -199,6 +199,7 @@ class Core:
         self.leftovers_done = False     # the folders left unscrubbed are scrubbed once (`jobs.scrub_leftovers`)
         self.repairs, self.stepped = daemon.RepairProblems(), []     # as the daemon's: the causes tasks wait for, and the tasks stepped since
         self.next_holds, self.next_rules_waits, self.holds_closed = 0.0, 0.0, set()
+        self.next_journals = 0.0
         self.started, self.idle_open = {}, set()        # per repository: when a step of it last started; whether journal 0 holds an open idle notice
         self.moved = set()       # the repositories where a step has started since the core began (`moving`)
         self.paused, self.pause_shown = set(), {}       # the repositories whose reads are paused; by repository, the reset its notice tells (None: no notice)
@@ -375,6 +376,7 @@ class Core:
         self.read_events(now)
         self.read_changes(now)
         self.harvest(now)
+        self.watch_journals(now)
         self.watch_repairs()
         self.watch_holds(now)
         self.watch_rules_waits(now)
@@ -1128,6 +1130,33 @@ class Core:
         if self.unreadable(ref.text()):
             return []
         return Journal(ref.repository, ref.name(), self.state).read()
+
+    def watch_journals(self, now):
+        """Every `core.watch_interval` seconds, per pulled repository: the notices of the journals that cannot be read
+        (`notices.unreadable_journals`)."""
+        if now < self.next_journals:
+            return
+        self.next_journals = now + self.value("core.watch_interval")
+        state = self.state if self.state is not None else state_root()
+        unread = {repository: {} for repository in self.pulled}
+        for repository, name in Journal.all(self.state):
+            journal = Journal(repository, name, self.state)
+            if repository not in unread or not (why := journal.unreadable()):
+                continue
+            try:
+                ref = refs.of_name(self.loaded_of(repository), repository, name)
+            except ValueError:      # a journal of no workflow of the settings: not the core's
+                continue
+            unread[repository][name] = (ref.text(), journal.path, why)
+        for repository, found in sorted(unread.items()):
+            try:
+                if notices.unreadable_journals(repository, state, found, "core", self.value("inbox.answer_wait"),
+                                               lambda text: self.log(f"core: {text}")) and self.door is not None:
+                    self.door.front.inbox_changed = True
+            except inbox.AnswerError:       # journal 0 is busy with an answer: looked at again at the next turn
+                pass
+            except Exception as error:      # a notice that cannot be written must not stop the queue
+                self.log(f"core: {repository}: the notices of the journals that cannot be read were not kept: {error}")
 
     def watch_holds(self, now):
         """While the core serves alone, every `core.watch_interval` seconds: one problem of the store for each provider whose hold tasks wait for

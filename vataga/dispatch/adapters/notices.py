@@ -1,4 +1,4 @@
-"""The notices of what holds tasks back, over their journals: a held provider and a long wait for the tracker.
+"""The notices of what holds tasks back, over their journals: a held provider, a long wait for the tracker and a journal that cannot be read.
 
 The daemon calls them for the tasks it looked at, the core for the tasks of its store.
 """
@@ -9,6 +9,7 @@ from vataga.engine import entries as entries_module
 from vataga.engine.journal import Journal
 
 RULES_WAIT = "rules-wait:"            # the token of the notice of a long wait for the tracker: `rules-wait:<journal>:<index of the wait>`
+UNREADABLE = "journal:"               # the token of the notice of a journal that cannot be read: `journal:<journal>`
 
 
 def close_hold_notices(repository, state) -> bool:
@@ -39,6 +40,38 @@ def machine(repository, state, causes, source, log) -> bool:
             notices.append({"step": "daemon", "result": "cleared", "token": token, "source": source})
             changed = True
     return changed
+
+
+def unreadable_journals(repository, state, unread, source, answer_wait, log) -> bool:
+    """One notice in journal 0 of the repository for each task whose journal cannot be read (`unread`: `{journal: (reference, path, why)}`,
+    token `journal:<journal>`): told once while that lasts, also when the owner has seen it, and closed when the file can be read again;
+    whether one was opened or closed."""
+    wanted = {f"{UNREADABLE}{name}": found for name, found in unread.items()}
+    notices = Journal(repository, 0, state)
+
+    def changes(entries):
+        told = {}       # token -> its ask, while the file has not been read since
+        for entry in entries:
+            token = entries_module.token_of(entry)
+            if not token.startswith(UNREADABLE):
+                continue
+            if "asked" in entry:
+                told[token] = entry
+            elif entry.get("result") == "readable":
+                told.pop(token, None)
+        return {token: found for token, found in wanted.items() if token not in told}, [ask for token, ask in told.items() if token not in wanted]
+
+    if not any(changes(notices.listed())):
+        return False
+    with inbox.step_lock(notices, answer_wait):
+        opened, closed = changes(notices.read())
+        for token, (reference, path, why) in opened.items():
+            notices.append({"asked": f"{reference}: its journal cannot be read: {path}", "options": [inbox.SEEN], "head": None,
+                            "reason": f"{why}. Nothing is started for {reference} until the file can be read", "token": token, "source": source})
+            log(f"{reference}: its journal cannot be read: {why}")
+        for ask in closed:
+            notices.append(inbox.closing_step(ask, source, "readable"))
+    return bool(opened or closed)
 
 
 def waits_for_held(engine, state, journals) -> tuple[list, dict]:

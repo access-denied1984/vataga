@@ -8,7 +8,7 @@ from tests.dispatch.unstarted_core import core_of
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.adapters import jobs, notices
 from vataga.dispatch.application.ready import record_event
-from vataga.engine import api, daemon, findings, refs, run
+from vataga.engine import api, daemon, findings, inbox, refs, run
 from vataga.engine.fleet import roots
 from vataga.engine.journal import Journal
 
@@ -216,3 +216,45 @@ def test_the_pages_read_from_a_replica_that_cannot_be_read_when_no_newest_journa
     broken(tmp_path)
     found = [roots.Physical(machine, "alpha", "1", tmp_path) for machine in ("one", "two")]
     assert roots.listed_from(tmp_path, "alpha#1", found, None, "hub") == found[0]
+
+
+def notices_of_damage(found):
+    """The open inbox entries of journal 0 of alpha about a journal that cannot be read."""
+    status, items = api.get_inbox(SimpleNamespace(daemon=found.daemon, loaded=found.loaded), {}, {}, b"")
+    assert status == 200
+    return [item for item in items if item["ref"] == "alpha#0" and "journal" in item["step"]]
+
+
+def test_the_notice_closes_when_the_journal_can_be_read_again(world):
+    found, damaged = in_work_then_damaged(world)
+    path = Journal("alpha", 1, found.state).path
+    found.start_core()
+    turns(found)
+    found.kill_core()
+    found.start_core()      # told once, also across a restart
+    turns(found)
+    [notice] = notices_of_damage(found)
+    assert "alpha#1" in notice["step"] and str(path) in str(notice) and notice["options"] == ["seen"]
+
+    path.write_bytes(damaged.replace(b"{damaged\n", b""))
+    turns(found, 2)
+    assert notices_of_damage(found) == []
+
+
+def test_a_notice_answered_as_seen_is_not_told_again_until_the_journal_is_damaged_anew(tmp_path):
+    journal = broken(tmp_path)
+    damaged = journal.path.read_bytes()
+    notice = Journal("alpha", 0, tmp_path)
+
+    def look():
+        unread = {"1": ("alpha#1", journal.path, why)} if (why := journal.unreadable()) else {}
+        return notices.unreadable_journals("alpha", tmp_path, unread, "core", 1, lambda text: None)
+
+    assert look() and not look()
+    [ask] = inbox.open_asks(notice.read())
+    notice.append(inbox.closing_step(ask, "owner", "seen"))
+    assert not look() and inbox.open_asks(notice.read()) == []
+    journal.path.write_bytes(damaged.replace(b"{damaged\n", b""))
+    assert look()
+    journal.path.write_bytes(damaged)
+    assert look() and len(inbox.open_asks(notice.read())) == 1
