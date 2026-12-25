@@ -374,6 +374,8 @@
     {"glob": "tests/product/*", "suites": ["product"]},
     {"glob": "tests/contract/*", "suites": ["contract"], "despite_ignore": true},
     {"glob": "tests/bugs/*", "suites": ["contract"], "despite_ignore": true},
+    {"glob": "tests/contract/*", "suites": ["engine"], "files": ["tests/engine/test_deleted_path.py"], "despite_ignore": true},
+    {"glob": "tests/bugs/*", "suites": ["engine"], "files": ["tests/engine/test_deleted_path.py"], "despite_ignore": true},
     {"glob": "product/contract/*", "suites": ["contract"], "despite_ignore": true},
     {"glob": "tests/product/world.py", "suites": ["engine"]},
     {"glob": "stories/*", "suites": ["stories"]},
