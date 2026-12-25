@@ -513,13 +513,24 @@ def create_card(ctx, title, body, labels, size_label):
         return ctx.tracker.create_task(title, body, labels)
 
 
+def with_tests(text, items):
+    """`text` ending with the section of the test of each of `items` that has one. A test is written as it was proposed (`own_paths`
+    does not touch it): what was run is what the task holds."""
+    for item in items if isinstance(items, list) else []:
+        test = item.get("test") if isinstance(item, dict) else None
+        if isinstance(test, dict) and all(isinstance(test.get(key), str) and test[key].strip() for key in ("path", "text")):
+            text = bug_tests.write(text, test["path"], test["text"])
+    return text
+
+
 def run_add_tasks(ctx, node):
     """Each item of the list `args.field` (default `findings`) of the last verdict of the role `args.from` becomes a task, with the status of the event
     `args.status`; the subject stays open. `args.parent`: `subject` (default; a sub-task of the subject), `none` (standing alone) or `epic` (a sub-task of the
     epic of the origin task, standing alone when it is in none or its epic is closed). `args.blocked_by`: `none` (default), `source` (the origin task blocks the
     new one) or `epic` (the origin task's epic does); a blocker already closed counts as written. The origin is the task of the reference, else `facts.origin`.
     `args.body_fields` (default `["body"]`) names the fields of an item that make the body; `args.labels` (default none) go on the new task;
-    `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement.
+    `args.placed_by` names a role whose `outcome` and `reason` end the body, so the owner can overrule the placement. The body of an
+    item with a `test` ends with its section `## Test`.
     The task of an item is found by its marker before it is created, so a retry after a lost answer makes no second one (nor a second blocker edge);
     a new verdict has new markers. A reference without a subject is marked by its own name. Attachment, blocker and status are read back; what was refused
     makes the result `partial`, a failure of the service is raised (`service_error`). A retry sets no status on a task that is closed, taken or done."""
@@ -580,6 +591,7 @@ def run_add_tasks(ctx, node):
         marker = ADD_MARKER.format(subject=subject, generation=generation, index=index)
         title, body = finding_task(finding, index + 1, body_fields)
         title, body = own_paths(ctx, title, "\n\n".join(part for part in (body, placed) if part))
+        body = with_tests(body, [finding])
         what = f"finding {index + 1}"
         try:
             found = ctx.tracker.find_marked(marker)
@@ -647,7 +659,7 @@ def own_paths(ctx, *texts):
 
 def run_comment_task(ctx, node):
     """Comments on the open task that the verdict of the role `args.from` names (`task` of its data) with the finding, what the role `args.facts_from`
-    found out (`cause`, `reproduction`, `test`) and where and why the first one placed it. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
+    found out (`cause`, `reproduction`), where and why the first one placed it, and the tests of its `tasks`. A verdict that names no task, or one not open, comments nowhere: the result is `no task` and the scheme routes it (shipped: the owner)."""
     role = ctx.args.get("from")
     if not role:
         return Aborted("comment on task: the node's args name no role in `from`")
@@ -660,9 +672,10 @@ def run_comment_task(ctx, node):
         return Done("no task", {"reason": f"#{number} is not open", "task": number})
     found = role_data(ctx, ctx.args["facts_from"]) if ctx.args.get("facts_from") else {}
     lines = [f"A finding is about the same as this task. ({ctx.ref.name()})", "", getattr(ctx.facts, "finding", "")]
-    lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction", "test") if found.get(name)]
+    lines += [f"{name.title()}: {found[name]}" for name in ("cause", "reproduction") if found.get(name)]
     lines += ["", placed_note(ctx, role)]
     [text] = own_paths(ctx, "\n".join(lines).strip())
+    text = with_tests(text, found.get("tasks"))
     comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
 

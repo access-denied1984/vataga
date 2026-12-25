@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import shipped
-from vataga.engine import run, settings
+from vataga.engine import bug_tests, run, settings
+from vataga.engine.decisions import End
+from tests.engine import test_finding_workflow as flow
 
 STEP = "prove tests"
 PATH = "tests/bugs/test_total.py"
@@ -169,3 +171,18 @@ def test_a_start_whose_process_never_ran_leaves_no_file_and_is_run_again(tmp_pat
     ctx.engine.command.done.clear()                                    # the engine died before the process: the file is there
     assert action.recover(ctx, STEP, started(ctx)) is None
     assert left_behind(ctx) == []
+
+
+def test_an_unproven_test_goes_back_to_triage_with_its_reason(tmp_path):
+    """The shipped workflow: nothing is filed on a test that passes; `triage` runs again, told why, and the proven one is filed."""
+    again = {**flow.TRIAGE, "cause": "the second look"}
+    engine, agent = flow.world_of(tmp_path, {"orchestrator": [flow.investigate("standalone")], "triage": [("confirmed", flow.TRIAGE), ("confirmed", again)]})
+    engine.command.reports = [f"PASSED {flow.BUG_TEST}::test_retry\n"]        # the first run; the next one fails as it must
+    ref = flow.enter(engine, task=7)
+    assert flow.settle(engine, ref) == End("done")
+    ran = [entry for entry in flow.steps(engine, ref) if entry[0] in ("triage", STEP) and entry[1]]
+    assert ran == [("triage", "confirmed"), (STEP, "unproven"), ("triage", "confirmed"), (STEP, "ok")]
+    told = [spec["prompt"] for spec in agent.started if spec["role"] == "triage"]
+    assert f"{flow.BUG_TEST}: it passes without the change" in told[1]
+    [issue] = engine.tracker.issues.values()
+    assert bug_tests.read(issue["body"]) == flow.TRIAGE["tasks"][0]["test"]

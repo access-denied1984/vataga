@@ -427,7 +427,7 @@ properties.noticed = { type = "array" }
 additionalProperties = false
 
 # Takes one finding the orchestrator sent to be looked into (see #412): reproduces it, never fixes it and does not say where its tasks go (the orchestrator
-# did). `confirmed` carries the cause, the reproduction, the test, the reason and the tasks to write; `disproved` the reason; `escalate` asks the owner.
+# did). `confirmed` carries the cause, the reproduction, the reason and the tasks to write, each with its test; `disproved` the reason; `escalate` asks the owner.
 [roles.triage]
 instruction = "roles/triage.md"
 models = ["claude:sonnet", "codex:terra"]
@@ -445,7 +445,6 @@ rounds = 3
 [roles.triage.result_schema.confirmed]
 properties.cause = { type = "string" }
 properties.reproduction = { type = "string" }
-properties.test = { type = "string" }
 properties.reason = { type = "string" }
 properties.tasks = { type = "array" }
 properties.noticed = { type = "array" }
@@ -6848,6 +6847,13 @@ when = "result == 'changed'"
 order = 1
 return = true
 
+# The test `triage` wrote for each task has to fail on the target before anything is filed.
+[workflows.finding.nodes."prove tests"]
+kind = "action"
+do = "prove tests"
+args = { from = "triage", field = "tasks" }
+passes = ["ok"]
+
 # `findings.outcomes`: an outcome not allowed is refused (nothing is made); one that needs the owner's yes waits for it.
 [workflows.finding.nodes."outcome gate"]
 kind = "xor"
@@ -7177,9 +7183,28 @@ to = "@owner"
 
 [workflows.finding.edges."triage: confirmed"]
 from = "triage"
-to = "outcome gate"
+to = "prove tests"
 when = "result == 'confirmed'"
 order = 1
+
+[workflows.finding.edges."prove tests: ok"]
+from = "prove tests"
+to = "outcome gate"
+when = "result == 'ok'"
+order = 1
+
+[workflows.finding.edges."prove tests: unproven"]
+from = "prove tests"
+to = "triage"
+when = "result == 'unproven'"
+order = 2
+return = true
+limit_of = "triage"
+
+# `not run`: nothing is filed unproven unasked.
+[workflows.finding.edges."prove tests: owner"]
+from = "prove tests"
+to = "@owner"
 
 [workflows.finding.edges."triage: disproved"]
 from = "triage"

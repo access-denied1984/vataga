@@ -20,8 +20,37 @@ from tests.engine.test_run import REPOSITORY
 from tests.engine.test_run_add_tasks import Tracker as AddTracker
 
 RECORD = dict(location="vataga/engine/run.py:120", seen="the retry loop never stops", why="the counter is reset on every pass")
-TRIAGE = {"cause": "run.py:120 resets the counter", "reproduction": "pytest tests/test_run.py::test_retry fails", "test": "test_retry_stops: it stops after 3",
-          "reason": "the loop runs forever", "tasks": [{"title": "run: the retry loop stops", "body": "Cause and the failing test."}]}
+BUG_TEST = "tests/bugs/test_retry.py"
+BUG = {"path": BUG_TEST, "text": "def test_retry_stops():\n    assert retries() == 3\n"}
+TRIAGE = {"cause": "run.py:120 resets the counter", "reproduction": "pytest tests/test_run.py::test_retry fails",
+          "reason": "the loop runs forever", "tasks": [{"title": "run: the retry loop stops", "body": "Cause and the failing test.", "test": BUG}]}
+
+
+class Runner:
+    """The command runner of `prove tests`: a run reports the next of `reports`, and when none is left a failure of each file it names."""
+    def __init__(self):
+        self.reports, self.done = [], {}
+
+    def start(self, handle, folder, command, isolate=False):
+        failed = "".join(f"FAILED {word}::test_it - boom\n" for word in command.split() if word.endswith(".py"))
+        self.done[handle] = self.reports.pop(0) if self.reports else failed
+
+    def poll(self, handle):
+        return "finished" if handle in self.done else "unknown"
+
+    def result(self, handle):
+        return {"exit": 1, "tail": self.done[handle]}
+
+    def output(self, handle):
+        return self.done[handle]
+
+    def stop(self, handle, force=False):
+        return "gone"
+
+    kill = stop
+
+    def age(self, handle):
+        return 0
 
 
 def investigate(outcome, reason="because", **more):
@@ -75,11 +104,12 @@ class Git(base.Git):
 def world_of(tmp_path, script, settings_text="", tracker=None, confirm="none"):
     folder = tmp_path / "machine"
     folder.mkdir(parents=True)
-    (folder / "engine.toml").write_text(f'[repository_defaults]\nworkflows = ["task", "finding"]\n[skills]\nadapter = "none"\n[repository_defaults.cards]\nconfirm = "{confirm}"\n{settings_text}')
+    (folder / "engine.toml").write_text(f'[repository_defaults]\nworkflows = ["task", "finding"]\n[skills]\nadapter = "none"\n[repository_defaults.cards]\nconfirm = "{confirm}"\n[repositories.{REPOSITORY}]\nrerun = "rerun {{tests}}"\n{settings_text}')
     loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world = base.World(tmp_path)
     agent = base.Agent(world, script)
     engine = run.Engine(loaded, REPOSITORY, tracker or Tracker(), base.Host(world), Git(world), agent, state=tmp_path / "state", choose=base.PICK)
+    engine.command = Runner()
     return engine, agent
 
 
@@ -301,7 +331,7 @@ def test_an_investigate_without_an_outcome_is_refused_and_makes_nothing(tmp_path
 
 
 def test_investigate_runs_triage_and_confirmed_makes_the_tasks_at_the_chosen_place(tmp_path):
-    engine, ref, last = run_with(tmp_path, investigate("standalone after epic"), [("confirmed", {**TRIAGE, "tasks": [{"title": "a", "body": "x"}, {"title": "b", "body": "y"}]})])
+    engine, ref, last = run_with(tmp_path, investigate("standalone after epic"), [("confirmed", {**TRIAGE, "tasks": [{"title": "a", "body": "x", "test": BUG}, {"title": "b", "body": "y", "test": {**BUG, "path": "tests/bugs/test_other.py"}}]})])
     assert [s["role"] for s in engine.agent.started] == ["orchestrator", "triage"]
     assert sorted(engine.tracker.edges) == [100, 101] and all(blockers == ["E1"] for blockers in engine.tracker.edges.values())
 

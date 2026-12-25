@@ -4,14 +4,14 @@ Feature: A bug starts with its test
 
   Rule: A finding is a task only with a test that fails
 
-    @target @task-1527
+    @task-1527
     Scenario: The test of a bug fails on the target
       Given a finding is looked into, and triage confirms it with a test
       And the test fails on the target
       When the engine works for 20 minutes
       Then one task is filed for the finding, and its text holds the test
 
-    @target @task-1527
+    @task-1527
     Scenario Outline: A test that does not show the bug goes back to triage
       Given a finding is looked into, and triage confirms it with a test
       And the test <outcome> on the target
@@ -24,13 +24,13 @@ Feature: A bug starts with its test
         | passes        | passes without the change    |
         | does not run  | was not reported             |
 
-    @target @task-1527
+    @task-1527
     Scenario: A finding confirmed without a test is not filed
       Given a finding is looked into, and triage confirms it without a test
       When the engine works for 20 minutes
       Then no task is filed for the finding
 
-    @target @task-1527
+    @task-1527
     Scenario: A test that cannot be run is for the owner to decide
       Given the repository names no command that runs one test
       And a finding is looked into, and triage confirms it with a test
