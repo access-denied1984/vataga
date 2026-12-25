@@ -7731,6 +7731,9 @@ push = "owner"
 confirm = "owner"                 # owner: the owner confirms the cards a role proposes before they are filed | none: they are filed without asking; schemes read it as `setting('cards.confirm')`
 size_labels = { s = "size/s", m = "size/m", l = "size/l" }   # {key: label}: the tracker label `split task` and `add tasks` make for a card `size` (`add tasks` adds it to its own `args.labels`); a label the repository lacks is not created (the card is made without it, with a notice)
 
+[repository_defaults.task_filing]
+parser = "steps"                  # what reads a task: steps (the plan is the section `## Steps`) | "" (no plan, no fields) | an entry point of the group `vataga.plan.parsers`
+
 [repository_defaults.qa]
 label = "qa"                       # the task label that sends a task to the role `qa`; schemes read it as `setting('qa.label')`
 

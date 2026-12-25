@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
 from ..dispatch.application.problems import PLACES
+from ..plan.adapters import parser_named
 from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
@@ -191,6 +192,11 @@ CHECK_TABLES = {name: _declared(entry.SETTINGS) for name, entry in CHECKS.items(
 CARDS = Table({
     "confirm": Leaf("str", enum=CARDS_CONFIRM, description="`owner`: the owner confirms the cards a role proposes before they are filed. `none`: they are filed without asking. Schemes read it as `setting('cards.confirm')`."),
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
+})
+
+# `repository_defaults.task_filing` and `repositories.<r>.task_filing`: how a task is filed (docs/engine-settings.md, "task_filing").
+TASK_FILING = Table({
+    "parser": Leaf("str", empty=True, description="The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."),
 })
 
 # `repository_defaults.approvals` and `repositories.<r>.approvals`: whether each of these writes waits for the owner's yes.
@@ -744,6 +750,7 @@ SPEC = Table({
         RERUN_TABLE: CHECKS_TABLE,
         "findings": FINDINGS,
         "cards": CARDS,
+        "task_filing": TASK_FILING,
         "steps": PLAN_STEPS,
         "qa": QA,
         "stack_in_epic": Leaf("bool", description="true: a member of an epic starts on the branch of its blocker whose open PR holds the heads of the PRs of its other open blockers (it waits when none holds the others; a blocker without a PR is waited for but does not move the member off the open member blocker's branch); when the blocker merges, its own PR is retargeted onto the epic branch, or onto the branch of another open blocker that then holds the rest; needs merge_method = \"merge\"."),
@@ -811,6 +818,7 @@ SPEC = Table({
         **CHECK_TABLES,
         "findings": FINDINGS,
         "cards": CARDS,
+        "task_filing": TASK_FILING,
         "steps": PLAN_STEPS,
         "qa": QA,
         "pr_body": _text(),
@@ -1651,6 +1659,15 @@ class Settings:
                     if value and value not in known:
                         self.fail(path, f"is {value!r}, which is no language tag (known: {', '.join(known)})", layer=layer)
 
+    def check_task_parsers(self):
+        """`task_filing.parser` names a parser there is: the value for every repository and each repository's own."""
+        for repository in ["", *self.names("repositories")]:
+            try:
+                parser_named(self.repository_value(repository, "task_filing.parser"))
+            except LookupError as error:
+                own = f"repositories.{repository}.task_filing.parser"
+                self.fail(own if own in self.values else "repository_defaults.task_filing.parser", f"cannot be used: {error}", repository or None)
+
     def check_pauses(self):
         """`providers.<p>.paused_until` is `"always"` or an ISO 8601 time with an offset."""
         for path in self.values:
@@ -1679,6 +1696,7 @@ class Settings:
         self.check_web()
         self.check_look()
         self.check_languages()
+        self.check_task_parsers()
         self.check_ports()
         self.check_pauses()
         self.check_adapters()

@@ -1,8 +1,9 @@
 """Every reader of a plan in the engine asks the parser of the repository (`plan_steps.parser_of`), not the section `## Steps`."""
 import pytest
 
-from vataga.engine import plan_steps, run
+from vataga.engine import plan_steps, run, settings
 from vataga.engine.fleet.hub import Hub
+from vataga.plan.adapters import StepsParser
 from vataga.plan.domain import Filed, Plan, Step
 from tests.engine.test_settings import home  # noqa: F401  (fixture)
 from tests.engine.test_task_facts_choice import sized_ctx
@@ -51,3 +52,20 @@ def test_the_hub_counts_the_steps_of_the_parser(boxes, home, tmp_path):
     ctx = ctx_with_boxes(home, tmp_path)
     filed = plan_steps.filed_of(ctx.loaded, ctx.ref.repository, ctx.subject.body, ())
     assert [step and step.goal for step in Hub.possible_steps(filed, ())] == ["First", None]
+
+
+def test_the_settings_name_the_parser_of_a_repository(home):
+    loaded = home.load()
+    assert loaded.value("repository_defaults.task_filing.parser") == "steps"
+    assert isinstance(plan_steps.parser_of(loaded, "o/r"), StepsParser)
+    home.repository_layer('[repositories."o/r".task_filing]\nparser = ""\n')
+    loaded = home.load()
+    assert dict(plan_steps.parser_of(loaded, "o/r").fields) == {}
+    assert isinstance(plan_steps.parser_of(loaded, "o/other"), StepsParser)
+
+
+@pytest.mark.parametrize("table", ["repository_defaults", 'repositories."o/r"'])
+def test_settings_that_name_no_parser_are_refused(home, table):
+    home.repository_layer(f'[{table}.task_filing]\nparser = "checklst"\n')
+    with pytest.raises(settings.SettingsError, match="task_filing.parser .*no parser 'checklst'"):
+        home.load()

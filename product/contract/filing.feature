@@ -83,7 +83,7 @@ Feature: A task is not started until it keeps the filing contract
 
   Rule: The settings name the parser that reads the tasks
 
-    @target @task-1547
+    @task-1547
     Scenario: A repository brings a parser of its own
       Given a package adds the parser "checklist", which takes each open checkbox for a step
       And the repository names the parser "checklist"
@@ -91,12 +91,12 @@ Feature: A task is not started until it keeps the filing contract
       When the engine works for 20 minutes
       Then the worker of task 1 was given one checkbox at a time
 
-    @target @task-1547
+    @task-1547
     Scenario: A parser nobody added is refused with the settings
       When the repository names the parser "checklst"
       Then the settings are refused, and the refusal says "no parser 'checklst'"
 
-    @target @task-1547
+    @task-1547
     Scenario: Without a parser nothing is asked of a task, and it is worked whole
       Given the repository names no parser
       And task 1 is filed with 2 steps, a test for each, and no size

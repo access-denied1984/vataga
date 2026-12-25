@@ -3,7 +3,7 @@
 `of` is the one place that says which steps are done and which is next: the facts, the step a run is given and the step `step tests` checks all
 read it. The counts of the current round (`tries`, `uncounted_visits`) and the `{step}` part of the worker's prompt are here too.
 """
-from ..plan.adapters import StepsParser
+from ..plan.adapters import parser_named
 from ..plan.application import progress, read, size_of
 from .outcomes import pairs
 
@@ -19,7 +19,8 @@ def passed_of(entries, key):
 
 def parser_of(loaded, repository):
     """The task parser of `repository`: every reader of a plan asks this one."""
-    return StepsParser()
+    name = loaded.repository_value(repository, "task_filing.parser")
+    return loaded.derived(("task parser", name), lambda: parser_named(name))
 
 
 def size_labels_of(loaded, repository):
