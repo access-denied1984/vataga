@@ -905,7 +905,8 @@ task whose blocker's branch fails the test waits (`checks: base moved` ends the 
 
 A task whose body has a section `## Steps` is worked one step per run of the worker.
 After each run the step `step tests` runs the step's `Green:` ids with `repositories.<r>.rerun`, under `checks.outcome_from` and
-`checks.rerun_timeout`; without `rerun` the step is done by its commit.
+`checks.rerun_timeout`; without `rerun` the step is done by its commit. An id without brackets stands for every reported test of that name
+(a parametrized test, a scenario outline): it passed when at least one was reported and all of them passed.
 
 - `steps.tries` (repository, shipped 2): the runs a step is given before a failed check of its tests spends a round of the worker. A step run within
   them spends none.
