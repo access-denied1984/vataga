@@ -3526,6 +3526,11 @@
               "minimum": 1,
               "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
             },
+            "tests": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The folder of the repository a new test of a bug is written in (shipped `tests/bugs/`): the action `prove tests` sees it fail there."
+            },
             "outcomes": {
               "type": "object",
               "additionalProperties": false,
@@ -4392,6 +4397,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "description": "The findings the notice `findings not looked into` lists before `… and <n> more`."
+              },
+              "tests": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The folder of the repository a new test of a bug is written in (shipped `tests/bugs/`): the action `prove tests` sees it fail there."
               },
               "outcomes": {
                 "type": "object",

@@ -837,13 +837,15 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
   notice, when it opens; a finding added to an open notice changes its output and sends nothing. A finding listed there is not entered later when the
   workflow is enabled: nothing reads the records back. With `"journal"` journal 0 keeps the records and there is no notice.
 - `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
+- `tests` (shipped `tests/bugs/`): the folder a new test of a bug is written in; the action `prove tests` runs it there on the target and it has to fail.
+  The load of the settings warns of a repository that runs such a workflow and names no `rerun`: nothing can run the test there.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
 `finding` does not run it; one workflow takes the findings of one source, so a copy with
 `starts_from = "file"` or `"tracker label"` takes those) runs a finding through the role `orchestrator`, which answers `investigate` (with `outcome`
 and `reason`), `drop` (with `reason`: a duplicate of an open task or a known limit, or no defect) or `escalate`. `investigate` runs the role `triage`:
-`confirmed` files the tasks of its `tasks` by `add tasks` as the outcome says and closes the finding with a link, `disproved` closes it with its reason,
+`confirmed` goes to the action `prove tests` (the `test` of each task has to fail on the target: `unproven` runs `triage` again within its rounds, told why, and `not run` asks the owner); `add tasks` files the proven tasks as the outcome says, their text ending with the section `## Test`, and the finding is closed with a link; `disproved` closes it with its reason,
 `escalate` asks the owner. With `cards.confirm = "owner"` the tasks to be filed wait for the owner's yes first (`owner yes on tasks`: one line `- <title>` per task; `no` ends the finding); with `none` they are filed at once, the finding ends, and the owner gets the notice `filed`: a row of the inbox, one for each finding, that closes when it was sent to the phone (in the digest, or by itself) or by `seen`. A place the owner chose (`owner decides place`) is not asked twice and gets no notice; the steps that count as asked are `args.unless_asked` of the `close finding` node. `telegram.digest` (default `["filed"]`) lists the notices that go into the digest, by the name of the notice (what its text starts with); `[]` sends each by itself. `telegram.digest_at` (default `["09:00"]`) lists the local times the digest is sent; `"Mon 09:00"` is one weekday; with nothing to tell nothing is sent; a question is always sent at once. A digest, or a notice `filed` sent by itself, that the phone refused is tried again no sooner than `daemon.poll_interval` later. The outcomes are carried out as data, by the args of `add tasks` (`field = "tasks"`, `placed_by` = the orchestrator, whose
 `outcome` and `reason` end the text of each new task):
 
@@ -852,7 +854,7 @@ and `reason`), `drop` (with `reason`: a duplicate of an open task or a known lim
 | `standalone` | `parent = "none"` |
 | `standalone after epic` | `parent = "none"`, `blocked_by = "epic"` |
 | `attach to epic` | `parent = "epic"` |
-| `comment on task` | the action `comment on task`: the open task `data.task` of the orchestrator gets the finding and triage's cause, reproduction and test; no task is made |
+| `comment on task` | the action `comment on task`: the open task `data.task` of the orchestrator gets the finding and triage's cause, reproduction and the test of each of its tasks; no task is made |
 | `ask owner` | an owner item (`owner decides place`: `file standalone` or `stop`) |
 
 The epic of a finding is the epic of the task it was seen in (`origin`); a finding entered by the command, the file or a label has no origin, and `attach to
