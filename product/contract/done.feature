@@ -2,7 +2,7 @@ Feature: A task is done when its examples are on
 
   Rule: A task is not merged while its own examples are off
 
-    @target @task-1526
+    @task-1526
     Scenario: A task that leaves its example off goes back to its worker
       Given task 1 has an example that is not built yet
       And the worker of task 1 leaves the example off
