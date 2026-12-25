@@ -1805,10 +1805,13 @@ def unheld(ctx, head):
 
 def run_rules(ctx, step):
     """the head changes the files of `rules.paths` only by taking the target tag out of the tags of the examples of its task (or of a task it is
-    a part of; for an epic, of its members). `ok`, or `changed` with the problems. A parent the tracker cannot read holds the step."""
+    a part of; for an epic, of its members). The test the task's text gave when its round began is in the head as it was written, and may be
+    added to the rules; a repository with no `rules.paths` holds the head to that too. `ok`, or `changed` with the problems. A parent the
+    tracker cannot read holds the step."""
     paths = repository_value(ctx, "rules.paths")
+    given = given_test(ctx)
     head = ctx.facts.head
-    if not paths or not head:
+    if not (paths or given) or not head:
         return Done("ok", head=head)
     base_from, fetch = ctx.source()
     branch = merge_target(ctx, ctx.args["merge"])
@@ -1816,14 +1819,27 @@ def run_rules(ctx, step):
     if fetch:
         ctx.git.fetch(branch, *unheld(ctx, head))
     try:
-        numbers = numbers_of_rules(ctx)
+        numbers = numbers_of_rules(ctx) if paths else []
     except Unreadable as why:        # a tracker read failed: the rules action waits for the tracker
         return Pending(str(why), wait={"waiting_for": "tracker_read"})
     fork = ctx.git.fork_point(target, head)
     changed = [path for path in ctx.git.changed_paths(target, head, renames=False) if rules_module.under(path, paths)]
-    found = rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
-                                  {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
+    found = []
+    if given and "problem" in given:
+        found.append(given["problem"])
+    elif given:
+        path = given["path"]
+        found, settled = bug_tests.held(given, ctx.git.text_at(fork, path), ctx.git.text_at(head, path))
+        if settled:
+            changed = [other for other in changed if other != path]
+    found += rules_module.problems(rules_module.own_tags(repository_value(ctx, "rules.task_tag"), numbers), repository_value(ctx, "rules.target_tag"),
+                                   {path: ctx.git.text_at(fork, path) for path in changed}, {path: ctx.git.text_at(head, path) for path in changed})
     return Done("changed", {"problems": found}, head=head) if found else Done("ok", head=head)
+
+
+def given_test(ctx):
+    """The test the round's journal holds (`keep_given_test`), or None."""
+    return next((e["given_test"] for e in reversed(ctx.entries[last_ended(ctx.entries) + 1:]) if "given_test" in e), None)
 
 
 class Unreadable(Exception):

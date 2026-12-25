@@ -7661,7 +7661,7 @@ rerun_timeout = 900                  # seconds a rerun, or the setup of the base
 test_place_from = '^(?P<file>[^:\s]+)::(?P<name>[^\[\s]+)'    # groups file and name over a test id: the place of the test (`::` in the name is a `.`)
 
 [repository_defaults.rules]
-paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no check, no `{rules}` part
+paths = []                         # the folders (ending in `/`), files and globs of the rules a task may not change; [] = no rules: no `{rules}` part, and the check holds only the test a task's text gives
 task_tag = "@task-{number}"        # the tag that names a task's examples
 target_tag = "@target"             # the tag that keeps an example that is not built yet out of the run
 question_kind = "product"          # the kind a role marks a question about a wrong rule with; one of questions.always_owner

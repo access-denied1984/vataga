@@ -1,12 +1,15 @@
 """The test a task's text gives: the first step of a round journals it, and the round keeps that one."""
 from dataclasses import replace
 
+import pytest
+
 from tests.engine.test_run import SCRIPT, Tracker, build, drive, journal
 from vataga.findings.application import bug_tests
 
 PATH = "tests/bugs/test_total.py"
 TEXT = "def test_total():\n    assert False\n"
 BODY = bug_tests.write("the body", PATH, TEXT)
+NOT_GIVEN = f"{PATH}: it is not the test the task gives"
 
 
 class Edited(Tracker):
@@ -65,3 +68,31 @@ def test_a_restarted_task_reads_its_text_again(tmp_path):
     tracker.body = bug_tests.write("the body", PATH, "changed = 1\n")
     drive(engine, 1)
     assert kept(tmp_path)[-1] == {"path": PATH, "text": "changed = 1\n"}
+
+
+def checked(engine):
+    """What the `rules` step said, the first time the engine ran it."""
+    for outcome in drive(engine, 12):
+        if getattr(outcome.decision, "name", None) == "rules":
+            return outcome.result
+    raise AssertionError("the rules step did not run")
+
+
+def test_a_section_that_cannot_be_read_is_a_problem(tmp_path):
+    engine, _ = built(tmp_path, f"the body\n\n## Test\n\nFile: `{PATH}`\n\n```python\nnever closed\n")
+    engine.git.fetch, engine.git.changed_paths = lambda *refs: None, lambda *args, **kwargs: []     # the fakes' git has no diff
+    assert checked(engine) == "changed"
+    [problems] = [e["data"]["problems"] for e in journal(tmp_path).read() if e.get("result") == "changed"]
+    assert problems == [bug_tests.UNREADABLE]
+
+
+@pytest.mark.parametrize("before, after, problems, settled", [
+    (None, TEXT, [], True),                                     # added as it was written
+    (TEXT, TEXT, [], True),                                     # the target holds it already
+    (None, None, [NOT_GIVEN], True),                            # left out
+    (None, TEXT + "\n", [NOT_GIVEN], True),                     # changed
+    (TEXT, "changed = 1\n", [NOT_GIVEN], True),
+    ("another = 1\n", TEXT, [], False),                         # a rule that was there is changed: the rules say so
+])
+def test_the_given_test_is_held_as_it_was_written(before, after, problems, settled):
+    assert bug_tests.held({"path": PATH, "text": TEXT}, before, after) == (problems, settled)
