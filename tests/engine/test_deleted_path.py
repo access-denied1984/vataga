@@ -1,4 +1,4 @@
-"""What is left after the old decider and the step flags went (task 47d): a leftover journal, the shipped tags, `begun` with no `on_end`."""
+"""The old decider is gone (task 47d): nothing in the engine or the tests reaches `decide`, `Workflow`, `STEPS` or `ENGINE_OWN`."""
 import pytest
 
 from vataga.engine import run
