@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>kochet: открытая задача (макет)</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0F1728;--side:#0B1220;--card:#162038;--tx:#EEF3FF;--mu:#B3C0DC;--ln:#ffffff17;--hi:#ffffff0f;--you:#F0A93B;--on-you:#17130F;--work:#86B6FF;--ok:#74CBA0;--main:#EEF3FF;--on-main:#0F1728}
+.day{--bg:#FBFCFE;--side:#F1F4FA;--card:#FFFFFF;--tx:#131C2E;--mu:#465474;--ln:#131c2e1c;--hi:#131c2e0a;--work:#2563C4;--ok:#1C7A4C;--main:#131C2E;--on-main:#FBFCFE}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--tx);font:15px/1.5 Onest,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+h1,h2,h3,p,ul{margin:0;padding:0}ul{list-style:none}:focus-visible{outline:2px solid var(--work);outline-offset:2px}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px}
+.app{display:grid;grid-template-columns:200px minmax(0,1fr);height:100dvh}
+nav{background:var(--side);border-right:1px solid var(--ln);padding:18px 12px;display:flex;flex-direction:column;gap:2px}
+.logo{font-weight:700;font-size:22px;letter-spacing:-.03em;padding:0 10px 18px}.logo i{display:inline-block;width:4px;height:4px;background:#D8392B;margin-left:2px}
+nav button{padding:8px 10px;border-radius:9px;color:var(--mu);display:flex;justify-content:space-between;gap:6px}nav button:hover{background:var(--hi)}nav button.on{background:var(--hi);color:var(--tx);font-weight:500}
+nav b{background:var(--you);color:var(--on-you);border-radius:9px;font-size:12px;padding:0 7px;line-height:20px}
+main{display:flex;flex-direction:column;min-width:0;height:100dvh}
+.scroll{flex:1;overflow:auto}.page{max-width:1080px;margin:0 auto;padding:22px 32px 40px}
+.crumb{display:flex;align-items:center;gap:12px;color:var(--mu);font-size:14px}.crumb .sp{flex:1}
+.link{color:var(--mu);border-radius:8px;padding:5px 9px;margin:0 -4px}.link:hover{background:var(--hi);color:var(--tx)}
+h1{font-size:28px;line-height:1.22;letter-spacing:-.02em;margin:10px 0 6px;font-weight:600;text-wrap:balance}
+.state{display:flex;align-items:center;gap:8px;font-weight:500}.state:before{content:"";width:8px;height:8px;background:currentColor}
+.state.you{color:var(--you)}.day .state.you{color:var(--tx)}.day .state.you:before{background:var(--you)}.state.work{color:var(--work)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:32px;margin-top:22px;align-items:start}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:14px}
+.sum>section{padding:18px 22px}.sum>section+section{border-top:1px solid var(--ln)}
+h2{font-size:13px;color:var(--mu);font-weight:500;margin-bottom:6px}
+.lead{font-size:17px;line-height:1.5}
+.facts li{display:grid;grid-template-columns:20px minmax(0,1fr);margin-top:8px}.facts li:before{content:"✓";color:var(--ok)}.facts li.no:before{content:"!";color:var(--tx);font-weight:700}.facts li.back:before{content:"↩";color:var(--mu)}
+.facts small{display:block;color:var(--mu);font-size:14px}
+.sum>section.need{box-shadow:inset 3px 0 0 var(--you)}
+.q{font-size:20px;line-height:1.35;font-weight:600;margin-bottom:12px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.btn{min-height:44px;padding:9px 18px;border-radius:10px;border:1px solid var(--ln);font-weight:600;display:inline-flex;align-items:center;justify-content:center}.btn:hover{background:var(--hi)}
+.btn.you,.btn.you:hover{background:var(--you);border-color:var(--you);color:var(--on-you)}
+.opt{display:block;width:100%;border:1px solid var(--ln);border-radius:11px;padding:12px 15px;margin-top:8px}.opt:hover{background:var(--hi);border-color:var(--you)}
+.opt.advised{border-color:var(--you)}.opt em{font-style:normal;font-size:12px;border:1px solid var(--you);border-radius:6px;padding:0 6px;margin-left:8px;white-space:nowrap}.opt b{font-weight:600}.opt span{display:block;color:var(--mu);font-size:14px}
+.how{margin-top:30px}.how>h3{font-size:16px;font-weight:600;margin-bottom:8px}
+.ev{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;padding:12px 0;border-top:1px solid var(--ln)}
+.ev time{color:var(--mu);padding-top:2px}
+.who{font-weight:600;text-decoration:underline;text-decoration-color:var(--ln);text-underline-offset:4px}.who:hover{text-decoration-color:currentColor}
+.ev p{color:var(--mu)}.ev.me p{color:var(--tx)}
+details summary{cursor:pointer;color:var(--mu);font-size:14px;margin-top:4px}details ul{margin-top:6px;border-left:2px solid var(--ln);padding-left:12px}details li{font-size:14px;color:var(--mu);padding:2px 0}
+.now{color:var(--work)!important}
+.seen{font-size:13px;color:var(--mu);margin-top:2px}
+aside h2{margin:0 0 4px}aside section{padding:0 0 18px;margin-bottom:18px;border-bottom:1px solid var(--ln)}aside section:last-child{border:0}
+.ag{display:flex;width:100%;gap:10px;align-items:center;padding:8px;margin:0 -8px;border-radius:10px;width:calc(100% + 16px)}.ag:hover{background:var(--hi)}
+.ag i{width:9px;height:9px;flex:none;background:var(--ok)}.ag i.w{background:var(--work)}.ag i.a{background:var(--you)}.ag i.o{background:var(--mu);opacity:.4}
+.ag span{flex:1;line-height:1.3}.ag small{display:block;color:var(--mu);font-size:13px}.ag em{font-style:normal;color:var(--mu);font-size:13px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;margin:0;font-size:14px}dt{color:var(--mu)}dd{margin:0;text-align:right}
+.bar{border-top:1px solid var(--ln);padding:12px 32px calc(12px + env(safe-area-inset-bottom));background:var(--bg)}
+.bar form{max-width:1016px;margin:0 auto;display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:6px 6px 6px 14px}
+.bar input{flex:1;min-width:0;background:none;border:0;outline:0;min-height:40px}
+.bar p:empty{display:none}.bar p{max-width:1016px;margin:6px auto 0;font-size:13px;color:var(--mu)}
+.drawer{position:fixed;inset:0 0 0 auto;width:min(440px,100%);background:var(--bg);border-left:1px solid var(--ln);display:none;flex-direction:column;z-index:6;box-shadow:-20px 0 50px #0006}
+.drawer.open{display:flex}.drawer header{display:flex;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--ln)}.drawer header b{flex:1}
+.drawer .msgs{flex:1;overflow:auto;padding:18px}.drawer .msgs p{margin-bottom:14px}.drawer .msgs p.me{background:var(--hi);border-radius:12px;padding:9px 13px;margin-left:50px}
+.drawer form{display:flex;gap:8px;padding:12px;border-top:1px solid var(--ln)}.drawer input{flex:1;min-width:0;background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:0 12px;min-height:44px}
+.more{position:relative}.menu{position:absolute;right:0;top:34px;width:250px;padding:6px;display:none;z-index:4;box-shadow:0 12px 30px #0005}.menu.open{display:block}.menu button{display:block;width:100%;padding:9px 11px;border-radius:8px;color:var(--tx)}.menu button:hover{background:var(--hi)}
+.mock{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:8;display:flex;gap:2px;padding:4px;background:#000d;color:#fff;border:1px dashed #fff8;border-radius:12px;font-size:12px;white-space:nowrap}
+.mock button{padding:5px 9px;border-radius:8px}.mock button.on{background:#fff;color:#000}
+.toast{position:fixed;left:50%;transform:translateX(-50%);top:14px;background:var(--main);color:var(--on-main);padding:9px 16px;border-radius:10px;z-index:9;display:none;max-width:92vw}
+.tabs{display:none}
+@media(max-width:1020px){.cols{grid-template-columns:1fr}aside{border-top:1px solid var(--ln);padding-top:18px}}
+@media(max-width:760px){.app{display:block}nav{display:none}.page{padding:12px 16px 80px}h1{font-size:20px}.sum>section.want{display:none}.acts{gap:6px}.bar{padding:8px 12px 10px}.sum>section{padding:15px 16px}.acts .btn{flex:1 1 45%;padding:8px}.acts .link{flex:1 1 100%;text-align:center}.cols{margin-top:16px;gap:24px}.mock{bottom:100px}.ev{grid-template-columns:46px minmax(0,1fr)}}
+</style></head><body>
+<div class="app">
+<nav aria-label="Разделы"><div class="logo">kochet<i></i></div>
+<button>Пульт</button><button class="on">Задачи <b>2</b></button><button>Агенты</button><button>Проекты</button><button>Отчёт</button><button>Настройки</button></nav>
+<main><div class="scroll"><div class="page" id="page"></div></div>
+<div class="bar"><form id="say"><input id="msg" autocomplete="off" aria-label="Комментарий к задаче" placeholder="Комментарий к задаче"><button class="btn" id="send">Отправить</button></form><p id="hint"></p></div></main>
+</div>
+<div class="drawer" id="drawer" role="dialog" aria-label="Чат с агентом"></div>
+<div class="toast" id="toast" role="status"></div>
+<div class="mock" id="mock" aria-label="Переключатель макета"></div>
+<script>
+let S={state:'merge',day:false,mine:[],answer:''};
+const $=s=>document.querySelector(s),esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const ev=(t,who,text,extra='',cls='')=>`<div class="ev ${cls}"><time class="mono">${t}</time><div>${who}<p>${text}</p>${extra}</div></div>`;
+const who=n=>`<button class="who" data-chat="${n}">${n}</button>`;
+const steps=(n,a)=>`<details><summary>${n}</summary><ul>${a.map(x=>`<li>${x}</li>`).join('')}</ul></details>`;
+const W=ev('06:59',who('Исполнитель'),'Убрал старую часть. Теперь всю работу делает новая.',steps('Что делал по шагам',['Научил новую часть отвечать приложению и чатам','Передал ей обновление программы и уход за машиной','Перенёс тесты','Удалил старую часть и её тесты']));
+const V=ev('07:20',who('Ревьюер'),'Вернул на доработку.');
+const F=ev('08:21',who('Исполнитель'),'Исправил замечания ревью.',steps('Что исправил',['Программа берёт только свои проекты','При остановке закрывает за собой агентов','Не перечитывает закрытые задачи','Поправил описания настроек']));
+const want=`<section class="want"><h2>Что хотели</h2><p class="lead">Всё делает новая часть программы, старую можно убрать.</p></section>`;
+const STATES={
+merge:()=>({label:'Ждёт твоего решения',cls:'you',
+ sum:want+`<section><h2>Что получилось</h2><p class="lead">Старая часть удалена, всю работу делает новая.</p><ul class="facts">
+<li><div>Проверки на GitHub прошли</div></li>
+<li><div>Ревью пройдено со второго раза<small>замечания исправлены</small></div></li>
+<li class="no"><div>Одна проверка не запустилась<small>не видно, не залезают ли части программы друг в друга</small></div></li></ul></section>
+<section class="need"><h2>Нужно от тебя</h2><p class="q">Принять работу?</p><p>Тесты и ревью пройдены, но одна проверка не запустилась. После «Принять» изменения попадут в общую ветку.</p>
+<div class="acts"><button class="btn you" data-do="Принято. Изменения сливаются">Принять</button><button class="btn" data-focus="back">Вернуть на доработку</button><button class="link" data-do="Откроется список изменений на GitHub">Посмотреть изменения</button></div></section>`,
+ log:W+V+F+ev('08:50','<b>kochet</b>','Проверки прошли, работа готова к слиянию.'),
+ ag:[['Исполнитель','ok','закончил','1 ч 40 мин'],['Ревьюер','ok','принял работу','28 мин']]}),
+ask:()=>({label:'Агент ждёт твоего ответа',cls:'you',
+ sum:want+`<section><h2>Что уже сделано</h2><p class="lead">Новая часть уже делает всю работу. Часть тестов ещё проверяет старую.</p><ul class="facts">
+<li><div>Готовы три шага из четырёх</div></li><li><div>Затронутые тесты прошли</div></li><li class="no"><div>Весь набор тестов не запускался</div></li></ul></section>
+<section class="need"><h2>Нужно от тебя · спрашивает Исполнитель</h2><p class="q">Что делать со старыми тестами?</p>
+<button class="opt advised" data-do="Ответ отправлен, Исполнитель продолжает"><b>Переписать под новую часть</b><em>агент советует</em><span>Дольше, зато тесты проверяют то, что есть сейчас</span></button>
+<button class="opt" data-do="Ответ отправлен, Исполнитель продолжает"><b>Перенести как есть</b><span>Быстрее, но часть тестов будет проверять то, чего уже нет</span></button>
+<p class="seen" style="margin-top:10px">Или напиши свой ответ в поле внизу.</p></section>`,
+ log:ev('05:10','<b>kochet</b>','Задача взята из очереди.')+ev('06:30',who('Исполнитель'),'Убрать старую часть мешают 294 теста. Нужно решить, что с ними делать.',steps('Что делал по шагам',['Прочитал задачу и план','Сделал три шага из четырёх','Запустил затронутые тесты'])),
+ ag:[['Исполнитель','a','ждёт ответа','1 ч 20 мин'],['Ревьюер','o','ещё не начинал','']]}),
+work:()=>({label:'Идёт работа, от тебя ничего не нужно',cls:'work',
+ sum:want+`<section><h2>Сейчас</h2><p class="lead">Исполнитель исправляет замечания ревью.</p><p class="now" style="margin-top:4px">● Запускает тесты, 3 мин</p><ul class="facts"><li><div>Основная работа сделана<small>старая часть удалена</small></div></li><li class="back"><div>Ревью вернуло на доработку</div></li></ul></section>
+<section><h2>Дальше</h2><p>Повторное ревью и проверки. Потом kochet спросит тебя, сливать ли.</p></section>`,
+ log:W+V+ev('07:25',who('Исполнитель'),'Взялся за замечания ревью.'),
+ ag:[['Исполнитель','w','исправляет','1 ч 05 мин'],['Ревьюер','o','вернул на доработку','19 мин']]})};
+function field(){const ask=S.state==='ask'&&!S.answer;$('#msg').placeholder=S.back?'Что исправить?':ask?'Свой ответ Исполнителю':'Написать всем агентам';$('#send').textContent=S.back?'Вернуть':'Отправить';$('#hint').textContent=S.back?'Задача вернётся в работу. Esc – отменить':''}
+function draw(){const s=STATES[S.state]();document.documentElement.className=S.day?'day':'';
+const mine=S.mine.map(m=>ev('сейчас','<b>Ты</b>',esc(m),'<div class="seen">отправлено</div>','me')).join('');
+const done=S.answer;
+$('#page').innerHTML=`<div class="crumb"><button class="link" data-do="Вернёт к списку задач">← Задачи</button><span>vataga <span class="mono">#1298</span></span><span class="sp"></span><div class="more"><button class="link" data-menu aria-haspopup="true">Ещё ⋯</button><div class="menu card" id="menu">${['Остановить задачу','Начать заново на новой ветке','Начать заново на той же ветке','Открыть задачу в GitHub','Открыть PR','Полный журнал'].map(x=>`<button data-do="${x}: в макете не нарисовано">${x}</button>`).join('')}</div></div></div>
+<h1>Убрать старую часть программы, которую заменила новая</h1><div class="state ${done?'work':s.cls}">${done||s.label}</div>
+<div class="cols"><div><div class="card sum">${s.sum}</div><div class="how"><h3>Как шла работа</h3>${s.log}${mine}</div></div>
+<aside><section><h2>Агенты: нажми, чтобы спросить</h2>${s.ag.map(a=>`<button class="ag" data-chat="${a[0]}"><i class="${a[1]}"></i><span>${a[0]}<small>${a[2]}</small></span><em>${a[3]?"работал "+a[3]:""}</em></button>`).join('')}</section>
+<section><h2>Изменения</h2><dl><dt>PR</dt><dd class="mono">#1517</dd><dt>Файлов</dt><dd class="mono">${S.state==='ask'?'—':'145'}</dd><dt>Строк</dt><dd class="mono">${S.state==='ask'?'—':'+4619 −5950'}</dd><dt>Куда</dt><dd class="mono">develop</dd></dl></section></aside></div>`;
+if(done){const n=$('.need');if(n)n.remove()}field();
+$('#mock').innerHTML='<span style="padding:5px 6px;opacity:.7">макет:</span>'+[['merge','слить?'],['ask','вопрос'],['work','в работе']].map(([k,l])=>`<button data-state="${k}" class="${S.state===k?'on':''}">${l}</button>`).join('')+`<button data-day>${S.day?'ночь':'день'}</button>`}
+let chat='',tm;
+const toast=t=>{const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(tm);tm=setTimeout(()=>e.style.display='none',2600)};
+const talk=[];
+function drawer(){const d=$('#drawer');d.classList.toggle('open',!!chat);if(!chat)return;
+const working=S.state==='work'&&chat==='Исполнитель';
+d.innerHTML=`<header><button class="link" data-close>← Назад</button><b>${chat}</b>${working?'<button class="btn" data-do="Агент остановлен">Остановить</button>':''}</header><div class="msgs"><p style="color:var(--mu);font-size:14px">Здесь можно спросить, что и почему он делает. Работу этот чат не меняет: чтобы изменить, напиши комментарий к задаче.</p>${talk.filter(m=>m[0]===chat).map(m=>`<p class="me">${esc(m[1])}</p><p style="color:var(--mu);font-size:14px">отправлено · в макете агент не отвечает</p>`).join('')}</div><form id="ask"><input id="q" autocomplete="off" aria-label="Вопрос агенту" placeholder="Спросить"><button class="btn">Отправить</button></form>`}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!e.target.closest('.more'))$('#menu')?.classList.remove('open');if(!b)return;const d=b.dataset;
+if('menu'in d)return $('#menu').classList.toggle('open');
+if(d.state){S.state=d.state;S.back=false;S.answer='';S.mine=[];chat='';drawer();return draw()}
+if('day'in d){S.day=!S.day;return draw()}
+if(d.chat){chat=d.chat;return drawer()}
+if('close'in d){chat='';return drawer()}
+if('focus'in d){S.back=true;field();return $('#msg').focus()}
+if(d.do){e.preventDefault();toast(d.do);$('#menu').classList.remove('open');if(b.closest('.need')){S.answer=d.do;draw()}}});
+document.addEventListener('submit',e=>{e.preventDefault();if(e.target.id==='say'){const v=$('#msg').value.trim();if(!v)return;S.mine.push(v);$('#msg').value='';let t='Комментарий отправлен всем агентам задачи';if(S.back){S.answer=t='Возвращено на доработку';S.back=false}else if(S.state==='ask'&&!S.answer)S.answer=t='Ответ отправлен, Исполнитель продолжает';draw();toast(t)}else{const v=$('#q').value.trim();if(v){talk.push([chat,v]);drawer()}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){S.back=false;field();chat='';drawer();$('#menu').classList.remove('open')}});
+const h=location.hash.slice(1).split(',');if(STATES[h[0]])S.state=h[0];if(h.includes('day'))S.day=true;if(h.includes('clean'))$('#mock').style.display='none';draw();
+</script></body></html>
