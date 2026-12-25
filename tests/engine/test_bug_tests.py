@@ -14,11 +14,11 @@ def test_a_section_reads_back_as_it_was_written():
     assert bug_tests.read(written) == {"path": PATH, "text": TEXT}
 
 
-@pytest.mark.parametrize("fence", ["```", "````", "~~~"])
-def test_a_text_that_holds_a_fence_reads_back_whole(fence):
-    text = f'DOC = """\n{fence}\n## Test\n\nFile: `other.py`\n{fence}\n"""\n'
+def test_a_text_that_holds_a_fence_reads_back_whole():
+    for fence in ("```", "````", "~~~"):     # not parametrized: the plan names this test without an example
+        text = f'DOC = """\n{fence}\n## Test\n\nFile: `other.py`\n{fence}\n"""\n'
 
-    assert bug_tests.read(bug_tests.write("A bug.", PATH, text)) == {"path": PATH, "text": text}
+        assert bug_tests.read(bug_tests.write("A bug.", PATH, text)) == {"path": PATH, "text": text}, fence
 
 
 def test_a_text_without_a_last_newline_reads_back_with_one():
