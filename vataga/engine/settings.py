@@ -1741,6 +1741,7 @@ class Settings:
             for workflow in [*self.names("workflows"), *sorted(own - set(self.names("workflows")))]:
                 self.check_workflow(workflow, repository)
         self.check_rerun()
+        self.check_bug_tests_run()
 
     def check_rerun(self):
         """Warns of a repository that runs a workflow with the action `prove tests` (shipped `finding`) and names no `rerun`."""
@@ -1754,6 +1755,20 @@ class Settings:
                     self.warnings.append(scheme_check.Problem(
                         "warning", f"repositories.{repository}", "rerun",
                         f"the workflow {workflow} cannot run the test of a finding without a `rerun` command: the owner is asked before a task is filed"))
+
+    def check_bug_tests_run(self):
+        """Warns of a repository that runs the workflow `finding` and whose `check` does not name the folder `findings.tests`: nothing
+        sees that the test of a bug passes."""
+        from . import refs, scheme_check
+        for repository in self.checked_repositories():
+            if "finding" not in refs.enabled(self, repository):
+                continue
+            folder = self.repository_value(repository, "findings.tests").rstrip("/")
+            # the folder itself: not a longer name (`tests/bugs_old`), not one file in it
+            if not re.search(rf"(?<![\w.-]){re.escape(folder)}/?(?![\w./-])", self.repository_value(repository, "check") or ""):
+                self.warnings.append(scheme_check.Problem(
+                    "warning", f"repositories.{repository}", "check",
+                    f"`check` does not name the folder {folder}/: nothing runs the tests of bugs, so none is seen to pass"))
 
     def check_live_check(self):
         """A `live_check.env` value is exactly `{file:PATH}`: a literal or `{env:NAME}` would put a secret in a settings file or an

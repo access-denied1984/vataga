@@ -2449,6 +2449,24 @@ def rules_part(ctx, role: str) -> str:
     return ""
 
 
+def given_part(ctx, role: str) -> str:
+    """What the prompt of `role` says, after `{rules}`, of the test the task's text gave when its round began (`run_rules` holds the head
+    to it): the worker and the fixer add the file as it is, the reviewer judges whether it shows the cause. Empty with no such test, for a
+    run that answers a question and for any other role."""
+    given = given_test(ctx)
+    if not given or ctx.answers or role not in ("worker", "fixer", "reviewer"):
+        return ""
+    ask = f"ask, with `\"kind\": \"{repository_value(ctx, 'rules.question_kind')}\"` in the data of your question"
+    if "problem" in given:
+        return "" if role == "reviewer" else f"\nNo head of this task passes: {given['problem']}. Do not guess the test: {ask}."
+    path = given["path"]
+    if role == "reviewer":
+        return (f"\nThe test `{path}` is given by the text of the task, and the engine holds the head to it as written: do not ask to change "
+                f"it. Judge whether it shows the cause of the bug.")
+    return (f"\nThe text of the task gives the test `{path}` in its section `## Test`. Add that file as it is: the engine sends back a head "
+            f"that leaves it out or changes it, and the rules allow adding it. When the test is wrong, {ask}.")
+
+
 def last_result(ctx, role):
     """The latest result entry of a run of `role` on the reference, or None."""
     roles, renames = ctx.loaded.names("roles"), entries_module.renames(ctx.entries)
@@ -2548,7 +2566,7 @@ def role_prompt(ctx, role, folder, selection=None, given=None, resolved=""):
     writes = loaded.value(f"roles.{role}.writes_code")
     merge = MERGE.format(**(MERGED_PUSHED if merging_pushed(ctx) else MERGED_BASE)) if ctx.facts.conflict else ""
     work = ((merge + WORKS) if writes else RESOLVES if resolved else READS).format(**words)
-    rules = rules_part(ctx, role)
+    rules = rules_part(ctx, role) + given_part(ctx, role)
     facts, part = ctx.facts, resolved
     if given:           # the run holds the step, not the task: the card without its plan, and the one step
         plan, progress = given

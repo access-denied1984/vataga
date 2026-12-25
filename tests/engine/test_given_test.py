@@ -4,6 +4,8 @@ from dataclasses import replace
 import pytest
 
 from tests.engine.test_run import SCRIPT, Tracker, build, drive, journal
+from vataga import shipped
+from vataga.engine import settings
 from vataga.findings.application import bug_tests
 
 PATH = "tests/bugs/test_total.py"
@@ -96,3 +98,42 @@ def test_a_section_that_cannot_be_read_is_a_problem(tmp_path):
 ])
 def test_the_given_test_is_held_as_it_was_written(before, after, problems, settled):
     assert bug_tests.held({"path": PATH, "text": TEXT}, before, after) == (problems, settled)
+
+
+def prompts(tmp_path, body):
+    """The first prompt of the worker and of the reviewer of a task with the text `body`."""
+    tmp_path.mkdir()
+    world, agent, engine = build(tmp_path, SCRIPT)
+    tracker = Edited(world)
+    tracker.body = body
+    engine.tracker = tracker
+    drive(engine, 8)
+    return [next(run["prompt"] for run in agent.started if run["role"] == role) for role in ("worker", "reviewer")]
+
+
+def test_the_worker_and_the_reviewer_are_told_of_the_given_test(tmp_path):
+    worker, reviewer = prompts(tmp_path / "given", BODY)       # the fakes' repository has no `rules.paths`
+    assert f"`{PATH}`" in worker and "as it is" in worker and '"kind": "product"' in worker
+    assert f"`{PATH}`" in reviewer and "is given" in reviewer and "shows the cause" in reviewer
+    for prompt in prompts(tmp_path / "none", "the body"):
+        assert PATH not in prompt
+    worker, _ = prompts(tmp_path / "unread", f"the body\n\n## Test\n\nFile: `{PATH}`\n\n```python\nnever closed\n")
+    assert bug_tests.UNREADABLE in worker and '"kind": "product"' in worker
+
+
+def test_the_load_warns_when_the_check_does_not_run_the_tests_of_bugs(tmp_path):
+    # One test, not a parametrized one: the plan names it without a case.
+    for repository, warned in [
+        ('', True),
+        ('check = "pytest tests/engine"\n', True),
+        ('check = "pytest tests/bugs_old"\n', True),
+        ('check = "pytest tests/bugs/test_one.py"\n', True),
+        ('check = "pytest tests/contract tests/bugs"\n', False),
+        ('check = "pytest ./tests/bugs/ -q"\n', False),
+        ('check = "pytest tests/bugs"\n[repositories.demo.findings]\ntests = "checks/bugs/"\n', True),
+        ('enabled_workflows = ["task"]\n', False),
+    ]:
+        (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nengine = "new"\ntracker = "github:a/b"\n{repository}')
+        loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
+        found = [(p.path, p.key) for p in loaded.warnings if "tests of bugs" in p.message]
+        assert found == ([("repositories.demo", "check")] if warned else []), repository
