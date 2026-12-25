@@ -398,7 +398,10 @@ def close_newer(engine):
     for repository, name in Journal.all(engine.state):
         if repository != engine.repository:
             continue
-        entries = Journal(repository, name, engine.state).read()
+        journal = Journal(repository, name, engine.state)
+        if journal.unreadable():
+            return      # not known whether it waits on a run: the notice stays
+        entries = journal.read()
         ref = None
         if any("stands" in entry for entry in entries):
             try:
@@ -425,6 +428,8 @@ class RepairProblems:
         return any(repository not in self.read for repository in engines)
 
     def look(self, engine, ref, entries=None):
+        if entries is None and Journal(ref.repository, ref.name(), engine.state).unreadable():
+            return      # what it waits for is not known: what was seen before stands
         entries = Journal(ref.repository, ref.name(), engine.state).read() if entries is None else entries
         found = None
         if any("repair" in entry for entry in entries):
@@ -1186,6 +1191,9 @@ def at_text(entries):
     return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M") if stamp else ""
 
 
+UNREADABLE_STEP = "waits: its journal cannot be read"
+
+
 def step_of(engine, ref, entries, facts=None, journal=None):
     """What the task's workflow is at, from the facts and the journal (the same replay a step does)."""
     if not entries:
@@ -1274,14 +1282,21 @@ def task_rows(loaded, engines, state, facts, titles=None):
         taken = take.taken_ids(engine.loaded, repository, stored.queues.get(repository), findings.repair_tasks(engine)) if by_order else set()
         for ref in wanted:
             lease = leases.get(ref.text())
-            source = fleet_roots.selected(state, ref.text(), journals.get(ref.text(), []), lease, local_name)
+            source = fleet_roots.listed_from(state, ref.text(), journals.get(ref.text(), []), lease, local_name)
             journal = fleet_roots.journal_of(source) if source is not None else Journal(repository, ref.name(), engine.state)
             machine = source.machine if source is not None else ""
+            entry = facts.get(ref.text())
+            known = entry.facts if entry is not None else None
+            if why := journal.unreadable():     # the task stands: what it did is not known, so nothing is derived from it
+                title = known.title if known is not None else stored_title(ref, stored) or (titles or {}).get(ref.text()) or ref.name()
+                pull = entry.pr if known is not None else None
+                found[ref.text()] = (True, Row(
+                    ref.text(), title, UNREADABLE_STEP, "waiting", "", why, pull.url if pull else "none", ref.workflow, ref.id,
+                    api_json.number_of(loaded, ref), "now", machine=lease or machine))
+                continue
             entries = journal.listed()
             if by_order and not entries and ref.id not in taken and take.from_queue(engine.loaded, repository, ref.workflow):
                 continue            # not picked: it is no task of the queue (a card in the queue status shows as "not in the order")
-            entry = facts.get(ref.text())
-            known = entry.facts if entry is not None else None
             if (known is not None and known.closed and not entries) or work_ended(ref, entries, run.workflow_of(engine, ref), known, stored):
                 continue
             asked = inbox.open_ask(entries)
@@ -1319,7 +1334,10 @@ def done_rows(loaded, state, facts, since):
             tags = run.flow_of_settings(loaded, ref.workflow, repository).tags
         except ValueError:      # a journal of a workflow that is no scheme
             continue
-        entries = Journal(repository, name, state).listed()
+        journal = Journal(repository, name, state)
+        if journal.unreadable():        # `task_rows` shows it as standing
+            continue
+        entries = journal.listed()
         mark = None
         for entry in entries:
             if "delivers" in tags(entry.get("step")) and entry.get("result") == "ok":

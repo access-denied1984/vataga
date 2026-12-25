@@ -11,7 +11,7 @@ Feature: A task goes on by itself
 
   Rule: A task that fails stops no other task
 
-    @target @task-1529
+    @task-1529
     Scenario: The record of one task is damaged when the engine starts
       Given task 1 has been in work and its record on the disk is damaged
       And task 2 can be started

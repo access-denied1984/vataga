@@ -3604,6 +3604,8 @@ def release_runs(engine, provider):
         while True:
             try:
                 with step_lock(journal, engine.loaded.value("inbox.answer_wait")):
+                    if journal.unreadable():
+                        break
                     entries = journal.read()
                     if stopping_of(entries):
                         break
@@ -4158,10 +4160,10 @@ def holds(entries, branch):
 
 
 def journals_of(engine):
-    """`[(Ref, entries)]` of every reference of the engine's repository that has a journal."""
+    """`[(Ref, entries)]` of every reference of the engine's repository that has a journal that can be read (`Journal.unreadable`)."""
     found = []
     for repository, name in Journal.all(engine.state):
-        if repository != engine.repository:
+        if repository != engine.repository or Journal(repository, name, engine.state).unreadable():
             continue
         try:
             ref = refs.of_name(engine.loaded, repository, name)
