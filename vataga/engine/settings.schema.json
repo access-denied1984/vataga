@@ -3418,7 +3418,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+              "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no `{rules}` part, and no check but that of the test the text of a task gives."
             },
             "task_tag": {
               "type": "string",
@@ -4222,7 +4222,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no check, no `{rules}` part."
+                "description": "The folders (ending in `/`), files and globs of the rules a task may not change: it may only take `target_tag` out of the tags of the examples it may turn on. [] = no rules: no `{rules}` part, and no check but that of the test the text of a task gives."
               },
               "task_tag": {
                 "type": "string",
