@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from vataga import cli, shipped
 from vataga.engine import api, daemon, refs, settings
 from vataga.engine.journal import Journal
+from vataga.dispatch.adapters import serve as core_serve
 
 LOADED = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
 RUNNING = [{"started": "worker", "handle": "h1", "runs": "agent", "source": "engine"}]
@@ -25,7 +26,7 @@ def world(tmp_path, journals):
 def use(monkeypatch, engine, running):
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(LOADED, args.reference)))
     monkeypatch.setattr(cli, "engines_of", lambda args: (LOADED, engine.state, {"a/b": engine}))
-    monkeypatch.setattr(daemon, "running", lambda state: running)
+    monkeypatch.setattr(core_serve, "running", lambda state: running)
     asked = []
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, body: asked.append((path, body)) or {"ok": True})
     return asked

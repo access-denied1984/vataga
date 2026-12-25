@@ -207,7 +207,7 @@ def _ordered_queue(scene, place):
         engine_extra=WORKFLOWS + f'[repairs]\nrepository = "{ENGINE}"\nqueue = "{place}"\n')
     for engine in world.engines.values():
         engine.now = world.clock.now
-    turns_until(world, lambda: set(OWNERS) <= set(world.daemon.order()))
+    turns_until(world, lambda: set(OWNERS) <= set(order_of(world)))
 
 
 @when("the finding of a failure of the engine files a task")
@@ -224,8 +224,13 @@ def _files_a_task(scene):
     turns_until(world, read_again)
 
 
+def order_of(world):
+    """The tasks not ended, in the order the core takes them in."""
+    return sorted((reference for reference, *_, ended in world.core.store.refs() if not ended), key=world.core.sort_key)
+
+
 def queued_tasks(world):
-    return [reference for reference in world.daemon.order() if reference in (*OWNERS, FILED)]
+    return [reference for reference in order_of(world) if reference in (*OWNERS, FILED)]
 
 
 @then("that task is the first of the queue")

@@ -99,3 +99,11 @@ def api_contract(monkeypatch):
         monkeypatch.setattr(api, name, replying(getattr(api, name), key_of))
     yield found
     assert not found, "\n".join(found)
+
+
+@pytest.fixture(autouse=True)
+def cores_closed():
+    """The cores a test drives (`tests.product.core_driver`) are closed when it ends: a hub's core sets a process-wide source of generations."""
+    from tests.product import core_driver
+    yield
+    core_driver.close_all()

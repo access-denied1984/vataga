@@ -5,9 +5,9 @@
 from typing import Iterable
 
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
-from vataga.dispatch.domain.ready import EVENT_KINDS, after, with_repairs
+from vataga.dispatch.domain.ready import EVENT_KINDS, after, base_moved, blockers_moved, unlisted_to_read, with_repairs, yields_to_a_read
 
-__all__ = ["found", "hang", "record_event", "release", "report_done", "run_ended", "settle", "sweep", "with_repairs"]
+__all__ = ["base_moved", "blockers_moved", "found", "hang", "record_event", "release", "report_done", "run_ended", "settle", "sweep", "unlisted_to_read", "with_repairs", "yields_to_a_read"]
 
 
 def record_event(store, kind: str, repository: str, reference: str | None, body: dict, now: float) -> None:
@@ -55,7 +55,8 @@ def settle(store, lease: Lease, outcome, now: float, running: int = 0, next_pass
     """Apply the outcome of a step in one transaction (decisions 5 and 6): the lease is released unless a run of the task goes on (`running`),
     the task is ready again (another branch, a next step) or due at `retry_at`, or at `next_pass` when only the next read may end its wait;
     a step that was hung is no longer."""
-    found = after(type(outcome.decision).__name__.lower(), outcome.result, outcome.more, outcome.retry_at, outcome.retry, outcome.note, now, running, next_pass)
+    found = after(type(outcome.decision).__name__.lower(), outcome.result, outcome.more, outcome.retry_at, outcome.retry, outcome.note, now, running, next_pass,
+                  outcome.tokens or 1)
     with store.transaction() as tx:
         _apply(tx, lease.reference, found, now)
 

@@ -9,6 +9,7 @@ from vataga.engine import api, daemon, inbox, refs, run
 from vataga.engine.decisions import End
 from vataga.engine.journal import Journal
 from tests.engine.test_run import LOADED, REPOSITORY, SCRIPT, TASK, build, drive, engine_step, journal, label, shipped_task
+from vataga.dispatch.adapters import serve as core_serve
 
 STOP = {"action": "stop", "aborted": [], "reason": "stopped by the owner", "source": "owner"}
 
@@ -102,9 +103,8 @@ def test_a_stopped_task_offers_the_restart(tmp_path):
 
 
 def server_of(tmp_path, engine):
-    kicked = []
-    return SimpleNamespace(daemon=SimpleNamespace(engines=lambda: {REPOSITORY: engine}, state=tmp_path / "state", facts=dict,
-                                                  kick=SimpleNamespace(set=lambda: kicked.append(1))), loaded=LOADED), kicked
+    return SimpleNamespace(daemon=SimpleNamespace(engines=lambda: {REPOSITORY: engine}, state=tmp_path / "state", facts=dict),
+                           loaded=LOADED)
 
 
 def post_restart(server, ref):
@@ -114,10 +114,10 @@ def post_restart(server, ref):
 def test_api_restart_route(tmp_path):
     world, agent, engine = stopped(tmp_path)
     engine_step(engine)
-    server, kicked = server_of(tmp_path, engine)
+    server = server_of(tmp_path, engine)
     assert api.ROUTES[("POST", "/api/task/restart")](server, {}, {}, b"{}")[0] == 400
     assert post_restart(server, "nope#7")[0] == 404
-    assert post_restart(server, TASK.text()) == (200, {"ok": True}) and kicked == [1]
+    assert post_restart(server, TASK.text()) == (200, {"ok": True})
     assert journal(tmp_path).read()[-1]["restart"] is True
     status, refused = post_restart(server, TASK.text())
     assert status == 409 and "stop" in refused["error"]
@@ -128,13 +128,13 @@ def test_cli_restart(tmp_path, monkeypatch, capsys):
     engine_step(engine)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(LOADED, args.reference)))
     asked = []
-    monkeypatch.setattr(daemon, "running", lambda state: False)
+    monkeypatch.setattr(core_serve, "running", lambda state: False)
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, body: asked.append((path, body)))
     assert cli.run(["engine", "restart", TASK.text()]) == 0
     assert capsys.readouterr().out.splitlines() == [f"restarted {TASK.text()}"] and journal(tmp_path).read()[-1]["restart"] is True
     assert cli.run(["engine", "restart", TASK.text()]) == 1                 # not stopped any more
     assert TASK.text() in capsys.readouterr().err
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
     assert cli.run(["engine", "restart", TASK.text()]) == 0
     assert asked == [("/api/task/restart", {"ref": TASK.text()})]
 
@@ -142,7 +142,7 @@ def test_cli_restart(tmp_path, monkeypatch, capsys):
 def test_cli_restart_refusal_of_the_daemon_is_exit_1(tmp_path, monkeypatch, capsys):
     world, agent, engine = build(tmp_path, SCRIPT)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(LOADED, args.reference)))
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
 
     def refuse(loaded, path, body):
         raise api.LocalRefused("the task is not stopped")
@@ -159,7 +159,7 @@ def test_restart_that_keeps_the_branch_is_journalled(tmp_path):
 
 def test_api_restart_keeps_the_branch_only_when_asked(tmp_path):
     world, agent, engine = stopped(tmp_path)
-    server, _ = server_of(tmp_path, engine)
+    server = server_of(tmp_path, engine)
     route = api.ROUTES[("POST", "/api/task/restart")]
     assert route(server, {}, {}, json.dumps({"ref": TASK.text(), "keep_branch": "yes"}).encode())[0] == 400
     assert route(server, {}, {}, json.dumps({"ref": TASK.text(), "keep_branch": True}).encode()) == (200, {"ok": True})
@@ -172,7 +172,7 @@ def test_cli_restart_keep_branch(tmp_path, monkeypatch, running):
     engine_step(engine)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, refs.parse(LOADED, args.reference)))
     asked = []
-    monkeypatch.setattr(daemon, "running", lambda state: running)
+    monkeypatch.setattr(core_serve, "running", lambda state: running)
     monkeypatch.setattr(api, "ask_local", lambda loaded, path, body: asked.append(body))
     assert cli.run(["engine", "restart", TASK.text(), "--keep-branch"]) == 0
     if running:

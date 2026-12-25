@@ -24,14 +24,6 @@ def test_the_unit_of_the_core_runs_its_command_and_keeps_its_runs_across_a_resta
         assert line in text.splitlines()
 
 
-def test_install_writes_the_unit_of_the_core_beside_the_daemons(tmp_path, monkeypatch):
-    machine = tmp_path / "machine.toml"
-    machine.write_text("")
-    file = daemon.install(machine, tmp_path / "units")
-    assert file.name == "vataga-engine.service"
-    assert (tmp_path / "units" / "vataga-core.service").is_file()
-
-
 def test_the_core_command_exits_3_when_a_core_holds_the_lock(tmp_path, monkeypatch, capsys):
     def refuse(machine_file, log=print):
         raise serve.AlreadyRunning("engine: a core is already running (lock x)")

@@ -69,7 +69,7 @@ class Loaded:
         self.pulled = pulled
 
     def value(self, key, default=None):
-        return {"repositories.app.engine": "new", "repositories.app.core": "pull" if self.pulled else None, "lease.ttl": 120,
+        return {"repositories.app.engine": "new" if self.pulled else None, "lease.ttl": 120,
                 "core.events_keep": 100}.get(key, default)
 
 
@@ -83,7 +83,7 @@ def test_a_pulled_repositorys_answer_is_an_event_due_at_once_and_no_wake_file(tm
         store.close()
 
 
-def test_a_repository_the_daemon_serves_is_told_nothing(tmp_path):
+def test_a_repository_that_is_not_handed_over_is_told_nothing(tmp_path):
     assert front.tell(tmp_path, Loaded(False), "answered", "app#1") is False
     assert not front.core_file(tmp_path).exists()
 

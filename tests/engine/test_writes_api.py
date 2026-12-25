@@ -40,7 +40,7 @@ class World:
         self.machine.state = self.state
         self.read = Read()
         monkeypatch.setitem(verify.VERIFY, ("host", "merge"), self.read)
-        self.daemon = self.machine.daemon()
+        self.daemon = self.machine.core()
         self.server = SimpleNamespace(daemon=self.daemon, loaded=self.daemon.loaded)
 
     def held(self, id=ID, pr=1, method="merge", port="host"):
@@ -53,7 +53,7 @@ class World:
     def tick(self, after=61):
         at = max((datetime.fromisoformat(f.at).timestamp() for f in ledger.open_ops(self.state, REPO)), default=self.machine.time)
         self.machine.time = at + after
-        self.daemon.tick()
+        machine_tests.settle(self.daemon)
 
     def inbox(self):
         status, found = api.get_inbox(self.server, {}, {}, b"")
@@ -274,14 +274,14 @@ def test_an_answer_relayed_by_the_hub_says_whether_it_settled(world):
 def test_notice_after_has_a_floor_and_a_shipped_value(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = machine_tests.Machine(tmp_path)
-    assert machine.daemon().value("writes.notice_after") == 900
+    assert machine.core().value("writes.notice_after") == 900
     with pytest.raises(settings.SettingsError):
         settings.validate(machine.machine, "[writes]\nnotice_after = 59\n")
 
 
 def test_a_text_for_the_notice_of_another_machine_is_relayed_to_it(world):
     store.save_machine(world.state, store.Machine("beta", "hash", "2026-01-01T00:00:00+00:00", None))      # offline: queued
-    world.daemon.fleet = SimpleNamespace(holder=lambda reference: "", name="hub", state=world.state)
+    world.daemon.front.fleet = SimpleNamespace(holder=lambda reference: "", name="hub", state=world.state)
     status, found = world.answer(f"{REPO}#0@0~beta", text="42")
     assert status == 202 and found["queued"] is True
     queued = json.loads((store.folder(world.state) / "commands.json").read_text())

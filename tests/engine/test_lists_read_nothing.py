@@ -3,16 +3,21 @@ journals and what the daemon read last (`<state>/daemon/facts.json`); the CLI co
 same files."""
 from vataga import shipped
 import json
+from dataclasses import replace
 import shutil
 from types import SimpleNamespace
 
 import pytest
 
 from vataga import cli
+from vataga.dispatch.adapters import facts as core_facts
+from vataga.engine.refs import Ref
 from vataga.engine import api, daemon, run, settings, store
 from vataga.engine.journal import Journal
 from tests.engine.test_daemon import REPOSITORY, Machine, machine  # noqa: F401  (fixture)
 from tests.ports import free_port
+from tests.engine.test_daemon import settle
+from vataga.dispatch.adapters import serve as core_serve
 
 
 class Counting:
@@ -39,13 +44,23 @@ def counted(machine):
     return calls
 
 
+def reading(machine):
+    """A step that reads the facts of its task, as `run.step` does: the core keeps what a step read."""
+    def step(engine, number):
+        ref = Ref(REPOSITORY, "task", str(number))
+        engine.noted(engine, ref, run.read(engine, ref))
+        return machine.script(engine, number)
+    machine.behaviour = step
+
+
 def seeded(machine):
     """A machine whose daemon polled one open task with a journal, an asked question and an ended-week entry; the calls counted from now."""
     calls = counted(machine)
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
-    assert calls                                                # the poll is what reads the host
+    reading(machine)
+    found = machine.core()
+    settle(found)
+    assert calls                                                # the pass is what reads the host
     calls.clear()
     machine.journal(1).append({"step": "merge", "result": "ok", "data": {"pr_url": "https://pr/1"}})
     machine.journal(1).append({"asked": "owner yes on merge", "options": {}, "source": "engine", "head": "h1"})
@@ -69,8 +84,9 @@ def test_the_api_lists_and_the_report_make_no_host_call(machine):
 
 def test_a_restart_serves_the_lists_from_facts_json(machine, tmp_path):
     found, calls = seeded(machine)
-    assert (machine.state / "daemon" / "facts.json").exists()
-    again = machine.daemon()                                    # a new daemon: nothing polled yet
+    assert core_facts.path_of(machine.state).exists()
+    found.close()
+    again = machine.core()                                    # a new core: nothing read yet
     rows = daemon.task_rows(again.loaded, again.engines(), machine.state, again.facts())
     assert [row.title for row in rows] == ["task 1"] and calls == []
     assert [item["ref"] for item in api.ROUTES[("GET", "/api/inbox")](server_of(again), {}, {}, b"")[1]] == [f"{REPOSITORY}#1"]
@@ -78,7 +94,7 @@ def test_a_restart_serves_the_lists_from_facts_json(machine, tmp_path):
 
 def test_a_reference_with_no_stored_read_shows_not_read_yet(machine):
     machine.journal(7).append({"started": "worker", "handle": "a", "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     rows = daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())
     assert [(row.reference, row.step) for row in rows] == [(f"{REPOSITORY}#7", "not read yet")]
 
@@ -89,7 +105,7 @@ def titled_rows(machine, listed=None, node=None):
     tasks = {} if listed is None else {f"{REPOSITORY}#7": store.Listed(listed, (), "", "", "")}
     queues = {} if node is None else {REPOSITORY: store.QueueTree((7,), {7: store.Node(7, node, "open", (), "", 0, 0, ())}, 0)}
     store.save(machine.state, store.Stored(tasks=tasks, queues=queues))
-    found = machine.daemon()
+    found = machine.core()
     return daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())
 
 
@@ -111,14 +127,18 @@ def test_not_read_only_without_any_title(machine, listed, node):
     assert (row.title, row.step) == ("7", store.NOT_READ)
 
 
+def closed_in_store(machine):
+    """The stored facts of task 1 say it is closed."""
+    kept = core_facts.load(machine.state)
+    entry = kept[f"{REPOSITORY}#1"]
+    core_facts.save(machine.state, {**kept, f"{REPOSITORY}#1": replace(entry, facts=replace(entry.facts, closed=True))})
+
+
 def test_a_closed_task_is_dropped_from_the_store_alone(machine):
     found, calls = seeded(machine)
-    machine.journal(1).append({"ended": "stopped"})
-    machine.journal(1).append({"step": "cleanup", "result": "ok"})
-    known = found.known[f"{REPOSITORY}#1"]
-    from dataclasses import replace
-    known.facts = replace(known.facts, closed=True)
-    assert daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts()) == [] and calls == []
+    machine.journal(1).path.unlink()                # no journal: nothing keeps the closed task in the lists
+    closed_in_store(machine)
+    assert rows_of(found, machine) == [] and calls == []
 
 
 def test_the_store_round_trips_the_facts_and_the_pr(tmp_path):
@@ -143,7 +163,7 @@ def args_of(machine, action):
 
 def test_the_cli_without_a_daemon_prints_from_journals_and_facts_json(machine, monkeypatch, capsys):
     found, calls = seeded(machine)
-    fresh = machine.daemon()                                    # a daemon that polled nothing: what the CLI builds for itself
+    fresh = machine.core()                                    # a daemon that polled nothing: what the CLI builds for itself
     monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: fresh)
     monkeypatch.setattr(run, "connect", machine.connect)        # the inbox connects an engine for each repository with a journal
     for action in ("tasks", "queue", "inbox", "report"):
@@ -156,12 +176,14 @@ def test_the_cli_without_a_daemon_prints_from_journals_and_facts_json(machine, m
 def test_the_cli_tasks_output_is_the_same_before_and_after_the_store_upgrade(machine, monkeypatch, capsys):
     found, calls = seeded(machine)
     path = machine.state / "daemon" / "facts.json"
-    flat = {reference: store.encode(entry) for reference, entry in store.load(machine.state).references.items()}
+    path.parent.mkdir(exist_ok=True)
+    flat = {reference: store.encode(entry) for reference, entry in core_facts.load(machine.state).items()}
+    core_facts.path_of(machine.state).unlink()                 # only the file of the first engine is left
     path.write_text(json.dumps(flat))                           # the file as the first engine wrote it
     monkeypatch.setattr(run, "connect", machine.connect)
 
     def tasks_out():
-        fresh = machine.daemon()
+        fresh = machine.core()
         real = daemon.Daemon
         monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: fresh)
         assert cli.run_engine_lists(args_of(machine, "tasks")) == 0
@@ -181,7 +203,7 @@ def test_the_cli_asks_the_running_daemon(machine, monkeypatch, capsys):
     server = api.Server(server_of(found), found.loaded, ports=(port, 0))
     server.start()
     try:
-        monkeypatch.setattr(daemon, "running", lambda state: True)
+        monkeypatch.setattr(core_serve, "running", lambda state: True)
         monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: found)
         assert cli.run_engine_lists(args_of(machine, "tasks")) == 0
         assert "task 1" in capsys.readouterr().out and calls == []
@@ -216,7 +238,7 @@ def test_a_task_whose_round_ended_and_was_cleaned_up_is_no_row(machine):
     machine.journal(7).append({"step": "merge", "result": "ok", "data": {}})
     machine.journal(7).append({"ended": "merged"})
     machine.journal(7).append({"step": "cleanup", "result": "ok"})
-    found = machine.daemon()
+    found = machine.core()
     assert rows_of(found, machine) == []
     assert [t["ref"] for t in api.ROUTES[("GET", "/api/tasks")](server_of(found), {}, {}, b"")[1]] == [f"{REPOSITORY}#7"]     # it is delivered: a done row
     assert api.ROUTES[("GET", "/api/queue")](server_of(found), {}, {}, b"")[1]["tasks"] == []
@@ -225,8 +247,8 @@ def test_a_task_whose_round_ended_and_was_cleaned_up_is_no_row(machine):
 def test_a_begun_journal_and_a_queued_reference_are_still_rows(machine):
     machine.journal(7).append({"started": "worker", "handle": "a", "source": "engine"})
     machine.tracker.add(8)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     assert {row.reference for row in rows_of(found, machine)} >= {f"{REPOSITORY}#7", f"{REPOSITORY}#8"}
 
 
@@ -234,7 +256,7 @@ def test_an_ended_task_with_a_new_round_shows_again(machine):
     machine.journal(7).append({"ended": "merged"})
     machine.journal(7).append({"step": "cleanup", "result": "ok"})
     machine.journal(7).append({"started": "worker", "handle": "b", "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     assert [row.reference for row in rows_of(found, machine)] == [f"{REPOSITORY}#7"]
 
 
@@ -254,7 +276,7 @@ def a_week_ago():
 def test_done_rows_this_week(machine):
     delivered(machine, 5)
     machine.journal(6).append({"step": "worker", "result": "done"})        # begun, not delivered
-    found = machine.daemon()
+    found = machine.core()
     rows = daemon.done_rows(found.loaded, machine.state, found.facts(), a_week_ago())
     assert [(row.reference, row.kind, row.state, row.pr) for row in rows] == [(f"{REPOSITORY}#5", "done", "done", "https://pr/5")]
     from datetime import datetime, timedelta, timezone
@@ -275,7 +297,7 @@ def test_queue_api_unchanged_with_done_tasks(machine):
 def test_a_queued_reference_has_kind_queued(machine):
     machine.tracker.add(1)
     machine.tracker.add(8)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     kinds = {t["ref"]: t["kind"] for t in api.ROUTES[("GET", "/api/tasks")](server_of(found), {}, {}, b"")[1]}
     assert sorted(kinds.values()) == ["now", "queued"]          # parallel 1: one begun, one waiting
@@ -295,14 +317,10 @@ def test_rows_carry_epic_and_position(machine):
     assert row["position"] == found.epics_stored()[f"{REPOSITORY}#10"].order.index(13) + 1
 
 
-def test_row_epic_not_read(machine):
-    from tests.engine.test_daemon import with_epic
-    found = with_epic(machine)
-    found.tick()
-    found.epic_snap.clear()
-    found.epic_where.clear()                                # the epic is known, its first snapshot is not read yet
-    row = epic_rows(found, machine)[f"{REPOSITORY}#13"]
-    assert row["epic"] == {"ref": f"{REPOSITORY}#10", "read": False} and row["position"] is None
+def test_row_epic_not_read():
+    member = daemon.Row(f"{REPOSITORY}#13", "task 13", "", "waiting", "", "", "none", "task", "13", 13, "now")
+    row, = daemon.placed([member], {f"{REPOSITORY}#10": [member.reference]}, {})      # the epic is known, its snapshot is not read yet
+    assert row.epic == {"ref": f"{REPOSITORY}#10", "read": False} and row.position is None
 
 
 def test_row_no_epic(machine):
@@ -335,8 +353,9 @@ def stopped_by_owner(machine, number):
 
 def test_an_owner_stopped_open_task_stays_a_row_that_shows_ended(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    reading(machine)
+    found = machine.core()
+    settle(found)
     stopped_by_owner(machine, 1)
     [row] = rows_of(found, machine)
     assert (row.reference, row.state, row.step) == (f"{REPOSITORY}#1", "ended", "ended: stopped by the owner")
@@ -349,7 +368,7 @@ def test_an_owner_stopped_open_task_stays_a_row_that_shows_ended(machine):
 
 def test_a_restarted_owner_stopped_task_is_a_row_again(machine):
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     stopped_by_owner(machine, 1)
     machine.journal(1).append({"restart": True, "source": "owner"})
@@ -362,7 +381,7 @@ def test_a_task_closed_on_the_tracker_and_cleaned_up_is_no_row_in_the_lists(mach
     machine.journal(7).append({"step": "cleanup", "result": "ok"})
     node = store.Node(7, "t", "closed", (), "", 0, 0, ())
     store.save(machine.state, store.Stored(queues={REPOSITORY: store.QueueTree((7,), {7: node}, 0)}))
-    found = machine.daemon()
+    found = machine.core()
     assert rows_of(found, machine) == []
     server = server_of(found)
     assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []
@@ -370,13 +389,12 @@ def test_a_task_closed_on_the_tracker_and_cleaned_up_is_no_row_in_the_lists(mach
 
 
 def test_closed_task_with_open_round_stays_in_lists(machine):
-    from dataclasses import replace
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    reading(machine)
+    found = machine.core()
+    settle(found)
     machine.journal(1).append({"step": "worker", "result": "ok"})
-    known = found.known[f"{REPOSITORY}#1"]
-    known.facts = replace(known.facts, closed=True)
+    closed_in_store(machine)
     assert [row.reference for row in rows_of(found, machine)] == [f"{REPOSITORY}#1"]
     server = server_of(found)
     assert [row["ref"] for row in api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"]] == [f"{REPOSITORY}#1"]
@@ -384,14 +402,13 @@ def test_closed_task_with_open_round_stays_in_lists(machine):
 
 
 def test_owner_stopped_task_disappears_when_tracker_closes_it(machine):
-    from dataclasses import replace
     machine.tracker.add(1)
-    found = machine.daemon()
-    found.tick()
+    reading(machine)
+    found = machine.core()
+    settle(found)
     stopped_by_owner(machine, 1)
     assert [row.state for row in rows_of(found, machine)] == ["ended"]
-    known = found.known[f"{REPOSITORY}#1"]
-    known.facts = replace(known.facts, closed=True)
+    closed_in_store(machine)
     assert rows_of(found, machine) == []
     server = server_of(found)
     assert api.ROUTES[("GET", "/api/queue")](server, {}, {}, b"")[1]["tasks"] == []

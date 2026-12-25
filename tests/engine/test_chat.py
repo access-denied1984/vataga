@@ -2,6 +2,7 @@
 
 The outside is the fakes of test_run.py; `Chatty` is the fake agent that also runs the turns and logs them with the roles' starts, in order.
 """
+from vataga.dispatch.adapters import serve
 from vataga import shipped
 import copy
 import importlib.util
@@ -9,6 +10,7 @@ import json
 import os
 import sys
 import threading
+from types import SimpleNamespace
 from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
@@ -446,19 +448,16 @@ def test_the_daemon_flushes_after_a_step_and_at_start(tmp_path, hermes):
     drive(engine, 5)
     box = chat.outbox(engine, TASK)
     box.append({"id": "m1", "text": "left behind", "state": "queued"})
-    found = daemon.Daemon.__new__(daemon.Daemon)
-    found.state, found.chatting, found.chat_waiting, found.log = engine.state, {}, {}, print
-    found.free_for = lambda repository: 1
-    found.kick = threading.Event()
-    found.fleet = Solo(None, engine.state, None)
-    found.engine = lambda repository: engine
-    found.looped = lambda: [REPOSITORY]
     submitted = []
-    found.pool = type("P", (), {"submit": lambda self, f, *a: submitted.append((f, a)) or Future()})()
-    found.journal = lambda engine, ref: Journal(REPOSITORY, ref.name(), engine.state)
-    found.flush_chats()
+    pool = SimpleNamespace(submit=lambda f, *a: submitted.append((f, a)) or Future())
+    core = SimpleNamespace(state=engine.state, pulled={REPOSITORY}, chatting={}, chat_wait={}, pool=pool, exit_code=None, log=print,
+                           holds_for_update=lambda: False, free_for=lambda repository: 1, engine=lambda repository: engine,
+                           loaded_of=lambda repository: engine.loaded, harvest_chats=lambda: None)
+    core.flush_chat = lambda ref: serve.Core.flush_chat(core, ref)
+    serve.Core.look_for_chats(core)          # what a start does
+    serve.Core.flush_chats(core, 0.0)
     assert submitted == [(chat.flush, (engine, TASK))]
-    assert list(found.chatting) == [TASK.text()]
+    assert list(core.chatting) == [TASK.text()]
 
 
 def test_chat_send_key_refused(tmp_path):

@@ -3,11 +3,14 @@
 Outside is fakes: one world holds several tasks, their branches and PRs; the journals are real ones in a temporary folder.
 """
 import dataclasses
+from types import SimpleNamespace
+
+from tests.product.core_driver import CoreDriver, pull
 from vataga import shipped
 import pytest
 
 from tests.engine.numbered import read_queue
-from vataga.engine import daemon, queue_tree, run, settings, works_on
+from vataga.engine import api, daemon, queue_tree, run, settings, works_on
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
@@ -182,12 +185,14 @@ def test_the_daemon_knows_the_tasks_of_an_epic_and_the_owners_order_names_the_ep
     (tmp_path / "machine.toml").write_text("")
     (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n'
                                           f'[queue]\norder = ["{REPOSITORY}#9"]\n')
-    found = daemon.Daemon(tmp_path / "machine.toml", state=tmp_path / "state", connect=lambda loaded, name: engine,
-                          log=lambda text: None)
-    found.poll()
-    assert sorted(found.known) == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
-    assert found.owner_order() == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
-    assert [r.reference for r in daemon.task_rows(found.loaded, {REPOSITORY: engine}, found.state, found.facts())] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+    pull(tmp_path, REPOSITORY)
+    driver = CoreDriver(tmp_path / "machine.toml", state=tmp_path / "state", connect=lambda loaded, name: engine)
+    driver.poll()
+    found = driver.front
+    assert sorted(item.reference for item in driver.core.store.ready()) == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+    status, queue = api.ROUTES[("GET", "/api/queue")](SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
+    assert status == 200 and queue["order"] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
+    assert [r.reference for r in api.read_rows(SimpleNamespace(daemon=found, loaded=found.loaded))[2]] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
 
 
 def test_stacking_chooses_the_blocker_containing_all_current_heads():

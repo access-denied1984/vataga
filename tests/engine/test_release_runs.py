@@ -7,6 +7,7 @@ from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
 from tests.engine.test_inbox_branches import daemon_of
 from tests.engine.test_run import NUMBER, REPOSITORY, SCRIPT, TASK, build, journal, no_skills_machine
+from tests.engine.test_daemon import settle
 
 REASON = "paused by the owner"
 LOADED = settings.load(None, machine_file=no_skills_machine(), shipped=shipped.DIR)
@@ -69,10 +70,9 @@ def test_release_and_rechoose(tmp_path, monkeypatch):
     first = started(tmp_path)[-1]
     assert run.release_runs(engine, "claude") == [f"{REPOSITORY}#{NUMBER}"]
     MODEL["now"] = "claude:opus"
-    found.tick()
+    settle(found)
     for _ in range(3):
-        found.watch_agents()
-        found.tick()
+        settle(found)
     entries = journal(tmp_path).read()
     [given] = [e for e in entries if "released" in e]
     assert (given["released"], given["handle"], given["model"], given["source"]) == ("worker", first["handle"], "claude:sonnet", "owner")
@@ -92,15 +92,13 @@ def test_release_waits_for_gone_and_scrub(tmp_path, monkeypatch):
     first = started(tmp_path)[-1]["handle"]
     assert run.release_runs(engine, "claude")
     for _ in range(2):                                          # the agent ignores SIGTERM
-        found.release_rounds()
-        found.tick()
+        settle(found)
     assert len(started(tmp_path)) == 1 and not [e for e in journal(tmp_path).read() if "released" in e]
     assert model_use.running(tmp_path / "state", "claude") == 1
-    found.release_rounds()                                      # gone, but its folder is not scrubbed
-    found.tick()
+    settle(found)                                               # gone, but its folder is not scrubbed
     assert len(started(tmp_path)) == 1 and model_use.running(tmp_path / "state", "claude") == 1
     scrubbed.append(True)
-    found.release_rounds()
+    found.tick()
     assert [e["handle"] for e in journal(tmp_path).read() if "released" in e] == [first]
     assert model_use.running(tmp_path / "state", "claude") == 0
 
@@ -160,11 +158,10 @@ def test_release_multiple_handles_same_step_waits_for_all(tmp_path, monkeypatch)
     assert run.release_runs(engine, "claude")
     [release] = [e for e in log.read() if "releasing" in e]
     assert {item["handle"] for item in release["releasing"]} == {first["handle"], second["handle"]}
-    daemon.tick()
-    daemon.release_rounds()
+    settle(daemon)
     assert [e["handle"] for e in log.read() if "released" in e] == [first["handle"]]
     assert run.releasing_of(log.read(), "worker", "")["handle"] == second["handle"]
     assert run.step(engine, TASK).decision == Wait("worker")
     gone.add(second["handle"])
-    daemon.release_rounds()
+    daemon.tick()
     assert {e["handle"] for e in log.read() if "released" in e} == {first["handle"], second["handle"]}

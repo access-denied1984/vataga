@@ -1,9 +1,12 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from tests.engine import held_leases
-from tests.engine.test_daemon import machine, REPOSITORY
+from tests.engine.test_daemon import machine, REPOSITORY, settle
+from tests.product.core_driver import CoreDriver, pull
+from vataga.dispatch.adapters import jobs
 from vataga.engine.journal import Journal
 from vataga.engine.refs import Ref
 
@@ -31,85 +34,22 @@ class FakeFleet:
 
 def test_solo_is_default(machine):
     from vataga.engine.fleet.solo import Solo
-    assert isinstance(machine.daemon().fleet, Solo)
+    assert isinstance(machine.core().fleet, Solo)
 
 
-def test_place_is_told_the_local_slots_left_in_the_pass(machine):
-    from vataga.engine.fleet.ports import Here
-    fleet = FakeFleet(Here())
-    found = machine.daemon(fleet=fleet)
-    assert found.value('queue.parallel') == 1
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    found.poll()
-    found.dispatch()
-    assert fleet.slots == [('demo#1', 1), ('demo#2', 0)]
-    assert machine.calls == [1] and 'demo#2' in found.woken
-
-
-def test_hold_keeps_task_woken_and_logs_once(machine):
-    from vataga.engine.fleet.ports import Hold
-    fleet = FakeFleet(Hold('offline'))
-    found = machine.daemon(fleet=fleet)
-    logs = []
-    found.log = logs.append
-    machine.tracker.add(1)
-    found.tick()
-    found.tick()
-    assert 'demo#1' in found.woken and machine.calls == []
-    assert logs.count('demo#1: wait offline') == 1
-    fleet.placement = Hold('busy')
-    found.tick()
-    assert logs.count('demo#1: wait busy') == 1
-
-
-def test_not_here_is_not_watched_or_flushed(machine, monkeypatch):
-    fleet = FakeFleet(remote=True)
-    found = machine.daemon(fleet=fleet)
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    found.add(ref, 'test')
-    monkeypatch.setattr(found, 'handles_in', lambda *a: pytest.fail('remote watched'))
-    monkeypatch.setattr('vataga.engine.daemon.chat.pending', lambda *a: pytest.fail('remote flushed'))
-    found.watch_agents()
-    found.flush_chat(ref)
-
-
-def test_no_discovery_when_fleet_says_so(machine, monkeypatch):
-    fleet = FakeFleet(discovery=False)
-    found = machine.daemon(fleet=fleet)
-    monkeypatch.setattr(found, 'discover', lambda *a: pytest.fail('discovery called'))
-    called = []
-    monkeypatch.setattr(found, 'read_known', lambda *a: called.append(a))
-    found.poll_repository(REPOSITORY, found.engine(REPOSITORY))
-    assert len(called) == 1
-
-
-def test_hook_respects_discovery_permission_and_wakes_known_task(machine, monkeypatch):
-    found = machine.daemon(fleet=FakeFleet(discovery=False))
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    found.add(ref, 'test')
-    found.woken.clear()
-    monkeypatch.setattr(found, 'discover', lambda *a: pytest.fail('discovery called'))
-    found.handle_hook('issue_comment', 'delivery', {
-        'repository': {'full_name': 'acme/demo'}, 'issue': {'number': 1},
-    })
-    assert ref.text() in found.woken
-
-
-def test_read_only_journal_for_remote(machine, tmp_path, monkeypatch):
-    from vataga.engine.fleet.ports import Hold
+def test_read_only_journal_for_remote(machine):
     from vataga.engine.journal import ReplicaWrite
-    fleet = FakeFleet(Hold('on beta'), remote=True, root=tmp_path / 'replica')
-    found = machine.daemon(fleet=fleet)
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    journal = found.journal(found.engine(REPOSITORY), ref)
+    machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
+    held_leases.hold(machine.state, f'{REPOSITORY}#1', 'beta')
+    machine.tracker.add(1)
+    found = machine.core()
+    journal = found.journal(found.engine(REPOSITORY), Ref(REPOSITORY, 'task', '1', ''))
     with pytest.raises(ReplicaWrite):
         journal.append({'step': 'worker'})
-    monkeypatch.setattr(found, 'fail', lambda *a: pytest.fail('fail called for remote task'))
-    monkeypatch.setattr(found, 'failed', lambda *a: pytest.fail('failed called for remote task'))
-    machine.tracker.add(1)
-    found.tick()
-    assert not journal.path.exists()
+    machine.time += 1000                    # past the wait of a store made anew
+    for _ in range(3):
+        found.tick()
+    assert machine.calls == [] and not journal.path.exists() and not machine.journal(1).path.exists()
 
 
 def test_runner_has_no_notifier(machine, monkeypatch):
@@ -120,129 +60,20 @@ def test_runner_has_no_notifier(machine, monkeypatch):
     found.notify_owner()
 
 
-def test_fleet_tick_before_dispatch(machine):
-    from vataga.engine.fleet.ports import Hold
-    fleet = FakeFleet(Hold('wait'))
-    found = machine.daemon(fleet=fleet)
-    machine.tracker.add(1)
-    found.tick()
-    assert fleet.calls[0] == ('tick',)
-    assert fleet.calls[1] == ('place', 'demo#1', False)
-
-
-def test_remote_agent_is_not_woken_after_placement_changes(machine):
-    fleet = FakeFleet()
-    found = machine.daemon(fleet=fleet)
-    ref = Ref(REPOSITORY, 'task', '1', '')
-    found.add(ref, 'test')
-    found.woken.clear()
-    found.flying[ref.text()] = 1
-    fleet.remote = True
-    found.watch_agents()
-    assert ref.text() not in found.woken
-
-
-def test_not_here_is_not_scrubbed(machine):
-    fleet = FakeFleet(remote=True)
-    found = machine.daemon(fleet=fleet)
-    found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
-    machine.journal(1).append({'started': 'worker', 'handle': 'old', 'source': 'engine'})
-    machine.agent.pending = ['left-over']
-    found.scrub_leftovers()
-    assert not any('stopping' in entry for entry in machine.journal(1).read())
-    assert machine.agent.scrubs == []
-
-
-def test_serve_starts_and_stops_fleet_around_loop(machine, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
-    fleet = FakeFleet()
-    found = machine.daemon(fleet=fleet, pool=ThreadPoolExecutor())
-    stop = Event()
-    monkeypatch.setattr('vataga.engine.daemon.api.Server', lambda *a, **kw: SimpleNamespace(start=lambda: None, stop=lambda: None))
-    monkeypatch.setattr(found, 'reconcile_funnel', lambda: None)
-    def tick():
-        fleet.calls.append(('loop',))
-        stop.set()
-        found.kick.set()
-    monkeypatch.setattr(found, 'tick', tick)
-    found.serve(stop)
-    assert fleet.calls == [('start',), ('loop',), ('stop',)]
-
-
-def test_no_free_slot_leaves_blocked_task_untouched_under_solo(machine, monkeypatch):
-    found = machine.daemon()
-    found.log = (logs := []).append
-    machine.tracker.add(1)
-    found.tick()
-    machine.tracker.add(2)
-    found.polled_at.clear()
-    found.next_poll = 0
-    found.poll()
-    assert found.free_slots() == 0 and 'demo#2' in found.known
-    found.woken['demo#2'] = 'test'
-    monkeypatch.setattr(found, 'passed_over', lambda known: pytest.fail('passed_over called'))
-    monkeypatch.setattr(found, 'blocked', lambda known: pytest.fail('blocked called'))
-    read = []
-    monkeypatch.setattr(found, 'journal', lambda engine, ref: read.append(ref) or SimpleNamespace(read=lambda: []))
-    found.dispatch()
-    assert 'demo#2' in found.woken and not [r for r in read if str(r) == 'demo#2']
-    assert not [line for line in logs if 'wait' in line and 'demo#2' in line]
-
-
-def test_a_start_that_takes_the_last_slot_reads_no_blockers_of_the_tasks_after_it(machine, monkeypatch):
-    found = machine.daemon()
-    machine.tracker.add(1)
-    machine.tracker.add(2)
-    asked = []
-    blocked = found.blocked
-    monkeypatch.setattr(found, 'blocked', lambda known: asked.append(known.ref.text()) or blocked(known))
-    found.tick()
-    assert machine.calls == [1] and found.free_slots() == 0
-    assert 'demo#2' in found.woken                  # waits for a slot, woken
-    assert 'demo#2' not in asked                    # its blockers are not read (a tracker read) while no slot is free
-
-
-def test_held_queue_never_places_or_sends(machine, monkeypatch):
-    from vataga.engine.fleet.ports import Elsewhere
-    fleet = FakeFleet(Elsewhere('beta'))
-    found = machine.daemon(fleet=fleet)
-    machine.tracker.add(1)
-    monkeypatch.setattr(found, 'may_start', lambda repository: False)
-    found.tick()
-    assert 'demo#1' in found.woken
-    assert fleet.sent == [] and not [c for c in fleet.calls if c[0] == 'place']
-
-
-def test_blocked_unbegun_leaves_woken_before_place(machine, monkeypatch):
-    from vataga.engine.fleet.ports import Hold
-    fleet = FakeFleet(Hold('offline'))
-    found = machine.daemon(fleet=fleet)
-    found.log = (logs := []).append
-    machine.tracker.add(1)
-    found.poll()
-    found.woken['demo#1'] = 'test'
-    monkeypatch.setattr(found, 'blocked', lambda known: True)
-    found.dispatch()
-    assert 'demo#1' not in found.woken
-    assert not [c for c in fleet.calls if c[0] == 'place']
-    assert not [line for line in logs if 'wait' in line]
-
-
 # ---- the lease machine in task rows
 
 def row_map(machine, found):
     """The task rows by reference, as the daemon reads them from its own state."""
-    from vataga.engine import daemon
-    return {row.reference: row for row in daemon.task_rows(found.loaded, found.engines(), machine.state, found.facts())}
+    from vataga.engine import api
+    return {row.reference: row for row in api.read_rows(SimpleNamespace(daemon=found.front, loaded=found.loaded))[2]}
 
 
 def test_task_rows_show_the_machine_of_the_current_lease(machine):
     from vataga.engine import fleet
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
     rows = row_map(machine, found)
     assert rows[f'{REPOSITORY}#1'].machine == 'alpha'
@@ -252,7 +83,7 @@ def test_task_rows_show_the_machine_of_the_current_lease(machine):
 def test_replacing_or_dropping_the_lease_changes_the_next_read(machine):
     from vataga.engine import fleet
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
     assert row_map(machine, found)[f'{REPOSITORY}#1'].machine == 'alpha'
@@ -266,10 +97,10 @@ def test_tasks_and_queue_apis_expose_the_lease_machine(machine):
     from vataga.engine import api, fleet
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'alpha', (1, 'alpha'))
-    server = SimpleNamespace(daemon=found, loaded=found.loaded)
+    server = SimpleNamespace(daemon=found.front, loaded=found.loaded)
     status, tasks = api.ROUTES[('GET', '/api/tasks')](server, {}, {}, b'')
     assert status == 200
     by = {row['ref']: row for row in tasks}
@@ -281,17 +112,18 @@ def test_tasks_and_queue_apis_expose_the_lease_machine(machine):
 
 
 def test_task_rows_resolve_default_and_explicit_lease_roots(machine, tmp_path, monkeypatch):
-    from vataga.engine import daemon, fleet
+    from vataga.engine import api, daemon
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
     default = tmp_path / 'xdg' / 'vataga'
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = machine.daemon()
-    found.tick()
+    found = machine.core()
+    settle(found)
     held_leases.hold(default, f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'isolated-host', (1, 'isolated-host'))
     for state, expected in ((None, 'default-host'), (machine.state, 'isolated-host')):
-        rows = {row.reference: row.machine for row in daemon.task_rows(found.loaded, found.engines(), state, found.facts())}
+        pulled, facts, _ = api.read_rows(SimpleNamespace(daemon=found.front, loaded=found.loaded))
+        rows = {row.reference: row.machine for row in daemon.task_rows(found.loaded, found.engines(), state, facts)}
         assert rows == {f'{REPOSITORY}#1': expected, f'{REPOSITORY}#2': ''}
 
 
@@ -300,16 +132,17 @@ def test_default_daemon_listener_serves_lease_machines(machine, tmp_path, monkey
     import json
     import urllib.error
     import urllib.request
-    from vataga.engine import api, daemon, fleet
-    from tests.engine.test_daemon import Inline
+    from vataga.engine import api
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
     machine.tracker.add(1)
     machine.tracker.add(2)
-    found = daemon.Daemon(machine.machine, state=None, connect=machine.connect, step=machine.step,
-                          pool=Inline(), clock=lambda: machine.time, now=lambda: machine.clock_now, log=lambda text: None)
-    found.tick()
+    machine.agent.home = lambda handle: machine.root / 'runs' / handle
+    pull(machine.root, REPOSITORY)
+    found = CoreDriver(machine.machine, state=None, connect=lambda loaded, name: replace(machine.connect(loaded, name), state=None), step=machine.step, clock=lambda: machine.time,
+                       now=lambda: machine.clock_now, turns=1)
+    settle(found)
     held_leases.hold(tmp_path / 'xdg' / 'vataga', f'{REPOSITORY}#1', 'default-host', (1, 'default-host'))
-    server = api.Server(found, found.loaded, ports=(0, 0))
+    server = api.Server(found.front, found.loaded, ports=(0, 0))
     server.start()
     try:
         request = urllib.request.Request(f'http://127.0.0.1:{server.local_port}{path}',
@@ -360,7 +193,7 @@ def test_a_remote_only_task_has_a_row(machine):
     from vataga.engine import fleet
     path = put(machine, 'beta', 1, stepped(EARLY))
     fleet.store.save_machine(machine.state, fleet.store.Machine('beta', 'synthetic', EARLY, None))     # never seen: offline
-    found = machine.daemon()
+    found = machine.core()
     assert times(row_map(machine, found)) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
     assert not Journal(REPOSITORY, '1', machine.state).path.exists() and path.exists()
 
@@ -370,18 +203,18 @@ def test_a_moved_task_shows_once_from_the_lease_root(machine):
     put(machine, 'alpha', 1, stepped(LATE))
     put(machine, 'beta', 1, stepped(EARLY))
     held_leases.hold(machine.state, f'{REPOSITORY}#1', 'beta', (1, 'beta'))
-    assert times(row_map(machine, machine.daemon())) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
+    assert times(row_map(machine, machine.core())) == {f'{REPOSITORY}#1': ('beta', local_time(EARLY))}
 
 
 def test_an_older_remote_run_does_not_override_the_local_one(machine):
     put(machine, '', 1, stepped(EARLY))
     put(machine, 'beta', 1, stepped(LATE))
-    assert times(row_map(machine, machine.daemon())) == {f'{REPOSITORY}#1': ('', local_time(EARLY))}
+    assert times(row_map(machine, machine.core())) == {f'{REPOSITORY}#1': ('', local_time(EARLY))}
 
 
 def test_a_remote_started_step_is_running_without_asking_the_local_agent(machine, monkeypatch):
     put(machine, 'beta', 1, {'started': 'worker', 'handle': 'far', 'source': 'engine', 'at': EARLY})
-    found = machine.daemon()
+    found = machine.core()
     monkeypatch.setattr(machine.agent, 'poll', lambda handle: pytest.fail('a remote handle polled here'))
     [row] = row_map(machine, found).values()
     assert row.state == 'running'
@@ -392,7 +225,7 @@ def test_rows_write_no_replica_file(machine, monkeypatch):
     from dataclasses import replace
     from vataga.engine import daemon, pin
     machine.tracker.add(1)
-    found = machine.daemon()
+    found = machine.core()
     found.tick()
     facts = found.facts()
     local = Journal(REPOSITORY, '1', machine.state).path
@@ -409,14 +242,13 @@ def test_rows_write_no_replica_file(machine, monkeypatch):
 def test_a_daemon_with_a_hub_port_uses_the_hub(machine):
     from vataga.engine.fleet.hub import Hub
     machine.set('[machine]\nname = "alpha"\n[hub]\nport = 5\n[queue]\nparallel = 1\n')
-    assert isinstance(machine.daemon().fleet, Hub)
+    assert isinstance(machine.core().fleet, Hub)
 
 
 def test_the_start_scrub_leaves_the_folders_of_a_pulled_repository(machine):
     machine.set('[repositories.other]\nengine = "new"\ntracker = "github:acme/other"\ncore = "pull"\n')
-    found = machine.daemon()
-    found.add(Ref(REPOSITORY, 'task', '1', ''), 'test')
+    found = machine.core()
     Journal('other', 1, machine.state).append({'started': 'worker', 'handle': 'pulled-run', 'source': 'engine'})
     machine.agent.pending = ['pulled-run', 'left-over']
-    found.scrub_leftovers()
+    jobs.scrub_leftovers(found.core)
     assert machine.agent.scrubs == [('left-over', None)]      # a run the core has not recorded yet keeps its result

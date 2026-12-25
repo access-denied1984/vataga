@@ -7,6 +7,7 @@ from vataga.engine import notify
 from vataga.engine.adapters.telegram_bot import BotNotify
 from tests.engine.test_notify import SET_UP, Recorder, ask, load, machine  # noqa: F401  (fixture)
 from tests.engine.test_telegram_bot import Api, Daemon
+from tests.engine.test_daemon import settle
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "vataga" / "web"
@@ -69,10 +70,10 @@ def test_open_button_carries_ref_and_qid(tmp_path):
 
 def test_missing_api_url_is_not_set_up_and_the_daemon_runs(machine, tmp_path):  # noqa: F811
     machine.set('[telegram]\nvia = "bot"\ntoken_file = "/nowhere/bot.token"\nowners = [42]\n')
-    assert notify.status(machine.daemon().loaded) == "not set up (web.api_url)"
+    assert notify.status(machine.core().loaded) == "not set up (web.api_url)"
     ask(machine)
     recorder = Recorder()
-    found = machine.daemon(notifier=recorder)
-    found.tick()
-    found.tick()
+    found = machine.core(notifier=recorder)
+    settle(found)
+    settle(found)
     assert recorder.sends == [] and not notify.Sent(machine.state).path.exists()

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from vataga.engine import daemon, inbox, run, stands
 from vataga.engine.journal import Journal
 from tests.engine.test_settings import home  # noqa: F401
-from tests.engine.test_stands_reconcile import (REF, bring_up, claim, claims, context, daemon_of, end_round,  # noqa: F401
+from tests.engine.test_stands_reconcile import (REF, bring_up, claim, claims, context, daemon_of, stands_job, end_round,  # noqa: F401
                                                 log_of, noting, python, recover, stand, start, until, where)
 
 REPOSITORY = "owner/app"
@@ -171,15 +171,12 @@ def test_a_crash_before_the_notice_was_written_or_named_leaves_one_notice(contex
     assert len(opened(ctx)) == 1
 
 
-def test_the_daemon_opens_the_notice(context, tmp_path):
+def test_the_core_opens_the_notice(context, tmp_path):
     ctx = context()
     stands.take(where(ctx), {"app": 1}, (REPOSITORY, REF, 0), {}, 1)
     stands.update(where(ctx), "app", 1, state="dirty")
     found = daemon_of(ctx, tmp_path)
-    found.inbox_changed = False
-    daemon.Daemon.reconcile_stands(found)
+    stands_job(found)
     assert [asked["asked"] for _, asked in opened(ctx)] == ["stand app#1 did not stop"]
-    assert found.inbox_changed                  # the notifier looks at the inbox only then
-    found.inbox_changed = False
-    daemon.Daemon.reconcile_stands(found)
-    assert not found.inbox_changed              # nothing new
+    stands_job(found)
+    assert len(opened(ctx)) == 1

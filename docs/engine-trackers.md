@@ -74,7 +74,7 @@ The settings check refuses an `id_pattern` that can match `/`, start with `.` or
 - `create_task(title, body, labels=())` follows the same rule: a wanted label the repository lacks raises `MissingLabels(names)` before the task is made.
 
 Two further reads are optional (`trackers.OPTIONAL`); a plugin without them loads as before, and its open comment and issue
-writes are not settled by `engine writes recheck` or the daemon:
+writes are not settled by `engine writes recheck` or the core:
 
 - `find_comment(number, marker) -> int | None`: the id of the engine account's comment of the issue that holds `marker`, all pages.
 - `events_after(number, event_id) -> list[dict]`: the issue's events after that id, oldest first (all for None), each
@@ -385,9 +385,9 @@ removed only when the last reference that keeps it ends its round.
 | `require_up_to_date` | true | a merge needs the target's head in the head it merges; a head without it is `behind` (`"merge: behind" = "merge base"`) and checked again |
 | `merge_message` | `Merge #{number}: {title}` | the message of a local merge commit, and of a merge the engine pushes |
 | `merge_via` | `host` | `host`: the code host merges and the target is checked after it (`merge: unchecked` when it moved meanwhile); `push`: the engine pushes the merge commit over the exact target head (`merge: refused` on a protected target) |
-| `daemon.lock_wait` | 600 | seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next poll |
+| `daemon.lock_wait` | 600 | seconds a merge into a target waits for the integration lock another merge holds; then the step is `locked` and tried at the next pass |
 | `daemon.stop_grace` | 10 | seconds a Stop of the owner waits after SIGTERM before it sends SIGKILL to the task's processes that still run |
-| `daemon.orphan_grace` | 600 | seconds the agents and checks may go on after nobody holds the daemon's lock (a restart within it recovers them as always); after that the watcher gives them SIGTERM, SIGKILL after `daemon.stop_grace`, and the next daemon records each as lost, `daemon gone`; 0 stops them at once |
+| `daemon.orphan_grace` | 600 | does nothing and can be removed: no watcher stops the runs of a core that is gone |
 | `daemon.launch_wait` | 30 | seconds a started agent or check waits for the engine to record its process (the `go` file); after that it exits 125 without running the command |
 | `daemon.launch_grace` | 5 | seconds after `launch_wait` that a run whose process was never recorded still counts as running (a Stop waits them out); then it is finished and a retry is safe, the command never ran |
 | `daemon.setup_timeout` | 600 | seconds the step `setup` (the repository's `setup` command, run in the new worktree before any role) may run; then its process group is killed and the step fails |
@@ -395,28 +395,28 @@ removed only when the last reference that keeps it ends its round.
 | `review_authors` | `everyone` | whose PRs `pr review` takes, or a list of logins; a PR requesting my review is always taken |
 | `review_skip_drafts` | true | draft PRs are not reviewed |
 | `review_reviewed_by_owner_counts` | true | a head I reviewed by hand counts as reviewed |
-| `daemon.quiet_poll_interval` | 300 | threads of a PR are read again this often when its `updated_at` did not change |
-| `daemon.queue_refresh` | 1800 | the queue tree is built again from the tracker this often (its blockers read again, the epics' members and their states; `facts.json` `queues`). The snapshot of an epic (`facts.json` `epics`: members, states, dependency order) is derived from the tree, never read on its own; a member the engine closes shows at once. Lists and reports read only that snapshot |
+| `daemon.quiet_poll_interval` | 300 | does nothing |
+| `daemon.queue_refresh` | 1800 | does nothing: the queue tree is built again at each pass (`facts.json` `queues`), and the snapshots of the epics (`facts.json` `epics`: members, states, dependency order) are derived from it |
 | `daemon.http_cache_entries` | 2000 | GitHub answers kept with their ETag (per URL, a list per page); every GET sends `If-None-Match` and a `304` (free of the rate limit) is answered from the cache; the least recently used is dropped |
 | `daemon.idle_notice` | 900 | seconds a repository with a free slot and a startable task may start nothing before one inbox notice says the queue stands still (0 = off) |
 | `daemon.rate_reserve` | 500 | GitHub requests left under which the poll reads nothing until the reset time GitHub gave (one inbox notice names it); steps that write still run |
-| `daemon.webhook_poll_interval` | 1800 | a repository whose `webhooks.<provider>` (the provider of its `code_host`) is true is polled this often instead of `daemon.poll_interval`: the poll is the safety pass of the webhook, and the catch-up after the machine slept (the clock jumped more than twice this) |
+| `daemon.webhook_poll_interval` | 1800 | does nothing: `sources.<adapter>.webhook_poll_interval` (shipped 900) paces a repository whose webhook is on |
 | `webhooks.github`, `webhooks.forgejo` (per repository) | false | the repository's webhook on its code host is on; set by `vataga engine webhook on <repository>` |
 | `webhooks.secret_file` | `~/.local/state/vataga/webhook.secret` | machine layer; the secret deliveries are signed with, created (0600) at first use |
 | `queue.workflow_order` | `pr comments`, `task`, `pr review` | the order woken references are stepped (machine-wide) |
 
-Each source reads one list per repository (issues by the queue label, open PRs, mentions); a reference whose entry in it did not change
-(`updated_at`, state, status, head) is not read further until `daemon.quiet_poll_interval` has passed, unless it waits for checks or blockers.
+Each source reads one list per repository (issues by the queue label, open PRs, mentions) on each pass; a reference whose entry in it did not
+change (`updated_at`, state, status, head) is not made ready again by the pass.
 `GET /health` has `github: {requests_last_hour, not_modified_last_hour, remaining}`.
 A reference whose entry did change takes its task and open PR from those lists (no request of its own); checks, blockers and git are read as before.
 
 ### Webhooks
 
 `vataga engine webhook on|off|status <repository>` creates, removes or shows the repository's webhook on its code host (`github` or `forgejo`; the
-owner's command, never run by the daemon): URL `web.api_url` + `/api/hooks/<provider>`, the secret of `webhooks.secret_file`, the events below; `on` twice
+owner's command, never run by the core): URL `web.api_url` + `/api/hooks/<provider>`, the secret of `webhooks.secret_file`, the events below; `on` twice
 changes nothing and also sets `repositories.<name>.webhooks.<provider>`. Deliveries come to the public listener, need no session and are accepted only
 with a valid signature (GitHub: `X-Hub-Signature-256`; Forgejo: `X-Forgejo-Signature`, the bare hex HMAC-SHA256; else 401, nothing done); the answer is
-204 at once, the daemon handles the delivery at its next pass. A delivery id (`X-GitHub-Delivery`, `X-Forgejo-Delivery`) is handled once
+204 at once, the core handles the delivery at its next turn. A delivery id (`X-GitHub-Delivery`, `X-Forgejo-Delivery`) is handled once
 (`<state>/daemon/deliveries`). Each wake is a `webhook` line of the event log. The table is GitHub's; Forgejo's events (`X-Forgejo-Event-Type`) are `issues`,
 `issue_comment`, `pull_request_comment` (a PR's comment: the task's and the PR's references), `pull_request`, `pull_request_sync`,
 `pull_request_review_approved`, `pull_request_review_rejected`, `pull_request_review_comment` and `push`, woken as the rows below.
@@ -434,9 +434,9 @@ with a valid signature (GitHub: `X-Hub-Signature-256`; Forgejo: `X-Forgejo-Signa
 
 A hook installed before `issue_dependencies` was listed does not get that event until `engine webhook on` is run again.
 
-With the webhook on, the daemon polls the repository only every `daemon.webhook_poll_interval`; at its start, and when the clock jumped
-more than twice that interval since the last poll, every repository is polled at once (cheap with the ETag cache).
-A failed step does not wait for that poll: it is tried again after `daemon.poll_interval` (a step that met a failure of a service, after its backoff).
+With the webhook on, the core passes over the repository only every `sources.<adapter>.webhook_poll_interval`; a core that starts passes over
+every repository at once (cheap with the ETag cache).
+A failed step does not wait for that pass: it is tried again after `daemon.poll_interval` (a step that met a failure of a service, after its backoff).
 
 Per workflow: `starts_from_now` (only what is newer than the first poll; `mention`) and `takes_slot` (false: takes no
 `queue.parallel` slot; `mention`).

@@ -1,4 +1,4 @@
-"""What the daemon and the core supply to the facts of a failed step: the commit of the code they run, and the time."""
+"""What the core supplies to the facts of a failed step: the commit of the code they run, and the time."""
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -18,14 +18,6 @@ class Broken(Exception):
     failed_step = ("worker", "")
 
 
-def under_daemon(machine, state, connect):
-    """A step of the task raises under a daemon; returns the engine the daemon made."""
-    found = daemon.Daemon(machine, state=state, connect=connect, checkout=CHECKOUT, pool=Inline(), log=lambda text: None)
-    found.known[REFERENCE] = daemon.Known(base.TASK)
-    found.failed(REFERENCE, Broken("boom"))
-    return found.engine(base.REPOSITORY)
-
-
 def under_core(machine, state, connect):
     """The same under a core."""
     found = serve.Core(machine, state=state, connect=connect, checkout=CHECKOUT, pool=Inline(), log=lambda text: None)
@@ -35,7 +27,7 @@ def under_core(machine, state, connect):
     return engine
 
 
-@pytest.mark.parametrize("serving", [under_daemon, under_core], ids=["daemon", "core"])
+@pytest.mark.parametrize("serving", [under_core], ids=["core"])
 def test_a_condition_reads_the_commit_and_the_age_of_a_step_that_raised(tmp_path, monkeypatch, serving):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     machine = tmp_path / "machine.toml"

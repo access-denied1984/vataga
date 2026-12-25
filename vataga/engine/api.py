@@ -137,7 +137,12 @@ def listed_rows(server):
     pulled, facts, rows = read_rows(server)
     shown = {row.reference for row in rows}
     rows += [row for row in daemon.done_rows(server.loaded, daemon_.state, facts, daemon.week_start()) if row.reference not in shown]
-    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled)
+    return with_holds(daemon_, daemon.placed(rows, getattr(daemon_, "epics", {}), daemon_.epics_stored() if hasattr(daemon_, "epics_stored") else {}), pulled, facts)
+
+
+def queue_trees(daemon_):
+    """The queue trees of `daemon_` (a fake one in a test may have none)."""
+    return daemon_.queue_trees() if hasattr(daemon_, "queue_trees") else getattr(daemon_, "trees", {})
 
 
 def read_rows(server):
@@ -151,21 +156,25 @@ def read_rows(server):
     return pulled, facts, rows
 
 
-def with_holds(daemon_, rows, pulled=None):
-    """`rows` with the reason the fleet last held each task (`Daemon.fleet_waits`) and the core's hold of a task it serves (`rows.hold`); a queued or newly restarted row the daemon knows blocked is replaced by a waiting row whose step is that blocked reason."""
-    waits = {**getattr(daemon_, "fleet_waits", {}),
-             **{reference: row.hold for reference, row in (pulled or {}).items() if row.hold}}
+def with_holds(daemon_, rows, pulled=None, facts=None):
+    """`rows` with the core's hold of each task (`rows.hold`); a queued or newly restarted row the core read as blocked is replaced by a waiting row whose step is that blocked reason."""
+    waits = {reference: row.hold for reference, row in (pulled or {}).items() if row.hold}
     from .ports import blocked_reason
     from . import rounds, run
     found = []
     for row in rows:
-        known = getattr(daemon_, "known", {}).get(row.reference)
+        ref, held = None, ()
+        if row.reference in (pulled or {}):       # what blocks it is in the facts the core read
+            entry = (facts or {}).get(row.reference)
+            if entry is not None and entry.facts is not None and entry.facts.blocked:
+                repository = row.reference.rpartition("#")[0]
+                ref, held = refs.parse(daemon_.engine(repository).loaded, row.reference), entry.facts.blocked
         restarted = False
-        if known is not None and known.held and row.kind == "now" and row.state == "waiting":
-            engine = daemon_.engine(known.repository)
-            entries = daemon_.journal(engine, known.ref).read()
-            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, known.ref).on_end())
-        blocked = known.held if known is not None and (row.kind == "queued" or restarted) else ()
+        if held and row.kind == "now" and row.state == "waiting":
+            engine = daemon_.engine(ref.repository)
+            entries = daemon_.journal(engine, ref).read()
+            restarted = bool(rounds.restart_cut(entries)) and not rounds.begun(entries[rounds.restart_cut(entries):], run.workflow_of(engine, ref).on_end())
+        blocked = held if row.kind == "queued" or restarted else ()
         if blocked:
             row = replace(row, state="waiting", step=blocked_reason(blocked))
         if row.reference in waits:
@@ -258,10 +267,10 @@ def get_inbox(server, query, headers, body):
 
 def get_queue(server, query, headers, body):
     """`GET /api/queue`; `?view=page`: without `tasks`, which the page has from `GET /api/tasks`."""
-    pulled, _, tasks = read_rows(server)
-    rows = with_holds(server.daemon, tasks, pulled)
+    pulled, facts, tasks = read_rows(server)
+    rows = with_holds(server.daemon, tasks, pulled, facts)
     engines = server.daemon.engines()
-    found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, getattr(server.daemon, "trees", {})),
+    found = api_json.queue(server.loaded, rows, take.report(server.loaded, engines, queue_trees(server.daemon)),
                            getattr(server.daemon, "repository_rows", list)())
     if query.get("view") == "page":
         del found["tasks"]
@@ -367,7 +376,6 @@ def post_writes_recheck(server, query, headers, body):
             server.daemon.notice_writes()
     except ledger.LedgerError:
         return 500, {"error": f"{repository}: ledger unreadable"}
-    server.daemon.kick.set()
     return 200, {"settled": found}
 
 
@@ -389,7 +397,6 @@ def post_stop(server, query, headers, body):
         inbox.stop_task(engine, ref)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    server.daemon.kick.set()
     return 200, {"ok": True}
 
 
@@ -412,7 +419,6 @@ def post_restart(server, query, headers, body):
         inbox.restart_task(engine, ref, keep)
     except inbox.AnswerError as error:
         return 409, {"error": str(error)}
-    server.daemon.kick.set()
     return 200, {"ok": True}
 
 
@@ -666,7 +672,7 @@ def put_queue(server, query, headers, body):
         return 400, {"error": "expected {order?: [ref] or rows?: [ref], mode?: str, parallel?: int} with at least one key"}
     if "rows" in given:
         server.daemon.reload()      # the names are rewritten from the order as the file has it now
-        given["order"] = take.moved(server.loaded, server.daemon.engines(), getattr(server.daemon, "trees", {}), given.pop("rows"))
+        given["order"] = take.moved(server.loaded, server.daemon.engines(), queue_trees(server.daemon), given.pop("rows"))
     try:
         machine_file.set_values(settings.engine_file(server.daemon.machine_file), given, server.loaded.value("api.edit_retries"))
     except machine_file.Busy:
@@ -1228,9 +1234,6 @@ def set_queue_status(server, query, headers, ref, event):
         if getattr(error, "reason", None) == "invalid":      # no status for the event: the message names the setting
             return 409, {"error": str(error)}
         raise
-    kick = getattr(server.daemon, "kick", None)
-    if kick is not None:
-        kick.set()
     status, found = get_queue(server, {}, headers, b"")
     server.events.append("queue", {"queue": found})
     return status, found

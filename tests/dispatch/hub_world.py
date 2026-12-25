@@ -21,7 +21,7 @@ class HubWorld:
         self.machine.write_text("")
         (tmp_path / "engine.toml").write_text(
             '[machine]\nname = "alpha"\n[hub]\nport = 8765\n[queue]\nparallel = 1\n'
-            '[repositories.app]\nengine = "new"\ncore = "pull"\ntracker = "fake:app"\ncode_host = "github"\nbase = "main"\n'
+            '[repositories.app]\nengine = "new"\ntracker = "fake:app"\ncode_host = "github"\nbase = "main"\n'
             f'machines = ["alpha", "beta"]\non = {on}\n' + extra)
         self.state, self.now = tmp_path / "state", 1000.0
         self.loaded = settings.load(None, self.machine, shipped=shipped.DIR)

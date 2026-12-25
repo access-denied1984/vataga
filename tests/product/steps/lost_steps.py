@@ -83,12 +83,8 @@ def steps_until_it_waits(world):
     """Turns of the daemon, each past the poll interval, until the journal stops growing and no step is in flight."""
     quiet, size = 0, -1
     for _ in range(300):
-        world.advance(world.daemon.value("daemon.poll_interval") + 1)
-        world.tick()
-        world.wait_until(lambda: all(future.done() for future in list(world.daemon.busy.values())), what="the steps to end")
-        world.tick()
-        time.sleep(0.02)
-        quiet = quiet + 1 if len(entries(world)) == size and not world.daemon.busy else 0
+        world.turn()
+        quiet = quiet + 1 if len(entries(world)) == size and not world.busy() else 0
         size = len(entries(world))
         if quiet >= 4:
             return
@@ -96,6 +92,16 @@ def steps_until_it_waits(world):
 
 
 # ---- the processes of a run
+
+def alive(scene, handle):
+    """Whether a process of the real run `handle` is still there."""
+    info = json.loads((scene.update.tmp / "agents" / handle / "agent.json").read_text())
+    found = processes.owned(info["run_token"])
+    try:
+        return bool(found.fds)
+    finally:
+        found.close()
+
 
 def real_worker(world, handle, env=None):
     """The run `handle` of the fake agent becomes a real one: a wrapper, a shell and a sleep under the run's token; with `env`
@@ -134,7 +140,8 @@ def kill(pids):
 
 def reap(runner, handle, pid):
     wait_for(lambda: processes.process_start(pid) is None, "the leader to end")
-    processes.LEADERS[handle].wait()
+    if leader := processes.LEADERS.get(handle):      # the core collects a leader that exited as it looks at the runs
+        leader.wait()
 
 
 def lose(world, handle):
@@ -202,7 +209,7 @@ def _three_times(scene):
     world = scene.update
     for _ in range(3):
         before = len([e for e in entries(world) if e.get("error") == "worker"])
-        drive(world, lambda: (world.advance(world.daemon.value("daemon.poll_interval") + 1),
+        drive(world, lambda: (world.turn(),
                               len([e for e in entries(world) if e.get("error") == "worker"]) > before)[1], "a step of task 1")
     scene.ctx = context(world)          # the inbox steps read it
 
@@ -247,7 +254,7 @@ def _lost_four_times(scene):
         handle = world.worker("alpha", 1)
         lose(world, handle)
         if turn < 4:
-            drive(world, lambda: (world.advance(world.poll_interval + 1), world.worker("alpha", 1) != handle and not world.daemon.busy)[1], "the next run")
+            drive(world, lambda: (world.turn(), world.worker("alpha", 1) != handle and not world.busy())[1], "the next run")
     assert len(losses(world, "worker")) == 4
     scene.ctx = context(world)          # the inbox steps read it
     scene.handle = world.worker("alpha", 1)
@@ -261,7 +268,7 @@ def _failed_twice(scene):
     for _ in range(2):
         handle = world.worker("alpha", 1)
         world.agent.finish(handle)
-        drive(world, lambda: (world.advance(world.poll_interval + 1), world.worker("alpha", 1) != handle and not world.daemon.busy)[1], "the next run")
+        drive(world, lambda: (world.turn(), world.worker("alpha", 1) != handle and not world.busy())[1], "the next run")
     scene.failed_before = 2
     assert failures(entries(world), "worker") == 2
     scene.handle = world.worker("alpha", 1)
@@ -288,7 +295,7 @@ def context(world):
 
 def check_world(scene, command):
     runner = CommandCheck(state=scene.tmp / "checks")
-    scene.update = world = UpdateWorld(scene.tmp, command=runner, pulled=("alpha",) if scene.feature == "core.feature" else (),
+    scene.update = world = UpdateWorld(scene.tmp, command=runner,
                                        repository_extra=f"checks_from = \"command\"\ncheck = {json.dumps(command)}\n")
     for turn in range(300):
         if turn % 5 == 0:       # the clock moves on only now and then: a read of the pass is fresh for a poll interval, and the step that waited for it must run within it
@@ -320,7 +327,7 @@ def kill_command(world, step, handle):
 
 @given("the daemon is killed and the process of the check is gone")
 def _daemon_and_check_gone(scene):
-    scene.update.running.stop()
+    scene.update.kill_core()
     kill_command(scene.update, "checks", scene.handle)
 
 
@@ -366,13 +373,13 @@ def _nothing_lost(scene):
 @given("task 1 is at a command node and its command runs")
 def _command_runs(scene):
     scene.update = world = UpdateWorld(scene.tmp, command=CommandCheck(state=scene.tmp / "checks"), engine_extra=COMMAND_NODE)
-    drive(world, lambda: bool(starts(world, NODE)) and not world.daemon.busy, "the command node")
+    drive(world, lambda: bool(starts(world, NODE)) and not world.busy(), "the command node")
     scene.handle = starts(world, NODE)[-1]
 
 
 @given("the daemon is killed and the process of the command is gone")
 def _daemon_and_command_gone(scene):
-    scene.update.running.stop()
+    scene.update.kill_core()
     kill_command(scene.update, NODE, scene.handle)
 
 

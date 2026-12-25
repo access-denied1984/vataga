@@ -238,4 +238,5 @@ def _hook_event(scene):
 
 @then("the API made no request for alpha")
 def _daemon_no_request(scene):
-    assert [call for call in scene.update.calls if call[:2] == ("daemon", "alpha")] == []
+    # the calls made while the request was answered are the API's: those the core made by itself came before and after
+    assert [call for call in scene.requests if call[1] == "alpha"] == []

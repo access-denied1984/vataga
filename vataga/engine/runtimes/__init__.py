@@ -329,4 +329,27 @@ def stop_idle(loaded, state, provider, running: Callable[[], int], log=print) ->
         log(f"engine: {provider}: not unloaded at the stop: {error}")
 
 
+def tend_all(loaded, state, now: float, running: Callable[[str], int], log=print) -> None:
+    """`tend` of every provider whose model server the engine keeps, as this process; `now` is in seconds, `running(provider)` counts its runs."""
+    pid = os.getpid()
+    started = system._started(pid)
+    for provider in loaded.names("providers"):
+        try:
+            if managed(loaded, provider):
+                tend(loaded, state, provider, datetime.fromtimestamp(now, timezone.utc), pid, started,
+                     lambda provider=provider: running(provider), log)
+        except OSError as error:
+            log(f"engine: {provider}: the model is not tended: {error}")
+
+
+def stop_idle_all(loaded, state, running: Callable[[str], int], log=print) -> None:
+    """`stop_idle` of every provider whose model server the engine keeps."""
+    for provider in loaded.names("providers"):
+        try:
+            if managed(loaded, provider):
+                stop_idle(loaded, state, provider, lambda provider=provider: running(provider), log)
+        except OSError as error:
+            log(f"engine: {provider}: the model is not unloaded: {error}")
+
+
 RUNTIMES: dict = _registry()     # last: the runtimes import `read` and `update` from here

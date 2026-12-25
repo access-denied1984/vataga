@@ -5,7 +5,8 @@ import json
 import pytest
 
 from tests.engine.test_daemon import Machine, REPOSITORY
-from vataga.engine.fleet.ports import Here
+from vataga.dispatch.application.ready import record_event
+from vataga.dispatch.domain.lease import Lease
 from vataga import cli
 from vataga.engine import api
 from vataga.engine.fleet import channel, store
@@ -25,7 +26,7 @@ def machine(tmp_path, monkeypatch):
 def serve(machine):
     store.save_machine(machine.state, store.Machine("alpha", "synthetic-alpha", store.now_text(), store.now_text(), hub=True))
     store.save_machine(machine.state, store.Machine("beta", "synthetic-beta", store.now_text(), store.now_text()))
-    daemon = machine.daemon()
+    daemon = machine.core()
     daemon.fleet.start(daemon)
     found = api.Server(daemon, daemon.loaded, ports=(0, 0))
     start_hub(found)
@@ -118,7 +119,7 @@ def test_cli_posts_update(monkeypatch, capsys, tmp_path):
 
 import subprocess
 
-from tests.engine.test_fleet_runner import FakeHub, REPOSITORY as APP, World, add_task
+from tests.engine.test_fleet_runner import FakeHub, REPOSITORY as APP, World
 from vataga.engine.journal import Journal
 from vataga.engine import daemon as daemon_
 from vataga.engine.daemon import CannotUpdate, Checkout
@@ -237,20 +238,28 @@ def test_idle_machine_updates_and_exits_with_the_restart_code(world):
     assert results(daemon) == [] and update_file(daemon) == {"id": "c-1", "commit": second, "state": "waiting"}
 
 
+def leased(world, daemon, number):
+    """The hub leased task `number` to this machine, and something happened to it: its core is to step it."""
+    world.machine.tracker.add(number)
+    core, reference = daemon.core, f"{APP}#{number}"
+    with core.store.transaction() as tx:
+        tx.put_lease(Lease(reference, core.executor, (1, "alpha", number), core.clock(), 10.0 ** 12))
+    record_event(core.store, "retry", APP, reference, {}, core.clock())
+
+
 def test_no_new_step_starts_after_the_command_and_the_update_does_not_wait_for_a_run(world):
     origin, clone, first = world.repos
     daemon = updating(world)
-    daemon.fleet.place = lambda *args: Here()        # a step is in flight here, whoever placed it
-    add_task(world, daemon)
+    leased(world, daemon, 1)
     daemon.tick()                   # the step of task 1 is in flight
-    add_task(world, daemon, 2)
+    assert list(daemon.busy) == [f"{APP}#1"]
+    leased(world, daemon, 2)
     second = commit_file(origin, "a.txt", "a")
     send(daemon, second)
     assert daemon.exit_code is None and git(clone, "rev-parse", "HEAD") == first
     assert daemon.fleet.waiting["c-1"][0] == "update" and results(daemon) == []
     for _ in range(10):      # once the step in flight ends the update goes on: a run is not waited for
         world.pool.release()
-        daemon.harvest()
         daemon.tick()
         if daemon.exit_code:
             break

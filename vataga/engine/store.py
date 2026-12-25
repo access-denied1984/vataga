@@ -166,10 +166,10 @@ def decoded(found, how, log):
     return kept
 
 
-def load(state, log=print):
+def load(state, log=print, path=None):
     """`Stored` of the file; empty when there is none or it cannot be read (the next poll writes it again)."""
     try:
-        text = json.loads(path_of(state).read_text())
+        text = json.loads((path or path_of(state)).read_text())
     except (OSError, ValueError):
         return Stored()
     if not isinstance(text, dict):
@@ -180,9 +180,9 @@ def load(state, log=print):
                   decoded(text.get("tasks"), decode_listed, log), decoded(text.get("queues"), decode_tree, log))
 
 
-def save(state, stored):
+def save(state, stored, path=None):
     """Write `Stored` (version 2) atomically: a reader never meets half of it."""
-    path = path_of(state)
+    path = path or path_of(state)
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=FILE + ".")
     try:

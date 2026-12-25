@@ -1,4 +1,5 @@
 """The store of problems, `<state>/problems.json`: one row for each key, with the tasks that wait for it."""
+from vataga.dispatch.adapters import serve
 import fcntl
 import json
 from datetime import datetime, timedelta, timezone
@@ -427,7 +428,8 @@ def test_the_problem_of_a_repository_no_longer_served_is_closed(tmp_path):
 
     (tmp_path / "engine.toml").write_text("")
     found.reload(force=True)
-    found.show_problems()
+    serve.Core.show_problems(SimpleNamespace(door=None, state=found.state, loaded=found.loaded, pulled=set(found.loaded.names("repositories")),
+                                             log=print), NOON.timestamp())
 
     assert problems.open_problems(found.state) == []
 
@@ -515,20 +517,6 @@ def test_the_core_takes_one_of_the_tasks_that_wait_for_a_service(tmp_path):
     assert sorted(lease.reference for lease in taken) == ["demo#1", "demo#3"]
     assert [item.reference for item in store.ready(200.0)] == ["demo#2"]      # it stays ready and waits
     store.close()
-
-
-def test_the_daemon_leaves_a_task_woken_while_another_asks_its_service(tmp_path):
-    from types import SimpleNamespace
-
-    from vataga.engine.daemon import Daemon
-
-    wait(tmp_path, "demo#1")
-    wait(tmp_path, "demo#2")
-    daemon = SimpleNamespace(state=tmp_path, busy={"demo#1": None})
-
-    assert Daemon.another_asks(daemon, problems.open_problems(tmp_path), "demo#2")
-    daemon.busy.clear()
-    assert not Daemon.another_asks(daemon, problems.open_problems(tmp_path), "demo#2")
 
 
 # ---- a held write of a service that is down
@@ -691,7 +679,7 @@ def test_a_runner_steps_one_of_its_held_tasks_that_wait_for_a_service(tmp_path):
         flights[lease.reference] = None
 
     core = SimpleNamespace(store=store, executor=executor, flights=flights, unreported={}, held_slots=lambda: 0, value=lambda key: 3,
-                           unheld_rank=list, start_step=start, remote=lambda what, body: (200, {}), as_executor=lambda: {})
+                           unheld_rank=list, start_step=start, remote=lambda what, body: (200, {}), as_executor=lambda: {}, may_start=lambda repository: True)
 
     Core.dispatch_leased(core, {"demo": 3}, problems.open_problems(tmp_path), 200.0)
 

@@ -84,9 +84,8 @@ def deliver(moved, finish=True):
 
 
 def flushed(moved):
-    """The daemon loop of the runner: the messages admitted are sent (a flush in its pool) under the slot check."""
-    moved.daemon.flush_chats()
-    moved.daemon.flush_waiting_chats()
+    """A turn of the runner's core: the messages admitted are sent (a flush in its pool) under the slot check."""
+    moved.daemon.tick()
     waiting, moved.world.runner.pool.waiting = moved.world.runner.pool.waiting, []
     for future, function, given in waiting:
         future.set_result(function(*given))
@@ -184,9 +183,7 @@ def test_a_slow_reply_does_not_hold_the_runner_and_is_read_as_the_command(moved)
     deliver(moved, finish=False)
     deliver(moved, finish=False)                            # delivered again while it runs: one send only
     assert moved.daemon.fleet.results == [] and len(moved.world.runner.pool.waiting) == 1
-    moved.daemon.kick.clear()
     deliver(moved)
-    assert moved.daemon.kick.is_set()
     status, found = validated("GET /api/commands/{id}",
                               *api.ROUTES[("GET", "/api/commands/{id}")](moved.world.server, {}, {":name": sent["command"]}, b""))
     assert (found["status"], found["body"]["state"]) == (202, "queued")
@@ -244,14 +241,12 @@ def test_a_command_delivered_again_after_a_restart_admits_no_second_message(move
 def test_fleet_chat_waits_for_slot(moved):
     """Every slot of the runner is busy: the relayed message stays queued, and goes when one frees."""
     heard(moved.world)
-    moved.daemon.busy["held#1"] = object()                  # `queue.parallel` is 1: the only slot is taken
-    moved.daemon.known["held#1"] = SimpleNamespace(repository=REPOSITORY)
-    moved.daemon.takes_slot = lambda reference: True
+    moved.daemon.flying["held#1"] = 1                       # `queue.parallel` is 1: the only slot is taken
     status, body = online(moved, lambda: post(moved, text="hi", machine="beta"))
     assert (status, body["state"]) == (202, "queued")
     flushed(moved)
     assert online(moved, lambda: get(moved, body["id"], machine="beta"))[1]["state"] == "queued"
-    del moved.daemon.busy["held#1"]
+    del moved.daemon.flying["held#1"]
     flushed(moved)
     assert online(moved, lambda: get(moved, body["id"], machine="beta"))[1]["state"] == "replied"
 

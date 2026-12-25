@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import pytest
 
-from tests.engine.test_daemon import Machine, REPOSITORY
+from tests.engine.test_daemon import Machine, REPOSITORY, settle
 from vataga import cli
 from vataga.engine import api, machine_file
 from vataga.engine.fleet import store
@@ -66,12 +66,6 @@ def test_on_and_off_round_trip(machine, server):
     assert switch(server, machine, "alpha", True)[0] == 200 and on(machine) == ["alpha"]
 
 
-def test_a_runner_is_not_switched_on_for_a_repository_that_is_not_pulled(machine, server):
-    allow(machine, server, 'machines = ["alpha", "beta"]\n')
-    status, found = switch(server, machine, "beta", True)
-    assert status == 400 and 'core = "pull"' in found["error"] and on(machine) is None
-
-
 def test_a_repository_name_with_a_slash_is_url_encoded(machine, server):
     machine.set(machine.hub + '[repositories."acme/app.example"]\ntracker = "github:acme/app"\n')
     server.daemon.reload(force=True)
@@ -127,21 +121,22 @@ def test_the_listener_must_be_allowed_to_edit_settings(machine, server):
 
 
 def test_the_next_placement_follows_and_a_running_task_keeps_running(machine, server):
-    daemon = server.daemon
     machine.tracker.add(1)
-    daemon.tick()
+    daemon = machine.core()
+    server.daemon.reload(force=True)        # the core keeps the repository: its settings say so now
+    machine.time += 1000                    # a hub's store made anew grants nothing until the leases of an earlier one are over
+    settle(daemon)
     assert machine.calls == [1]
     assert switch(server, machine, "alpha", False)[0] == 200
     machine.tracker.add(2)
     machine.finish(1)
     machine.time += 1000
-    daemon.tick()
-    daemon.tick()
+    settle(daemon)
     assert set(machine.calls) == {1}                # task 1 is stepped on, task 2 is not placed
     assert [e["step"] for e in machine.journal(1).read() if "step" in e] == ["worker"]
     assert switch(server, machine, "alpha", True)[0] == 200
     machine.time += 1000
-    daemon.tick()
+    settle(daemon)
     assert 2 in machine.calls
 
 

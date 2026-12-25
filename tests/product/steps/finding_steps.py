@@ -6,6 +6,7 @@ from pytest_bdd import given, parsers, then, when
 
 from tests.engine.test_daemon import Machine, REPOSITORY
 from tests.engine import test_run as base
+from tests.product.core_driver import over_machine
 from tests.engine.test_finding_workflow import Git, Tracker
 from tests.product.steps.rules_steps import plan_of, world_of
 from tests.product.world import REPOSITORY as PRODUCT_REPOSITORY
@@ -29,7 +30,7 @@ def workflows(scene):
         scene.machine.calls.append(int(ref.id))
         return scene.machine.script(engine, int(ref.id))
     scene.machine.step = step
-    scene.daemon = scene.machine.daemon()
+    scene.daemon = over_machine(scene.machine)
 
 
 @given('the queue runs at most 1 agent at once')
@@ -48,7 +49,7 @@ def running(scene):
 def entered(scene):
     scene.ref, _ = findings.enter(scene.machine.connect(scene.daemon.loaded, REPOSITORY), findings.make('a.py:1', 'seen', 'why'))
     scene.daemon.poll()
-    assert scene.ref.text() in scene.daemon.known
+    assert scene.ref.text() in {reference for reference, *_ in scene.daemon.core.store.refs()}
 
 
 @given('a finding at "a.py:1" waits for the owner')

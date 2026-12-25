@@ -7,7 +7,7 @@ from vataga.dispatch.application.leases import take_ready
 from vataga.dispatch.application.ready import found, hang, record_event, release, run_ended, settle
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.domain.lease import Executor, Ready
-from vataga.dispatch.domain.ready import After, after, ended, order
+from vataga.dispatch.domain.ready import After, after, base_moved, blockers_moved, ended, order, unlisted_to_read, yields_to_a_read
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.run import Outcome
 
@@ -197,3 +197,70 @@ def test_the_tasks_of_a_repair_join_the_owners_order_where_the_setting_says(plac
 @pytest.mark.parametrize("place", ["first", "last"])
 def test_a_task_the_owner_named_keeps_his_place(place):
     assert with_repairs(["r#1", "r#7", "r#2"], ["r#7"], place) == ["r#1", "r#7", "r#2"]
+
+
+@pytest.mark.parametrize("kind, result, more, branches, due", [
+    ("step", "started", True, 2, 5.0),     # another branch stays launchable
+    ("step", "go", False, 2, 5.0),         # a branch recorded its result: its next node is to be started
+    ("step", None, True, 2, 5.0),          # a lost run is run again
+    ("step", "go", False, 1, None),        # one agent: the step would only wait for it
+    ("step", "started", False, 2, None),
+    ("wait", None, True, 2, None),         # a branch that cannot start now is not tried over and over
+])
+def test_a_task_whose_agent_runs_goes_on_only_to_another_branch(kind, result, more, branches, due):
+    assert after(kind, result, more, None, True, "", 5.0, 1, 9.0, branches) == After(False, True, due, "step ended" if due else "")
+
+
+def test_the_executor_takes_again_its_own_task_that_has_another_branch_to_start(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Step("a"), "started", more=True, tokens=2), 11.0, running=1)
+    [again] = take_ready(store, CORE, {"app": 1}, 11.0)
+    assert (again.reference, again.generation, again.executor) == ("app#1", lease.generation, CORE)
+    assert take_ready(store, CORE, {"app": 1}, 11.0) == []
+
+
+def test_an_event_of_a_task_whose_agent_runs_does_not_take_it_again(store):
+    lease = lease_of(store)
+    settle(store, lease, Outcome(Step("a"), "started"), 11.0, running=1)
+    record_event(store, "hook", "app", "app#1", {}, 12.0)
+    assert take_ready(store, CORE, {"app": 1}, 12.0) == []
+
+
+def ready_in(store, *references):
+    for reference in references:
+        record_event(store, "hook", reference.rpartition("#")[0], reference, {}, 1.0)
+
+
+def test_the_slots_of_the_machine_are_shared_by_the_repositories(store):
+    ready_in(store, "app#1", "app#2", "lib#1", "lib#2")
+    taken = take_ready(store, CORE, {"app": 2, "lib": 2}, 2.0, total=3)
+    assert len(taken) == 3
+
+
+def test_a_task_that_takes_no_slot_is_taken_with_every_slot_busy(store):
+    ready_in(store, "app#1", "app#2", "other#1")
+    taken = take_ready(store, CORE, {"app": 0}, 2.0, total=0, takes_slot=lambda reference: reference != "app#2")
+    assert [lease.reference for lease in taken] == ["app#2"]       # and nothing of a repository that is not asked for
+
+
+@pytest.mark.parametrize("rank,free,reading,yields", [
+    (2, 1, 1, True), (3, 1, 1, True),      # the one slot is for the task whose step is in the middle of a read
+    (3, 2, 1, False), (3, 1, 0, False),
+    (0, 1, 1, False), (1, 1, 1, False)])   # a task with work takes it
+def test_a_task_without_work_leaves_the_slot_to_a_task_that_waits_for_a_read(rank, free, reading, yields):
+    assert yields_to_a_read(rank, free, reading) is yields
+
+
+def test_the_tasks_blocked_by_a_task_that_went_on_are_named():
+    blocked = {"app#2": ["app#1"], "app#3": ["app#1", "app#4"], "app#5": ["app#6"]}
+    assert blockers_moved(blocked, {"app#1": 0, "app#4": 2}, {"app#1": 1, "app#4": 2, "app#6": 3}) == ["app#2", "app#3"]     # one seen first has not moved
+
+
+def test_the_waiting_tasks_of_a_base_that_moved_are_named():
+    waiting = {"app#1": "main", "app#2": "epic", "app#3": "new"}
+    assert base_moved(waiting, {"main": "a", "epic": "c"}, {"main": "b", "epic": "c", "new": "d"}) == ["app#1"]   # a base seen first has not moved
+    assert base_moved(waiting, {"main": "a"}, {"main": None}) == []                                               # a head that is not read
+
+
+def test_a_pass_reads_of_the_tasks_it_did_not_list_only_those_not_known_closed():
+    assert unlisted_to_read(["app#1", "app#2", "app#3"], listed={"app#1"}, closed={"app#2"}) == ["app#3"]

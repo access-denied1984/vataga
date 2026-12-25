@@ -79,7 +79,7 @@ def _placement(state, loaded, reference: str, only: str | None = None):
         ref = refs.parse(layer, reference)
         engine = SimpleNamespace(loaded=layer, workflow=None, repository=repository, now=providers.now)
         fleet = fleet_hub.Hub(loaded, state, None)
-        roles = fleet.roles_models(engine, ref, SimpleNamespace(known={}, listed_tasks=_listed(state, reference)))
+        roles = fleet.roles_models(engine, ref, _listed(state, reference))
         models = frozenset(model for found in roles.values() for model in found if model.partition(":")[0] in layer.names("providers"))
         candidates = [placement.Candidate(hub_name, True, frozenset({repository}), 1, models),
                       *(replace(found, slots_free=1) for found in fleet.runners())]
@@ -91,6 +91,16 @@ def _placement(state, loaded, reference: str, only: str | None = None):
         return Hold(str(error))
 
 
+def begun_here(state, loaded, reference: str) -> bool:
+    """Whether this machine's own journal of the task has entries."""
+    repository = reference.rpartition("#")[0]
+    try:
+        name = refs.parse(_layer(loaded, repository), reference).name()
+        return bool(Journal(repository, name, state).read())
+    except (settings.SettingsError, ValueError, OSError):
+        return False
+
+
 def can_run(state, loaded, machine: str, reference: str) -> bool:
     return not isinstance(_placement(state, loaded, reference, machine), Hold)
 
@@ -100,7 +110,7 @@ def note_waits(state, loaded, store: Store, repositories, now: float) -> None:
     for item in store.ready(now):
         if item.repository not in repositories:
             continue
-        found = _placement(state, loaded, item.reference)
+        found = None if begun_here(state, loaded, item.reference) else _placement(state, loaded, item.reference)
         why = found.reason if isinstance(found, Hold) else ""
         if (store.meta(f"wait:{item.reference}") or "") != why:
             store.set_meta(f"wait:{item.reference}", why)
@@ -119,9 +129,11 @@ def has_free_slot(state, loaded, store: Store, machine: str, repository: str) ->
 
 
 def may_take(state, loaded, store: Store, machine: str, reference: str) -> bool:
-    """Whether the task may be leased to `machine`: it may run it (`can_run`), and no machine ahead of it in `prefer` that may is free."""
+    """Whether the task may be leased to `machine`: it may run it (`can_run`), and no machine ahead of it in `prefer` that may is free.
+    A task begun on the hub stays the hub's to go on with, whatever was switched since."""
     repository = reference.rpartition("#")[0]
-    if not permitted(loaded, machine, repository) or not can_run(state, loaded, machine, reference):
+    kept = machine == settings.machine_name(loaded) and begun_here(state, loaded, reference)
+    if not kept and (not permitted(loaded, machine, repository) or not can_run(state, loaded, machine, reference)):
         return False
     prefer = list(loaded.value(f"repositories.{repository}.prefer") or [])
     return kept_for(prefer, machine,
@@ -160,7 +172,7 @@ def take(state, loaded, executor: Executor, slots: dict[str, int], repositories:
         back = [lease for reference, _ in earlier if (lease := store.lease(reference)) is not None and lease.executor == executor]
         lost = loss.blocked(state, executor.machine)         # a machine being lost is given nothing new
         free = {} if lost else {repository: count for repository, count in slots.items()
-                if repository in repositories and repository in loaded.names("repositories") and settings.pulled(loaded, repository)}
+                if repository in repositories and repository in loaded.names("repositories") and settings.handed_over(loaded, repository)}
         found = problems.open_problems(state)
 
         def may(reference, taken):

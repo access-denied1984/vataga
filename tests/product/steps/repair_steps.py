@@ -38,17 +38,14 @@ def until_it_waits(world, number=1, done=lambda: False):
     # Daemon acceptance: bounded condition waits, not sleeps; test_what_holds_a_task tests the hold rule.
     quiet, size = 0, -1
     for _ in range(200):
-        world.advance(world.poll_interval + 1)
-        world.tick()
-        world.wait_until(lambda: all(future.done() for future in list(world.daemon.busy.values())), what="the steps to end")
-        world.tick()
+        world.turn()
         if done():
             return
         for handle, state in list(world.agent.state.items()):
             if state == RUNNING:
                 world.agent.finish(handle)
         entries = journal(world, number).read()
-        quiet = quiet + 1 if len(entries) == size and not world.daemon.busy else 0
+        quiet = quiet + 1 if len(entries) == size and not world.busy() else 0
         size = len(entries)
         if quiet >= 4:
             return
@@ -83,6 +80,7 @@ def seed(world, *entries):
     """The journal of task 1 as a round that got this far left it."""
     for entry in entries:
         journal(world).append({"source": "engine", **entry})
+    world.wake("alpha#1", "hook")       # what moved the round this far told the core of the task
 
 
 # ---- a step that fails in every run
@@ -244,9 +242,7 @@ def _waits_after_losses(scene, monkeypatch, count):
     lost = set()
     monkeypatch.setattr(world.agent, "lost", lambda handle: "process gone" if handle in lost else None)
     for _ in range(200):
-        world.advance(world.poll_interval + 1)
-        world.tick()
-        world.wait_until(lambda: all(future.done() for future in list(world.daemon.busy.values())), what="the steps to end")
+        world.turn()
         for handle in worker_starts(world):
             if world.agent.poll(handle) == RUNNING and len(lost) < count:
                 lost.add(handle)

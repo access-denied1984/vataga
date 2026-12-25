@@ -295,3 +295,11 @@ def test_a_rate_limited_step_waits_for_the_reset_of_the_limit(world, monkeypatch
     error = Limited("403")
     error.failed_step = ("worker", "")
     assert core.failed(flight, error, now).retry_at == now + 1234
+
+
+def test_a_task_with_an_open_question_is_not_stepped_and_waits_ready_for_no_slot(world):
+    found = world()
+    Journal("alpha", 1, found.state).append({"asked": "worker: forbidden word", "token": "guard", "options": {}, "head": "h1", "source": "guard"})
+    settle_turns(found, 2)
+    assert found.core_steps("alpha") == []
+    assert found.core.store.ready() == [], "an answer is an event that makes it ready again"

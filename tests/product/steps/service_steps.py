@@ -11,6 +11,7 @@ from vataga.engine import application, inbox, run
 from vataga.engine.adapters.git import GitAdapter
 from vataga.engine.journal import Journal
 from tests.product.steps.core_steps import quiet
+from tests.product.core_driver import over_machine
 from tests.product.update_world import UpdateWorld
 
 NOBODY = "http://127.0.0.1:9/demo.git"      # nothing listens on the port: the connection is refused at once
@@ -45,7 +46,7 @@ def journal_of_finding(scene):
 
 
 def finding_turns(scene, done, count=60):
-    """Turns of the daemon until `done()`, each after the longest backoff these turns can have set."""
+    """Turns of the core until `done()`, each after the longest backoff these turns can have set."""
     for _ in range(count):
         if done():
             return
@@ -118,7 +119,7 @@ def _fails_after_the_first(scene):
     engine, _agent = world_of(scene.tmp, {"orchestrator": [investigate("standalone")], "triage": [("confirmed", {**TRIAGE, "tasks": tasks})]},
                               tracker=tracker)
     scene.machine.step = lambda _engine, ref: run.step(engine, ref)
-    scene.daemon = scene.machine.daemon()
+    scene.daemon = over_machine(scene.machine)
     scene.engine, scene.ref = engine, enter(engine, task=7)
     finding_turns(scene, lambda: any("waiting" in e and e.get("transient") for e in journal_of_finding(scene)))
     assert len(tracker.issues) == 1, journal_of_finding(scene)

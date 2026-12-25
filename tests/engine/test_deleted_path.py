@@ -78,14 +78,14 @@ def test_a_leftover_journal_of_a_workflow_without_nodes_breaks_no_listing(tmp_pa
     journal = Journal(REPOSITORY, "old-7", machine.state)
     journal.append({"workflow": "legacy"})
     journal.append({"started": "worker", "handle": "a", "source": "engine"})
-    found = machine.daemon()
+    found = machine.core()
     engine = found.engines()[REPOSITORY]
     assert rows_of(found, machine) == []
     assert run.journals_of(engine) == []
     assert inbox.listing(machine.state, lambda repository: found.engines().get(repository)) == []
     ref = refs.Ref(REPOSITORY, "legacy", "7", "old-")
-    found.add_begun(engine, ref)                                    # starts nothing
-    assert found.known == {}
+    found.tick()                                                    # starts nothing
+    assert machine.calls == []
     assert run.worktree_keepers(engine, "b") == []
     with pytest.raises(inbox.AnswerError):
         inbox.stop_task(engine, ref)

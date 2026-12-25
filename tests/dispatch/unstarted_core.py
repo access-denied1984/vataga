@@ -53,7 +53,7 @@ class Engine:
 
 
 class Found(list):
-    tasks = {}
+    marks, tasks = {}, {}
 
 
 def core_of(tmp_path, extra=""):

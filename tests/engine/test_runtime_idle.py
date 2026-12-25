@@ -5,7 +5,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from vataga import shipped
+from tests.product.core_driver import CoreDriver
 from vataga.engine import daemon, runtimes, settings
+from tests.engine.test_daemon import settle
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(seconds=901)).isoformat()
@@ -137,12 +139,11 @@ def test_restart_records_engine_and_keeps_clock(tmp_path, monkeypatch):
 
 def test_tick_adopts_cli_started_unit(tmp_path, monkeypatch):
     (tmp_path / "machine.toml").write_text("")
-    (tmp_path / "engine.toml").write_text(TEXT)
+    (tmp_path / "engine.toml").write_text(TEXT + '[repositories.demo]\nengine = "new"\ncore = "pull"\ntracker = "github:acme/demo"\n')
     state = tmp_path / "state"
     Fake(monkeypatch, state)
     ready(state, engine=None, last_use=NOW.isoformat(), ready_at=NOW.isoformat())
-    found = daemon.Daemon(tmp_path / "machine.toml", state=state, log=lambda text: None, connect=lambda loaded, name: None, clock=lambda: NOW.timestamp())
-    monkeypatch.setattr(found, "poll", lambda now, asked: None)
+    found = CoreDriver(tmp_path / "machine.toml", state=state, connect=lambda loaded, name: None, clock=lambda: NOW.timestamp())
     found.tick()
     assert runtimes.read(state, "box")["engine"]["pid"] == os.getpid()
 

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from vataga import cli
+from tests.engine.test_daemon import settle
+from tests.product.core_driver import CoreDriver, pull
 from vataga.engine import api, api_json, daemon, inbox, notify, report, run
 from tests.engine.answering import answer as answer_of
 from vataga.engine.decisions import Ask, Step, Wait
@@ -16,6 +18,8 @@ from vataga.engine.scheme_flow import SchemeFlow
 from tests.engine.test_daemon import Inline
 from tests.engine.test_notify import SET_UP, Recorder, load
 from tests.engine.test_run import NUMBER, REPOSITORY, SCRIPT, TASK, build, journal
+from tests.engine.test_daemon import settle
+from vataga.dispatch.adapters import serve as core_serve
 
 A, B = "fork/a", "fork/b"
 REF = f"{REPOSITORY}#{NUMBER}"
@@ -109,7 +113,7 @@ def test_an_answer_names_its_question_by_qid(tmp_path):
 def test_the_cli_with_a_daemon_refuses_a_reference_with_several_questions(tmp_path, monkeypatch, capsys):
     engine = asking(tmp_path)
     monkeypatch.setattr(cli, "engine_of", lambda args: (engine, TASK))
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
     before = entries_of(tmp_path)
     assert cli.run(["engine", "answer", REF, "yes"]) == 2
     assert f"several questions are open: {', '.join(qids(tmp_path))}" in capsys.readouterr().err
@@ -222,7 +226,7 @@ def test_the_cli_inbox_with_a_daemon_names_each_question_and_its_branch(tmp_path
     engine = asking(tmp_path)
     found = SimpleNamespace(state=engine.state, loaded=engine.loaded)
     monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: found)
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
     monkeypatch.setattr(api, "ask_local", lambda loaded, path: api_json.items(engine.state, lambda repository: engine))
     assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
     text = capsys.readouterr().out
@@ -306,20 +310,20 @@ def test_the_report_counts_each_branch_answer_against_its_own_question():
 
 
 def daemon_of(tmp_path, monkeypatch, engine):
-    """A daemon over `engine`, stepping for real, with the task in its queue."""
+    """A core over `engine`, stepping for real, with the task in its queue."""
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     engine.tracker.queue_candidates = lambda: [engine.tracker.task(NUMBER)]
     (tmp_path / "machine.toml").write_text("")
     (tmp_path / "engine.toml").write_text(
         f'[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:acme/demo"\n')
-    return daemon.Daemon(tmp_path / "machine.toml", state=engine.state, connect=lambda loaded, repository: engine,
-                         pool=Inline(), log=lambda text: None)
+    pull(tmp_path, REPOSITORY)
+    if not hasattr(engine.agent, "home"):
+        engine.agent.home = lambda handle: tmp_path / "runs" / handle      # the core marks a run's folder; this fake keeps none
+    return CoreDriver(tmp_path / "machine.toml", state=engine.state, connect=lambda loaded, repository: engine, turns=1)
 
 
 def assert_the_round_ends_and_cleans_up(tmp_path, found, world):
-    for _ in range(3):
-        found.finish_stops()
-        found.tick()
+    settle(found)
     entries = entries_of(tmp_path)
     assert inbox.open_ask(entries) is None and not daemon.gave_up(entries)
     assert any("ended" in e for e in entries)
@@ -332,7 +336,7 @@ def test_stop_of_a_task_with_a_held_question_ends_the_round_and_cleans_up(tmp_pa
         run.step(engine, TASK)                  # taken, branched, base merged: a round with nothing running
     journal(tmp_path).append({"asked": "worker: gave up", "options": {}, "head": "h", "source": "daemon"})
     found = daemon_of(tmp_path, monkeypatch, engine)
-    found.tick()
+    settle(found)
     assert agent.started == []                  # held
     inbox.stop_task(engine, TASK)
     assert_the_round_ends_and_cleans_up(tmp_path, found, world)
@@ -357,7 +361,7 @@ def test_the_cli_inbox_with_a_daemon_names_the_machine_of_a_question(tmp_path, m
     engine = asking(tmp_path)
     found = SimpleNamespace(state=engine.state, loaded=engine.loaded)
     monkeypatch.setattr(daemon, "Daemon", lambda config, log=None: found)
-    monkeypatch.setattr(daemon, "running", lambda state: True)
+    monkeypatch.setattr(core_serve, "running", lambda state: True)
     answered = [{**item, "machine": "alpha"} for item in api_json.items(engine.state, lambda repository: engine)]
     monkeypatch.setattr(api, "ask_local", lambda loaded, path: answered)
     assert cli.run_engine_lists(SimpleNamespace(action="inbox", config=None)) == 0
