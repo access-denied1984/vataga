@@ -150,7 +150,7 @@ def test_tick_adopts_cli_started_unit(tmp_path, monkeypatch):
 
 def test_used_sets_last_use(tmp_path):
     state = tmp_path / "state"
-    runtimes.used(state, "box", NOW)
+    runtimes.touch(state, "box", NOW)
     assert runtimes.read(state, "box")["last_use"] == NOW.isoformat()
 
 
@@ -158,7 +158,7 @@ def run_worker(tmp_path, monkeypatch, used):
     """One worker run on a provider made managed, its `used` replaced; returns the result entries of the worker."""
     from tests.engine import test_run
     monkeypatch.setattr(runtimes, "managed", lambda loaded, provider: sys._getframe(1).f_code.co_name == "record")     # the start path stays as it is
-    monkeypatch.setattr(runtimes, "used", used)
+    monkeypatch.setattr(runtimes, "touch", used)
     world, agent, engine = test_run.build(tmp_path, test_run.SCRIPT)
     test_run.drive(engine, 6)
     return test_run.journal(tmp_path)

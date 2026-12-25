@@ -1183,7 +1183,9 @@ A message the owner sends to a task's role (`POST /api/chat`) resumes the sessio
 run the turn (its `describe` fails, it cannot run a hook of the repository, it cannot be isolated where the repository requires it, the Hermes gate is not
 installed) fails the message with the reason, as it would close a model for a role. Inside the core (the API, the hub's relay to another machine) the call only
 admits the message and answers `202` `queued`; the core sends it while a slot is free and `GET /api/chat` shows `replied` or `failed`. A message that finds every slot busy stays
-`queued` until one frees. The outbox line that marks a message `sending` records the handle of its turn: a core that restarts reads that run's outcome (or waits for the run) and never sends the message again. Such a turn goes on after a restart without asking for a slot (it holds one already), so chat runs can briefly exceed `queue.parallel` right after it.
+`queued` until one frees. An update of the core waits, at most `daemon.update_wait` seconds, for a send that is starting (recording
+the turn's handle, starting a managed provider's model, which may take up to its `start_timeout`, and starting its agent), not
+for the turn itself. The outbox line that marks a message `sending` records the handle of its turn: a core that restarts reads that run's outcome (or waits for the run) and never sends the message again. Such a turn goes on after a restart without asking for a slot (it holds one already), so chat runs can briefly exceed `queue.parallel` right after it.
 
 | Key | Shipped | Meaning |
 |---|---|---|
@@ -1226,7 +1228,7 @@ Every key below is read as `providers.<p>.<key>`, else `provider_defaults.<key>`
 | `provider_defaults.slots` / `providers.<p>.slots` | int ≥ 1 | `1` | Runs that may use the server at once. |
 | `provider_defaults.port` / `providers.<p>.port` | int 0..65535 | `0` | The port a managed runtime serves on; 0: a free one. |
 | `provider_defaults.idle_unload` / `providers.<p>.idle_unload` | int ≥ 0 | `900` | Seconds without a run, a start or a chat, counted from the later of the unit's `ready_at` and `last_use`, before the daemon unloads the model (checked once per `daemon.poll_interval`); 0: never. A clean stop of the daemon unloads a model nothing uses, whatever this says. |
-| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry of the state file lives. |
+| `provider_defaults.start_timeout` / `providers.<p>.start_timeout` | int ≥ 1 | `300` | Seconds a start may take; also how long a `starting` entry without a pid lives. |
 | `provider_defaults.retry_after` / `providers.<p>.retry_after` | int ≥ 1 | `600` | Seconds after a failed start before the next try. |
 | `provider_defaults.orphan_after` / `providers.<p>.orphan_after` | int ≥ 1 | `900` | Seconds after which a server whose engine process is gone is stopped. |
 | `provider_defaults.check_timeout` / `providers.<p>.check_timeout` | int ≥ 1 | `5` | Seconds a runtime's check may take. |
@@ -1243,7 +1245,14 @@ retries failed loads until GPU memory runs out` (recorded in `tests/engine/data/
 
 The runtime's state of a provider is `<state>/runtimes/<p>.json` (`runtimes.read`, `runtimes.update` under
 `runtimes.locked`, an exclusive `flock` of `<state>/runtimes/<p>.lock`). A missing file reads as `stopped`; an update first
-drops `starting` entries older than `start_timeout` and `using` entries whose process is gone.
+drops `starting` entries without a pid when older than `start_timeout`, and `starting` and `using` entries with a pid when their process is gone.
+
+A chat turn with a session that ran on a managed provider takes an entry in `starting`, whatever `slots` says, starts the model
+(`ensure`) and gives the agent its address and `key_file`. Once the agent runs, the entry becomes one in `using` with the pid of the
+run's leader, removed when the turn ends; the end is the provider's `last_use`. While it is held, the model is not unloaded and the chat
+counts against `slots`. The message fails, and no agent is started, with `<p> is paused by the owner` for a paused provider, with
+`a keyed local model cannot be reached inside the isolation boundary` for a keyed one when the run must be isolated, and with
+`model start failed: <reason>` when the model does not start.
 
 A role that chooses a managed provider takes a place in `starting` (under the model-choice lock, refused when the runs and the
 places taken reach `slots`), starts the model outside that lock (`ensure`, within `start_timeout`), then starts the agent and gives the

@@ -21,6 +21,8 @@ setup: HOME, HERMES_HOME and the XDG folders temporary; `hermes profile create w
    outcome "cancelled", status "interrupted".
 6. Listings: `plugins.list` (no parameters: the gateway process's plugins) gives name, version, enabled, error: the vataga row's
    version major is the plugin's protocol number. `skills.manage {"action": "list"}` gives {category: [name]}.
+   It leaves out the skills of plugins. `commands.catalog {"profile"}` holds those too, as keys `/<plugin>:<skill>` of `skills`;
+   a non-empty `plugin_discovery_error` says that the plugins are not known (this call was recorded with v1.0.8).
 7. Tool names: terminal, read_file, write_file, patch, search_files, execute_code, delegate_task, clarify, and others.
 8. Read roles: `toolsets: ["safe"]` offers only web_search, web_extract, vision_analyze (hermes_toolsets.jsonl). The `file`
    toolset holds read_file together with write_file and patch: no toolset reads files without being able to write them.
