@@ -29,7 +29,7 @@ paths = ["product/", "tests/bugs/"]
 '''
 BUG_TEST = "tests/bugs/test_total.py"
 EXAMPLE = "product/basket.feature"
-BUG_TEXT = "from shop import total\n\n\ndef test_an_empty_basket_costs_nothing():\n    assert total([]) == 0\n"
+BUG_TEXT = "from cart import total\n\n\ndef test_an_empty_basket_costs_nothing():\n    assert total([]) == 0\n"
 TEXT_WITH_TEST = f"The total of an empty basket fails.\n\n## Test\n\nFile: `{BUG_TEST}`\n\n```python\n{BUG_TEXT}```\n"
 
 
@@ -92,11 +92,11 @@ class Outside:
         """The worker of a task notices a bug, the orchestrator has it looked into, and triage confirms it with a test."""
         self.agents.verdicts[("orchestrator", "finding")] = ("investigate", {"outcome": "standalone", "reason": "it is a bug of its own"})
         self.agents.verdicts[("triage", "finding")] = ("confirmed", {
-            "cause": "shop.py:3 divides by the count", "reproduction": "the test fails", "reason": "an empty basket is valid",
+            "cause": "cart.py:3 divides by the count", "reproduction": "the test fails", "reason": "an empty basket is valid",
             "tasks": [{"title": "An empty basket costs nothing", "body": "The total of an empty basket fails.", "size": "s",
                        **({"test": {"path": BUG_TEST, "text": BUG_TEXT}} if with_test else {})}]})
         self.agents.verdicts[("worker", 1)] = ("done", {"noticed": [
-            {"location": "shop.py:3", "seen": "the total of an empty basket fails", "why": "an empty basket is valid"}]})
+            {"location": "cart.py:3", "seen": "the total of an empty basket fails", "why": "an empty basket is valid"}]})
         self.task(1)
 
     def test_on_target(self, outcome):
@@ -114,7 +114,7 @@ class Outside:
         self.task(number)
         self.world.task_bodies[number] = TEXT_WITH_TEST
         self.world.rules_base = {}
-        self.world.rules_head = {"shop.py": "mended\n", **{"keeps": {BUG_TEST: BUG_TEXT}, "leaves out": {},
+        self.world.rules_head = {"cart.py": "mended\n", **{"keeps": {BUG_TEST: BUG_TEXT}, "leaves out": {},
                                                          "changes": {BUG_TEST: BUG_TEXT.replace("== 0", "is not None")}}[does]}
 
     def example_task(self, number, does):
@@ -122,7 +122,7 @@ class Outside:
         off = f"Feature: The basket\n\n  @target @task-{self.world.parents.get(number, number)}\n  Scenario: An empty basket costs nothing\n    Given an empty basket\n"
         self.task(number)
         self.world.rules_base = {EXAMPLE: off}
-        self.world.rules_head = {"shop.py": "changed\n", EXAMPLE: off if does == "leaves" else off.replace("@target ", "")}
+        self.world.rules_head = {"cart.py": "changed\n", EXAMPLE: off if does == "leaves" else off.replace("@target ", "")}
 
     def split(self, number, parts):
         """The task was split and closed; the example is still its own, the work is its parts'."""
