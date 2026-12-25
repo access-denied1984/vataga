@@ -213,13 +213,14 @@ def test_a_test_that_was_not_run_is_filed_only_on_the_owners_word_and_says_so(tm
     assert not any(entry.get("token") == f"filed:{ref.name()}" for entry in flow.Journal(flow.REPOSITORY, 0, engine.state).read())
 
 
-@pytest.mark.parametrize("repository, warned", [
-    ('', True),
-    ('rerun = "make rerun {tests}"\n', False),
-    ('enabled_workflows = ["task"]\n', False),
-])
-def test_the_load_warns_of_findings_without_a_rerun_command(tmp_path, repository, warned):
-    (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nengine = "new"\ntracker = "github:a/b"\n{repository}')
-    loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
-    found = [(p.path, p.key) for p in loaded.warnings if "rerun" in p.message]
-    assert found == ([("repositories.demo", "rerun")] if warned else [])
+def test_the_load_warns_of_findings_without_a_rerun_command(tmp_path):
+    # One test, not a parametrized one: the plan names it without a case.
+    for repository, warned in [
+        ('', True),
+        ('rerun = "make rerun {tests}"\n', False),
+        ('enabled_workflows = ["task"]\n', False),
+    ]:
+        (tmp_path / "engine.toml").write_text(f'[skills]\nadapter = "none"\n[repositories.demo]\nengine = "new"\ntracker = "github:a/b"\n{repository}')
+        loaded = settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR)
+        found = [(p.path, p.key) for p in loaded.warnings if "rerun" in p.message]
+        assert found == ([("repositories.demo", "rerun")] if warned else []), repository
