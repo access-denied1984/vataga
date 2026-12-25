@@ -9,7 +9,7 @@ import pytest
 
 from tests.contract.stand import Engine, Outside
 
-STEPS = Path(__file__).with_name("steps.py")
+STEP_CODE = Path(__file__).with_name("steps.py")
 IMPORTS = {("pytest", None), ("pytest_bdd", "given"), ("pytest_bdd", "parsers"), ("pytest_bdd", "then"), ("pytest_bdd", "when"),
            ("tests.contract.stand", "Engine"), ("tests.contract.stand", "Outside")}
 SEEN = {name for one in (Engine, Outside) for name in vars(one) if not name.startswith("_")} | {"parse", "re", "fixture", "branch", "pop", "append", "close"}
@@ -35,7 +35,7 @@ def shortcuts(text):
 
 
 def test_the_steps_use_only_the_stand():
-    assert shortcuts(STEPS.read_text("utf-8")) == []
+    assert shortcuts(STEP_CODE.read_text("utf-8")) == []
 
 
 @pytest.mark.parametrize("code, seen", [
