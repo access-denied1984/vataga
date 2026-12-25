@@ -4391,6 +4391,7 @@ def advance_step(ctx):
             return replace(busy, tokens=tokens)
         ctx.via, ctx.token, ctx.answers, ctx.uncounted = decision.via, decision.token, decision.answers, decision.uncounted
         ask_first(ctx, decision.answers)
+        keep_given_test(ctx)
         with writing(ctx, write_step(decision.name, decision.token, entries)):
             done = run_step(ctx, decision.name)
         return replace(done, more=len(launchable) > 1, tokens=tokens)
@@ -4413,6 +4414,22 @@ def advance_step(ctx):
     if engine.hold and isinstance(decisions[0], Step):      # a wait with a note: tried again at a later poll
         return Outcome(Wait(decisions[0].name), None, "nothing new starts now", tokens=tokens)
     return Outcome(decisions[0], tokens=tokens)
+
+
+def keep_given_test(ctx):
+    """Before the first step of a task's round, the test its text gives is journalled as `{given_test}`: the round keeps that one,
+    whatever the text says later."""
+    if ctx.works is not WORKS_ON["task"]:
+        return
+    entries = ctx.journal.read()
+    if any("given_test" in e or (e.get("step") or e.get("started")) not in (None, ctx.flow.on_end())
+           for e in entries[last_ended(entries) + 1:]):
+        return
+    if (found := bug_tests.given(ctx.subject.body)) is None:
+        return
+    ctx.journal.append({"given_test": found, "source": "engine"})
+    ctx.entries = ctx.journal.read()
+    ctx.round = ctx.flow.round_of(ctx.facts, ctx.entries)[0]
 
 
 def ask_first(ctx, asker):
