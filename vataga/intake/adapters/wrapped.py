@@ -1,5 +1,6 @@
 """The engine a step is given: its tracker, its host and its git behind the cache."""
 import dataclasses
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -28,6 +29,10 @@ class Intake:
     retry_at: dict = dataclasses.field(default_factory=dict)    # repository -> when its last pass, ended by a busy source, may come again
     unread: list = dataclasses.field(default_factory=list)      # `(reference, key, error)`: a task waits for what could not be read; the core takes them
     unanswered: list = dataclasses.field(default_factory=list)      # `(reference, error)`: a source did not answer a read the task waits for
+    passed: dict = dataclasses.field(default_factory=dict)      # repository -> what its pass read and nobody took yet (`take_passed`)
+    claimed: set = dataclasses.field(default_factory=set)       # the keys `read_wanted` is at: a pass and a read of what is waited for go side by side
+    fetching: dict = dataclasses.field(default_factory=dict)    # repository -> the lock of its git pass
+    guard: threading.Lock = dataclasses.field(default_factory=threading.Lock)
 
     def sources(self, engine) -> dict[str, str]:
         """The source (adapter name) of each port of the engine's repository."""
@@ -104,8 +109,9 @@ class Intake:
         reads it answers; `discover(engine)` then reads what the workflows start from through the cache, each thing once; then every stale entry a
         task waits for is read once. `(what discover found, [(reference, "changed" | "read")])`. A source that is busy or full ends its part of the
         pass: its lists are not read. Only a discovery that needs it ends there, `found` None (what was not read is no answer) with `retry_at` of
-        the repository the time the pass may come again; one that did without it is a pass like any other."""
-        readied: list = []
+        the repository the time the pass may come again; one that did without it is a pass like any other. While the pass runs, `take_passed`
+        takes what it has read so far; what is returned is what nobody took."""
+        readied: list = self.passed.setdefault(engine.repository, [])
         through, started = self.through(engine, readied), self.clock()
         self.retry_at.pop(engine.repository, None)
         limited: dict[str, float] = {}      # port -> until when its source takes no request
@@ -122,7 +128,18 @@ class Intake:
         except RateLimited as busy:
             self.retry_at[engine.repository] = max(busy.until, *limited.values(), 0.0)
             found = None
-        return found, merge(readied + self.read_wanted(engine))
+        self.read_wanted(engine, readied)
+        return found, merge(self.take_passed(engine.repository))
+
+    def take_passed(self, repository) -> list[tuple[str, str]]:
+        """What the pass of the repository read since the last take, each entry taken once, whichever thread asks."""
+        found, taken = self.passed.get(repository), []
+        while found:
+            try:
+                taken.append(found.pop(0))
+            except IndexError:      # the other thread took the last one
+                break
+        return merge(taken)
 
     def lists_marked(self, engine) -> bool:
         """Whether an event marked a list of the repository's pass stale (a new task, a new pull request). A list of a source that is busy or full
@@ -138,10 +155,11 @@ class Intake:
             found += [(kind, method, args) for method, args in (lists() if lists is not None else ())]
         return found
 
-    def read_wanted(self, engine) -> list[tuple[str, str]]:
-        """Each stale entry a task of the repository waits for, read once. A source that is busy or full is left for later: the others are read."""
+    def read_wanted(self, engine, readied: list | None = None) -> list[tuple[str, str]]:
+        """Each stale entry a task of the repository waits for, read once. A source that is busy or full is left for later: the others are read.
+        A key another thread is reading is left to it. What is read is added to `readied` as it is read."""
         sources = self.sources(engine)
-        readied, now = [], self.clock()
+        readied, now = [] if readied is None else readied, self.clock()
         mine = lambda key, reference: (key.repository == engine.repository and key.port in ("tracker", "host")
                                        and reference.partition("#")[0] in (engine.repository, ""))
         self.meter(engine)
@@ -155,23 +173,37 @@ class Intake:
                           max_age=engine.loaded.source_value(source, "max_age"), poll_interval=poll, through=True, readied=readied,
                           repository=engine.repository)
             for key in keys:
-                if now < self.failed.get(key, -poll) + poll:
+                if not self.claim(key):
                     continue
                 try:
-                    port.read_list(key.method, key.args)
-                except RateLimited:     # the account takes no request now: what is wanted of it waits, the other source is read
-                    break
-                except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
-                    self.failed[key] = now
-                    self.log(f"intake: {key.text()}: the read failed: {error}")
-                    from vataga.engine import run      # it imports modules that import this one
-                    if failed := run.service_error(error):
-                        self.unanswered += [(reference, failed) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
-                    if run.counts_unread(error):       # the core tells the tasks that wait for it
-                        self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
-                    continue
-                self.failed.pop(key, None)
+                    # after the claim: the reader that had the key before may have failed, or read it
+                    if now < self.failed.get(key, -poll) + poll or all(wanted != key for wanted, _ in self.store.wanted()):
+                        continue
+                    try:
+                        port.read_list(key.method, key.args)
+                    except RateLimited:     # the account takes no request now: what is wanted of it waits, the other source is read
+                        break
+                    except Exception as error:      # one failing read does not hold back the others, nor is it tried again at every tick
+                        self.failed[key] = now
+                        self.log(f"intake: {key.text()}: the read failed: {error}")
+                        from vataga.engine import run      # it imports modules that import this one
+                        if failed := run.service_error(error):
+                            self.unanswered += [(reference, failed) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
+                        if run.counts_unread(error):       # the core tells the tasks that wait for it
+                            self.unread += [(reference, key, error) for wanted, reference in self.store.wanted() if wanted == key and reference and mine(key, reference)]
+                        continue
+                    self.failed.pop(key, None)
+                finally:
+                    self.claimed.discard(key)
         return readied
+
+    def claim(self, key: Key) -> bool:
+        """Whether `key` is now this reader's to read."""
+        with self.guard:
+            if key in self.claimed:
+                return False
+            self.claimed.add(key)
+            return True
 
     def read_waited(self, engine) -> list[tuple[str, str]]:
         """A pass of only the keys a task of the repository waits for: the stale facts of its tracker and host, and the git remote when a step wants a ref."""
@@ -181,7 +213,14 @@ class Intake:
         return merge(readied)
 
     def git_pass(self, engine) -> list[tuple[str, str]]:
-        """The git remote's pass: one fetch of its branches and one of the refs a step wants, each into `refs/vataga/fetched/<ref>`."""
+        """The git remote's pass: one fetch of its branches and one of the refs a step wants, each into `refs/vataga/fetched/<ref>`. One at a time
+        for a repository: two fetches may fail on each other's ref locks."""
+        with self.guard:
+            lock = self.fetching.setdefault(engine.repository, threading.Lock())
+        with lock:
+            return self._fetch_wanted(engine)
+
+    def _fetch_wanted(self, engine) -> list[tuple[str, str]]:
         now = self.clock()
         wanted = [key for key, _ in self.store.wanted() if key.port == "git" and key.repository == engine.repository]
         refs = list(dict.fromkeys(key.args[0] for key in wanted if key.args))

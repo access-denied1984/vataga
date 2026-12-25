@@ -1,0 +1,142 @@
+"""A discovery pass that lasts holds no task: what a step waits for is read, and the task made ready, while the pass runs.
+Through a `Core` that is never started; a pass is held in flight, or a turn is taken from inside it."""
+import threading
+from concurrent.futures import Future
+
+import pytest
+
+from tests.dispatch.unstarted_core import Found, Inline, core_of
+from vataga.dispatch.adapters import serve
+from vataga.intake.domain.cache import Key
+
+WAITED = Key("host", "pr_for_branch", ("sp-1",), "alpha")
+
+
+class LongPass(Inline):
+    """A pool whose pass does not end: every other work is done when `submit` returns."""
+
+    def submit(self, call, *args):
+        return Future() if call.__name__ == "discover" else super().submit(call, *args)
+
+
+class Threaded(Inline):
+    """As a real pool, the future keeps what the work raised."""
+
+    def submit(self, call, *args):
+        try:
+            return super().submit(call, *args)
+        except Exception as error:
+            failed = Future()
+            failed.set_exception(error)
+            return failed
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    found = core_of(tmp_path)
+    host = found.cache["alpha"].host
+    host.pr_for_branch = lambda branch: found.calls.append("pr_for_branch")
+    found.readied = []
+    monkeypatch.setattr(serve.events, "record_event",
+                        lambda store, kind, repository, reference, data, now: found.readied.append((kind, reference)))
+    monkeypatch.setattr(serve, "read_queue", lambda through, now: None)
+    yield found
+    found.shutdown()
+
+
+def waits(core):
+    """alpha#1 waits for a fact the cache holds as stale; the source answers what the cache held."""
+    core.intake.store.put(WAITED, "github", None, None, core.clock())
+    core.intake.store.mark_stale([WAITED])
+    core.intake.store.add_wanted(WAITED, "alpha#1", core.clock())
+
+
+def turns(core):
+    """The read starts in the first and is harvested in the second."""
+    core.read_what_is_waited_for(core.clock())
+    core.read_what_is_waited_for(core.clock())
+
+
+def discovery(monkeypatch, body):
+    """The pass's discovery is `body(through)`."""
+    def find(through, **kwargs):
+        body(through)
+        return Found()
+    monkeypatch.setattr(serve.daemon, "find", find)
+
+
+def test_a_fact_a_step_waits_for_is_read_while_a_pass_runs(core):
+    core.pool = LongPass()
+    core.run_passes(core.clock())
+    waits(core)
+    turns(core)
+    assert not core.passing["alpha"].done()
+    assert core.calls == ["pr_for_branch"] and core.readied == [("read", "alpha#1")]
+
+
+def test_a_task_whose_fact_the_pass_itself_read_is_ready_before_the_pass_ends(core, monkeypatch):
+    during = []
+
+    def body(through):
+        waits(core)
+        through.host.pr_for_branch("sp-1")
+        turns(core)
+        during.extend(core.readied)
+
+    discovery(monkeypatch, body)
+    core.run_passes(core.clock())
+    core.run_passes(core.clock())
+    turns(core)
+    assert during == [("read", "alpha#1")]
+    assert core.readied == [("read", "alpha#1")], "the end of the pass does not ready it again"
+
+
+def test_a_pass_that_fails_loses_no_task_whose_fact_it_read(core, monkeypatch):
+    def body(through):
+        waits(core)
+        through.host.pr_for_branch("sp-1")
+        raise OSError("no answer")
+
+    discovery(monkeypatch, body)
+    core.pool = Threaded()
+    core.run_passes(core.clock())
+    core.run_passes(core.clock())
+    turns(core)
+    assert core.readied == [("read", "alpha#1")]
+
+
+def test_a_key_one_read_is_at_is_not_read_by_another(core):
+    """A pass and the read of what is waited for go side by side: a failing read done twice would be counted twice against the task."""
+    def refused(branch):
+        core.calls.append("pr_for_branch")
+        if len(core.calls) == 1:
+            core.intake.read_waited(core.engine("alpha"))       # the other reader, while this one is at the key
+        raise OSError("no answer")
+
+    core.cache["alpha"].host.pr_for_branch = refused
+    waits(core)
+    core.intake.read_waited(core.engine("alpha"))
+    assert core.calls == ["pr_for_branch"]
+
+
+def test_the_fetches_of_one_repository_do_not_overlap(core):
+    """Two `git fetch` of one repository may fail on each other's ref locks."""
+    inside, second, leave = threading.Event(), threading.Event(), threading.Event()
+
+    class Git:
+        def fetch(self, *specs):
+            if inside.is_set():
+                second.set()
+            inside.set()
+            leave.wait(5)
+
+    core.cache["alpha"].git = Git()
+    threads = [threading.Thread(target=core.intake.git_pass, args=(core.engine("alpha"),)) for _ in range(2)]
+    threads[0].start()
+    assert inside.wait(5)
+    threads[1].start()
+    overlapped = second.wait(0.05)      # a short bound: the second fetch must not start while the first is in
+    leave.set()
+    for thread in threads:
+        thread.join(5)
+    assert not overlapped

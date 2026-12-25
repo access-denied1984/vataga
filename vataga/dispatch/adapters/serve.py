@@ -720,7 +720,8 @@ class Core:
                     self.run_is_over(reference, now)
 
     def read_what_is_waited_for(self, now):
-        """The facts a step waits for are read at once, a pass of only those keys: on the pool, once per repository at a time."""
+        """The facts a step waits for are read at once, a pass of only those keys: on the pool, once per repository at a time, whether or not
+        a discovery pass of the repository runs. A task whose fact such a pass read itself is made ready here too, before the pass ends."""
         for repository, future in list(self.reading.items()):
             if not future.done():
                 continue
@@ -735,8 +736,9 @@ class Core:
             return
         self.give_unread(now)
         for repository in sorted(self.pulled):
+            self.ready_after_read(repository, self.intake.take_passed(repository), now)      # what a pass still running has read
             engine = self.engine(repository)
-            if engine is None or repository in self.reading or repository in self.passing or getattr(engine, "intake", None) is None:
+            if engine is None or repository in self.reading or getattr(engine, "intake", None) is None:
                 continue
             if any(reference.partition("#")[0] == repository for key, reference in self.intake.store.wanted()):
                 self.reading[repository] = self.pool.submit(self.intake.read_waited, engine)
