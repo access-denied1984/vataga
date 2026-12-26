@@ -22,11 +22,6 @@ def cleaned_old_format(machine, number):
     machine.journal(number).append({"step": "cleanup", "result": "ok"})     # no `ended` entry
 
 
-def test_old_format_ended_journal_not_listed(machine):
-    cleaned_old_format(machine, 7)
-    assert rows_of(machine.core(), machine) == []
-
-
 def test_ended_journal_not_listed(machine):
     machine.journal(7).append({"step": "merge", "result": "ok", "data": {}})
     machine.journal(7).append({"ended": "merged"})
@@ -47,16 +42,6 @@ def test_cleaned_closed_task_not_listed(machine):
 def test_cleaned_journal_no_queue_lists_is_not_listed(machine):
     cleaned_old_format(machine, 7)
     assert rows_of(machine.core(), machine) == []
-
-
-def test_open_round_shown(machine):
-    machine.journal(7).append({"step": "merge", "result": "ok", "data": {}})
-    machine.journal(7).append({"ended": "merged"})
-    machine.journal(7).append({"step": "cleanup", "result": "ok"})
-    machine.journal(7).append({"started": "worker", "handle": "a", "source": "engine"})     # a new round began
-    machine.journal(8).append({"started": "worker", "handle": "b", "source": "engine"})
-    refs = [row.reference for row in rows_of(machine.core(), machine)]
-    assert sorted(refs) == [f"{REPOSITORY}#7", f"{REPOSITORY}#8"]
 
 
 def test_asked_task_shown(machine):

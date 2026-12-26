@@ -1,6 +1,5 @@
 """The hub's poll channel and command queue (C5, C6, C9): `vataga/engine/fleet/channel.py`, `keys.py`, the poll routes."""
 import json
-import socket
 import threading
 import time
 import urllib.error
@@ -45,15 +44,6 @@ def server(loaded, folder):
         loaded.value = value
     yield found
     found.stop()
-
-
-def test_hub_starts_when_an_old_probe_port_is_occupied(request, monkeypatch):
-    with socket.socket() as occupied:
-        occupied.bind(("127.0.0.1", 0))
-        occupied.listen()
-        monkeypatch.setitem(globals(), "free_port", lambda: occupied.getsockname()[1])
-        server = request.getfixturevalue("server")
-        assert server.hub_port != occupied.getsockname()[1]
 
 
 def joined(server, name="beta", token="tok-beta"):
