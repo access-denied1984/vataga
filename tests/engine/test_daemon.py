@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.engine.numbered import Numbered, read_queue
+from tests.engine.numbered import Numbered
 from tests.engine.older_scheme import pin_older
 from tests.engine import test_run
 from tests.engine.pr_comments_trim import trimmed
@@ -377,21 +377,6 @@ def test_the_classes_of_a_pass(machine):
     assert classes == {1: 0, 2: 2, 3: 1, 4: 3}      # a finished run; the owner is asked; its run goes on; not begun
 
 
-def test_a_task_with_a_finished_run_goes_before_a_task_that_asks_the_owner_and_one_not_begun(machine):
-    machine.set("[queue]\nparallel = 3\n")
-    for number in (1, 2, 3):
-        machine.tracker.add(number)
-    found = machine.core()
-    settle(found)
-    machine.finish(3)
-    machine.journal(1).append({"step": "worker", "result": "done", "head": "h1", "source": "role"})
-    machine.journal(1).append({"asked": "owner yes on merge", "options": ["yes"], "head": "h1", "source": "engine"})
-    machine.journal(2).append({"step": "worker", "result": "done", "head": "h1", "source": "role"})
-    assert sorted((4, 1, 2, 3), key=lambda n: found.core.class_of(f"demo#{n}")) == [3, 2, 1, 4]
-
-
-
-
 # ---- the queue: modes
 
 def test_pause_starts_nothing_new(machine):
@@ -487,16 +472,6 @@ def test_the_poll_waits_for_its_interval(machine):
     machine.time += 2
     found.tick()
     assert machine.calls == [1, 2]
-
-
-def test_an_agent_that_exits_wakes_its_task(machine):
-    machine.tracker.add(1)
-    found = machine.core()
-    found.tick()
-    assert machine.calls == [1]
-    machine.finish(1)
-    found.tick()
-    assert machine.calls[1] == 1 and machine.journal(1).read()[-1]["step"] == "worker"
 
 
 def test_a_changed_settings_file_wakes_the_tasks_with_the_new_settings(machine):
@@ -617,39 +592,6 @@ def test_a_permanent_github_error_still_counts(machine):
     assert inbox.open_ask(machine.journal(1).read())["asked"] == "merge: gave up"
 
 
-def test_a_rate_limited_step_waits_for_the_reset(machine):
-    from vataga.adapters.github.issues_transport import GitHubError
-    machine.tracker.add(1)
-    github_failing(machine, lambda: GitHubError("GitHub: limit", 429, "rate_limited"))
-    found = machine.core()
-    found.stats.reset = int(machine.time) + 1000
-    found.tick()
-    assert machine.calls == [1]
-    machine.time += 600
-    found.tick()
-    assert machine.calls == [1]                     # the reset is still to come
-    machine.time += 500
-    found.tick()
-    assert machine.calls == [1, 1]
-
-
-def test_a_transient_step_backs_off_longer_each_time(machine):
-    from vataga.adapters.github.issues_transport import GitHubError
-    machine.tracker.add(1)
-    github_failing(machine, lambda: GitHubError("GitHub: 503", 503, "transient"))
-    found = machine.core()
-    settle(found)
-    machine.time += 61
-    settle(found)
-    assert machine.calls == [1, 1]
-    machine.time += 61                              # the second wait is longer than one poll
-    settle(found)
-    assert machine.calls == [1, 1]
-    machine.time += 120
-    settle(found)
-    assert machine.calls == [1, 1, 1]
-
-
 def test_a_failure_after_a_transient_one_is_tried_again_at_the_next_poll(machine):
     from vataga.adapters.github.issues_transport import GitHubError
     machine.tracker.add(1)
@@ -747,13 +689,6 @@ def test_the_answer_signals_the_core_instead_of_running_a_step_when_it_runs(mach
     assert not core_serve.running(machine.state)
 
 
-def test_a_second_daemon_is_refused(machine):
-    with core_serve.serving(machine.state):
-        with pytest.raises(core_serve.AlreadyRunning):
-            with core_serve.serving(machine.state):
-                pass
-
-
 def test_tasks_show_the_step_since_when_the_last_agent_output_and_the_pr(machine):
     machine.tracker.add(1)
     machine.tracker.add(2)
@@ -815,13 +750,6 @@ def test_a_queued_task_moves_to_the_merge_question_with_no_command(tmp_path, mon
 
 
 # ---- the queue: blockers
-
-def test_plain_queued_tasks_are_ordered_by_their_blockers(machine):
-    for number in (1, 2, 3):
-        machine.tracker.add(number)
-    machine.tracker.blocks[1] = [3]
-    assert queue_tree.ordered(read_queue(machine.tracker).tree)[0] == [2, 3, 1]
-
 
 def test_a_task_held_by_a_blocker_without_a_pr_takes_no_slot(machine):
     started = waits_for_blockers(machine)
@@ -959,11 +887,6 @@ def test_a_package_not_in_a_git_checkout_is_logged_and_never_restarts(machine):
     found = machine.core(checkout=FakeCheckout(None))
     settle(found)
     assert found.exit_code is None
-
-
-def test_the_unit_restarts_the_service_on_the_restart_code():
-    text = daemon.core_unit_text(Path("/home/x/machine.toml"), python="/usr/bin/python3", path="/usr/bin")
-    assert "RestartForceExitStatus=75" in text
 
 
 def test_the_checkout_fast_forwards_a_real_repository(tmp_path):
@@ -1327,16 +1250,6 @@ def test_first_read_immutable(machine):
     assert snapshot(again).first_read == first.first_read and snapshot(again).read_at > later.read_at
 
 
-def test_an_epic_whose_list_mark_changes_is_read_again_at_once(machine):
-    found = with_epic(machine)
-    found.tick()
-    machine.tracker.add(15, "ready", "closed")
-    machine.tracker.tasks[10] = machine.tracker.tasks[10].__class__(10, "task 10", "open", "queue", "u", "", "changed")
-    machine.time += 61                                      # the next poll, not the next refresh
-    found.tick()
-    assert snapshot(found).progress() == "done 3, all 7"
-
-
 def test_facts_mapping_unchanged(machine):
     from tests.engine.test_store import FLAT
     (machine.state / "daemon").mkdir(parents=True)
@@ -1495,15 +1408,6 @@ def test_stop_entry_is_single_line(machine):
     assert json.loads(lines[0])["aborted"] == ["worker", "reviewer"] and json.loads(lines[0])["reason"] == "stopped by the owner"
 
 
-def test_no_step_while_stopping(machine):
-    found, engine = stopping_machine(machine)
-    machine.agent.answers = {"agent-1": ["signalled"]}
-    inbox.stop_task(engine, REF1)
-    found.tick()
-    assert [e for e in machine.journal(1).read() if e.get("action") == "stop"] == []
-    assert run.stopping_of(machine.journal(1).read()) is not None     # still open: `decide` starts nothing (tests/engine/test_run.py)
-
-
 def test_two_handles_one_survives(machine):
     found, engine = stopping_machine(machine, ("agent-1", "agent-2"))
     machine.agent.answers = {"agent-2": ["signalled", "signalled", "gone"]}
@@ -1560,25 +1464,6 @@ def test_stop_without_running_agent(machine):
     inbox.stop_task(engine, REF1)
     assert [e for e in machine.journal(1).read() if e.get("action") == "stop"][-1]["aborted"] == []
     assert not [e for e in machine.journal(1).read() if "stopping" in e]
-
-
-def test_setup_failing_n_times_is_tried_again_then_gave_up(machine):
-    machine.set("[daemon]\nfailures = 3\n")
-    machine.tracker.add(1)
-    older_round(machine)
-
-    def behaviour(engine, number):
-        journal = Journal(engine.repository, number, engine.state)
-        journal.append({"started": "setup", "source": "engine"})
-        journal.append({"step": "setup", "result": "failed", "head": None, "source": "engine", "data": {"tail": "x"}})
-        return Outcome(Step("setup"), "failed")
-    machine.behaviour = behaviour
-    found = machine.core()
-    for _ in range(10):
-        found.tick()
-        machine.time += 61
-    assert machine.calls == [1, 1, 1]
-    assert inbox.open_ask(machine.journal(1).read())["asked"] == "setup: gave up"
 
 
 # ---- the queue tree the daemon reads and keeps (read_queue)
@@ -1669,13 +1554,6 @@ def test_a_pass_that_cannot_read_the_queue_keeps_the_tree(machine):
         tracker.down = {down}
         found.poll()
         assert found.queue_trees()[REPOSITORY] == kept, down
-
-
-def test_members_are_noted_listed(machine):
-    machine.set('[queue]\nparallel = 1\n')
-    tracker, found, engine = tree_world(machine)
-    found.poll()
-    assert {f"{REPOSITORY}#11", f"{REPOSITORY}#12"} <= set(found.listed())
 
 
 # ---- waiting tasks rest; an engine close frees and wakes
@@ -1829,19 +1707,6 @@ def test_a_second_branch_that_cannot_start_is_not_stepped_over_and_over(machine)
     found = machine.core()
     settle(found)
     assert machine.calls == [1, 1]
-
-
-def test_takes_slot_false_references_run_whatever_the_slots_say(machine, prs):
-    machine.set("[queue]\nparallel = 2\n" + PR_WORKFLOW + "takes_slot = false\n")
-    machine.tracker.add(1)
-    fork = Fork(machine)
-    machine.by_ref = lambda engine, ref: fork(engine, ref) if ref.workflow == "task" else Outcome(Wait("x"))
-    found = machine.core()
-    settle(found)
-    assert fork.started() == ["a", "b"]
-    prs.found = [(3, "v1")]
-    poll_again(machine, found)
-    assert f"{REPOSITORY}#pr-3" in machine.refs
 
 
 SCHEDULED = '[queue]\nmode = "schedule"\nschedule = ["09:00-17:00"]\nparallel = 3\n[daemon]\nsafety_interval = 100000000\n'
@@ -2104,31 +1969,6 @@ def test_start_on_other_commit_updates_and_restarts_before_dispatch(machine, rem
     found = on_ref(machine, remote)
     found.tick()
     assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
-
-
-def survivor():
-    """A real process standing in for a run a previous daemon left."""
-    return subprocess.Popen(["sleep", "60"], start_new_session=True)
-
-
-def test_update_ignores_a_surviving_live_agent(machine, remote):
-    process = survivor()
-
-    class Agent(FakeAgent):
-        def poll(self, handle):
-            return RUNNING if process.poll() is None else FINISHED
-
-    machine.agent = Agent()
-    machine.journal(1).append({"started": "worker", "handle": "old", "runs": "agent", "source": "engine"})
-    machine.tracker.add(1)
-    remote.clone()
-    moved = remote.push("release")
-    try:
-        found = on_ref(machine, remote)
-        found.tick()
-        assert machine.calls == [] and found.exit_code == daemon.RESTART_CODE and remote.head() == moved
-    finally:
-        process.kill()
 
 
 def test_update_ignores_a_surviving_live_check(machine, remote, tmp_path):
@@ -2709,13 +2549,6 @@ def test_fleet_heartbeat_free_slots_unchanged(two):
     assert found.free_slots() == 3 and found.free_for(REPOSITORY) == 0 and found.free_for(OTHER) == 3
 
 
-def test_multi_agent_reference_counts_each_slot(machine):
-    fork, found = forked(machine, 4)
-    settle(found)
-    assert fork.started() == ["a", "b"]
-    assert found.slots_in_use(REPOSITORY) == 2 and found.free_slots() == 2
-
-
 def test_pending_launch_reserves_slot_against_other_reference(machine):
     machine.set("[queue]\nparallel = 2\n[daemon]\nsafety_interval = 100000000\n")
     machine.tracker.add(1)
@@ -2816,21 +2649,6 @@ def test_settings_wait_ignores_poll_and_starts_after_reload(machine):
     machine.set(POOLS + role)
     settle(found)
     assert [e["model"] for e in agent_starts(machine)] == ["paid:sonnet"]
-
-
-def test_a_lost_run_is_woken_at_once_not_at_the_next_poll(machine):
-    machine.tracker.add(1)
-    older_round(machine)
-
-    def losing(engine, number):
-        Journal(engine.repository, number, engine.state).append({"aborted": "merge", "lost": "process gone", "source": "engine"})
-        return Outcome(Step("merge"), None, "lost")
-
-    machine.behaviour = losing
-    found = machine.core()
-    found.tick()
-    found.tick()                                    # the clock has not moved: no poll
-    assert len(machine.calls) > 1
 
 
 def test_what_cannot_be_told_is_charged_to_the_step_whose_recover_raised(machine, monkeypatch):

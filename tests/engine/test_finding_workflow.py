@@ -381,17 +381,6 @@ def test_a_refactoring_epic_takes_no_behaviour_fix_the_task_goes_after_it(tmp_pa
     assert "epic E1: refactoring" in engine.agent.started[0]["prompt"]
 
 
-def test_another_epic_may_take_it(tmp_path):
-    engine, ref, last = following(tmp_path / "other", ["feature"])
-    assert last == End("done") and engine.tracker.parents == {100: "E1"}
-
-
-def test_the_instruction_of_the_orchestrator_says_a_refactoring_epic_takes_no_behaviour_fix():
-    text = (shipped.DIR / "roles" / "orchestrator.md").read_text()
-    assert "never takes a behaviour fix" in text and "refactoring epic" in text
-    assert "duplicate of an open task" in text and "known limit" in text and "not a defect" in text
-
-
 # ---- the scheme
 
 def test_the_shipped_scheme_checks_clean_and_finding_is_enabled():

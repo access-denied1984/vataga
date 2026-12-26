@@ -197,18 +197,6 @@ def test_place_skips_a_closed_runner_model(machine, fields):
     assert lacking_on_runner(machine, **fields) == "worker"
 
 
-def test_place_skips_paused_runner_model(machine):
-    assert lacking_on_runner(machine, open=False, state="ready", reason="paused by the owner always", paused_until="always") == "worker"
-
-
-def test_place_skips_failed_runner_model(machine):
-    assert lacking_on_runner(machine, open=False, state="failed", reason="model file not found: /m/q.gguf") == "worker"
-
-
-def test_place_skips_runner_model_in_retry_after(machine):
-    assert lacking_on_runner(machine, open=False, reason="start failed: x", reopens="2099-01-01T00:00:00+00:00") == "worker"
-
-
 def test_here_offers_only_local_providers(machine, monkeypatch):
     """A model of a provider the hub does not declare is the runner's alone: the hub is no candidate for it."""
     machine.set('machines = ["alpha"]\n' + HUB)

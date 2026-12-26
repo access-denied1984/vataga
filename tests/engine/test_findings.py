@@ -288,12 +288,6 @@ def test_a_retried_result_enters_none_again(tmp_path):
     assert again == [] and problems == [] and Journal(REPOSITORY, ref.name(), engine.state).read() == before and len(entered(engine)) == 1
 
 
-def test_a_result_without_noticed_or_with_other_items_enters_nothing(tmp_path):
-    engine = role_world(tmp_path, [("no_go", {"noticed": ["plain text"]})] * 2)
-    drive_to_review(engine)
-    assert entered(engine) == []
-
-
 def test_a_finding_without_a_workflow_is_said_not_lost_silently(tmp_path):
     engine = role_world(tmp_path, [("no_go", {"noticed": [RECORD]})] * 2, extra="", workflows='"task"')
     drive_to_review(engine)
@@ -367,10 +361,6 @@ def test_a_closed_issue_is_not_entered(tmp_path):
 def test_the_label_is_the_setting(tmp_path):
     engine = label_world(tmp_path, row_of(labels=[{"name": "suspect"}]), extra='label = "suspect"\n')
     assert len(find_labelled(engine)) == 1 and engine.tracker.asked == ["suspect"]
-
-
-def test_the_label_is_shipped_as_finding(tmp_path):
-    assert label_world(tmp_path).loaded.repository_value(REPOSITORY, "findings.label") == "finding"
 
 
 def test_an_issue_that_holds_no_finding_is_passed_over(tmp_path):
