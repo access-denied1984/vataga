@@ -17,6 +17,7 @@ from _pytest.fixtures import FixtureDef, FixtureRequest
 
 LIST = "product/architecture/not-unit-yet.txt"
 NAMED = ("git", "process", "network")
+LEVELS = ("unit", "integration", "contract", "live")
 # what an integration test of the thing may use; each may wait
 MAY_USE = {"git": {"git", "sleep"}, "network": {"network", "sleep"}, "process": {"process", "git", "network", "sleep"}}
 PROCESS_EVENTS = {"os.fork", "os.forkpty", "os.system"}
@@ -175,6 +176,10 @@ tell_of_sleep()
 watch_fixtures()
 
 
+def pytest_addoption(parser):
+    parser.addoption("--level", choices=LEVELS, help="run the tests of one level alone")
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "unit: a unit test (the default): it reaches nothing outside")
     config.addinivalue_line("markers", "integration(thing): a test with one real thing: git, process or network")
@@ -194,8 +199,24 @@ def level_of(nodeid, marker, listed):
     return "unit"
 
 
+def item_level(item):
+    return level_of(item.nodeid, item.get_closest_marker, item.config._level_listed)
+
+
+@pytest.hookimpl(trylast=True)      # after the marks a conftest adds to what it collected
+def pytest_collection_modifyitems(config, items):
+    wanted = config.getoption("level")
+    if not wanted:
+        return
+    kept, others = [], []
+    for item in items:
+        (kept if item_level(item) == wanted else others).append(item)
+    items[:] = kept
+    config.hook.pytest_deselected(items=others)
+
+
 def test_of(item):
-    level = level_of(item.nodeid, item.get_closest_marker, item.config._level_listed)
+    level = item_level(item)
     may_use = set() if level == "unit" else None
     mark = item.get_closest_marker("integration")
     if level == "integration" and mark and names_a_thing(mark):

@@ -69,7 +69,7 @@ Feature: The levels of the tests
 
   Rule: The tests of one level are run alone
 
-    @target @task-1562
+    @task-1562
     Scenario Outline: One level is run
       Given a test of each level
       When the tests of the level "<level>" are run
@@ -84,7 +84,7 @@ Feature: The levels of the tests
 
   Rule: A test older than the levels is listed until it is rewritten, and no test is added to the list
 
-    @target @task-1562
+    @task-1562
     Scenario: A listed test is held to nothing and is not run with the unit tests
       Given a test "old" on the list that sleeps
       And a test "new" that sleeps
