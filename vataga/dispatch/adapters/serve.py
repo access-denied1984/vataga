@@ -7,6 +7,7 @@ that the loop goes on finding the steps that hang (`hang_the_slow`) while a poll
 and a restart of the core stops nothing (a new epoch takes back the leases of the machine's earlier ones at once).
 
 `Core.tick` is `hang_the_slow` and `work` in turn; `serve` runs `work` on its own thread and `hang_the_slow` on the asyncio loop until it is told to stop.
+The first step of a task reads the queue once more (`Core.begin`), on a runner too.
 A told stop ends within `daemon.stop_wait`, whatever still runs (`serve_until_stopped`).
 """
 import asyncio
@@ -53,6 +54,7 @@ LOCK_HELD = 3           # the exit of `vataga engine core` when another core hol
 HUNG = "step hung"      # the kind of the notice of a step past `core.step_timeout`
 POOL = "pool hung"      # the token of the notice that every thread of the pool is hung
 READ_HOLD = 60          # seconds a slot is kept for a task whose step waits for the facts it asked for, so a source that does not answer holds nothing long
+LEFT = object()         # the end of a flight that began nothing: its task left the queue (`Core.begin`)
 
 
 class AlreadyRunning(Exception):
@@ -150,13 +152,14 @@ class Flight:
 class Core:
     """`connect(loaded, repository)` makes the engine of a repository, `step(engine, ref)` is one step of one task (`run.step`); `pool` and `clock` are
     the tests' to set. `remote(what, body)` is the hub of a runner (`remote.client`): a runner takes, renews and reports its leases there, and
-    reads no source by itself."""
+    looks for no work by itself."""
 
     def __init__(self, machine_file, *, state=None, connect=run.connect, step=run.step, pool=None, clock=time.time, log=print,
                  load=lambda *args, **kw: settings.load(*args, shipped=shipped.DIR, others_stop=True, **kw), machine=None, checkout=None, remote=None,
-                 door=None, machine_check=None, local_time=datetime.now):
+                 door=None, machine_check=None, local_time=datetime.now, lists_task=None):
         self.local_time = local_time      # the date and time the epics and the listed tasks are stamped with
         self.machine_file, self.state, self.connect, self.step = Path(machine_file), state, connect, step
+        self.lists_task = lists_task or self.listed_now      # `(engine, ref)` -> whether the queue lists the task now
         self.check_machine_with = machine_check or (lambda *args: machines.causes(*args))     # `(loaded, repository, state, now)` -> the causes
         self.machine_causes, self.token_causes, self.next_check = {}, {}, {}      # by repository: what stops it from taking a task; when it is next looked at
         self.keeper = need_cases.Keeper()     # the needs of the machine (`jobs.keep_needs`)
@@ -1099,7 +1102,30 @@ class Core:
         self.mark(reference, engine, ref)
         starts = not self.records_only() and self.may_start(repository)
         stepped = engine if starts else replace(engine, hold=True)      # held: it records a finished run and starts nothing
-        self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(self.step, stepped, ref), now)
+        call = self.begin if starts and not self.begun(reference) else self.step
+        self.flights[reference] = Flight(lease, ref, engine, self.pool.submit(call, stepped, ref), now)
+
+    def begin(self, engine, ref):
+        """The first step of a task, made only when the tracker's queue, read now, still lists it (a thread of the pool): a task removed
+        since the last pass is not begun, and `LEFT` is returned. A read that fails raises, so nothing is begun."""
+        starts_from = engine.loaded.workflow_value(ref.repository, ref.workflow, "starts_from")
+        return LEFT if events.left_before_start(starts_from, lambda: self.lists_task(engine, ref)) else self.step(engine, ref)
+
+    def listed_now(self, engine, ref):
+        """Whether the queue, read now, lists the task, by the rule a pass finds it by."""
+        starts_from = engine.loaded.workflow_value(ref.repository, ref.workflow, "starts_from")
+        found = works_on.SOURCES[starts_from].find(engine, ref.workflow, None, read_queue(engine, self.clock()))
+        return ref.text() in {one.text() for one, _version in found}
+
+    def not_begun(self, lease, now):
+        """The task of `lease` left the queue: it is let go until a pass finds it again. A runner has its hub ready it at the next pass
+        interval, and the hub's pass or the next read decides."""
+        repository = lease.reference.rpartition("#")[0]
+        self.log(f"core: {lease.reference}: left the queue")
+        if self.remote:
+            self.applied(lease, run.Outcome(Wait("none"), None, "", retry=False, retry_at=now + self.pass_interval(repository)), now)
+        else:
+            events.take_off(self.store, lease.reference)
 
     def release(self, lease, now):
         self.applied(lease, run.Outcome(Wait("none"), None, "", retry=False), now)
@@ -1127,6 +1153,9 @@ class Core:
             except Exception as error:
                 outcome = self.failed(flight, error, now)
             else:
+                if outcome is LEFT:
+                    self.not_begun(flight.lease, now)
+                    continue
                 outcome = self.count_refusal(flight, outcome)
                 problems.stepped(flight.engine, self.intake, reference, outcome, datetime.fromtimestamp(now, timezone.utc))
                 self.close_in_tree(flight, outcome)

@@ -347,7 +347,9 @@ class UpdateWorld:
         from vataga.dispatch.adapters.serve import Core
         self.core = Core(self.tmp / "machine.toml", state=self.state, connect=self._connect("core"), step=self._step("core"), clock=self.clock,
                          log=self.log, pool=ThreadPoolExecutor(max_workers=8), machine="alpha-machine",
-                         door=door or (lambda core: QuietDoor(core, self.daemon)))
+                         door=door or (lambda core: QuietDoor(core, self.daemon)),
+                         # a scenario with a `fake` step names tasks its trackers' queues do not list
+                         lists_task=(lambda engine, ref: True) if self.fake else None)
         self.core.start()
         self.cores.append(self.core)
         return self.core

@@ -63,6 +63,7 @@ def test_the_core_starts_and_steps_the_other_tasks(world):
     found, _ = in_work_then_damaged(world)
     before = len(found.core_steps("beta"))
     found.start_core()
+    found.core.lists_task = lambda engine, ref: True      # alpha#5 is a task the tracker's queue does not list
     record_event(found.core.store, "hook", "alpha", "alpha#5", {}, found.clock())
     turns(found)
     assert len(found.core_steps("beta")) > before

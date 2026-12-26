@@ -46,7 +46,8 @@ class RunnerWorld:
     def start(self):
         """A core of beta on its state; after `close`, the next epoch of it."""
         self.core = serve.Core(self.machine, state=self.state, pool=self.pool, clock=lambda: self.hub.now, log=lambda text: None,
-                               connect=self.connect, step=self.step, checkout=SimpleNamespace(head=lambda: None), remote=self.post)
+                               connect=self.connect, step=self.step, checkout=SimpleNamespace(head=lambda: None), remote=self.post,
+                               lists_task=lambda engine, ref: True)      # its engines are stubs with no tracker
         self.core.start()
 
     def connect(self, loaded, repository):

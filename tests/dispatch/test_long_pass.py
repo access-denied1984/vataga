@@ -36,6 +36,7 @@ class Threaded(Inline):
 @pytest.fixture
 def core(tmp_path, monkeypatch):
     found = core_of(tmp_path)
+    found.lists_task = lambda engine, ref: True      # its tracker's queue is empty, and `read_queue` is stubbed
     host = found.cache["alpha"].host
     host.pr_for_branch = lambda branch: found.calls.append("pr_for_branch")
     found.readied = []

@@ -3,6 +3,7 @@
 The outside is fakes (a tracker with a task list, an agent whose processes the test ends); the steps are a script that
 writes the journal the way `run.step` does; the journal is a real one in a temporary folder.
 """
+from vataga.dispatch.adapters import serve
 from vataga import shipped
 import fcntl
 import json
@@ -82,7 +83,7 @@ class HeldSteps(Held):
     """`Held` for the core, which runs its passes and its jobs on the pool too: only the steps and the chat flushes are kept running."""
 
     def submit(self, function, *args):
-        if getattr(function, "__func__", None) is Machine.step or function is chat.flush:
+        if getattr(function, "__func__", None) in (Machine.step, serve.Core.begin) or function is chat.flush:
             return super().submit(function, *args)
         return Inline().submit(function, *args)
 

@@ -39,7 +39,8 @@ class HubWorld:
         core = serve.Core(self.machine, state=self.state, pool=pool or Inline(), clock=lambda: self.now, log=lambda text: None,
                           connect=lambda loaded, repository: SimpleNamespace(loaded=loaded, repository=repository, state=self.state),
                           step=lambda engine, ref: Outcome(Wait("idle"), None, "", retry=False),
-                          checkout=SimpleNamespace(head=lambda: None))
+                          checkout=SimpleNamespace(head=lambda: None),
+                          lists_task=lambda engine, ref: True)      # its engines are stubs with no tracker
         core.start()
         self.cores.append(core)
         return core

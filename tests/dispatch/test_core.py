@@ -6,19 +6,23 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.dispatch.test_long_pass import Threaded
 from tests.dispatch.unstarted_core import INTERVAL, core_of
 from tests.engine.older_scheme import pin_older
 from tests.product import core_driver
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.adapters.listened import Listened
+from vataga.dispatch.adapters.store import NO_GENERATION
 from vataga.dispatch.application import problems as cases
 from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
 from vataga.dispatch.domain import problems as rules
+from vataga.dispatch.domain.lease import Executor, Lease
 from vataga.dispatch.domain.ready import leaves_queue
 from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
+from vataga.engine.ports import QueueEntry, Task
 from vataga.engine.run import Outcome
 from vataga.intake.domain.budget import RateLimited
 
@@ -512,3 +516,80 @@ def test_a_task_that_left_the_queue_before_it_was_begun_is_not_begun(tmp_path):
 ], ids=["removed", "removed with its epic", "still listed", "begun", "not from the queue"])
 def test_which_tasks_leave_the_queue(listed, starts_from, begun, left):
     assert leaves_queue(listed, starts_from, begun) is left
+
+
+def core_with_a_ready_task(tmp_path):
+    """A core that is never started, where a pass has made `alpha#1` ready. `core.listed` is the tracker's queue as it is now, `core.made`
+    the tasks a step was made of."""
+    core = core_of(tmp_path, '[queue]\nmode = "always"\n')
+    core.executor, core.listed, core.made = Executor("m", 1), [1], []
+
+    def queue():
+        core.calls.append("queue")
+        return [QueueEntry("task", task=Task(n, f"task {n}", "open", "queue", "", "", subtasks=0)) for n in core.listed]
+
+    def step(engine, ref):
+        core.made.append(ref.text())
+        return Outcome(Wait("none"), None, "", retry=False)
+
+    tracker = core.engine("alpha").tracker
+    tracker.queue, tracker.blockers, core.step = queue, lambda number: [], step
+    with core.store.transaction() as tx:
+        tx.put_ref("alpha#1", "alpha", "task", False)
+    record_event(core.store, "read", "alpha", "alpha#1", {}, core.now[0])
+    return core
+
+
+def turn(core):
+    core.dispatch(core.now[0])
+    core.harvest(core.now[0])
+
+
+def test_a_task_removed_after_the_last_pass_is_not_begun_when_a_slot_is_free(tmp_path):
+    core = core_with_a_ready_task(tmp_path)
+    core.listed = []      # removed: no pass has run since
+    turn(core)
+    assert core.made == []
+    assert core.store.ready() == [] and core.store.lease("alpha#1") is None
+    with core.store.transaction() as tx:
+        assert tx.left("alpha#1"), "a pass that finds it again makes it ready"
+
+
+def test_a_task_still_in_the_queue_is_begun(tmp_path):
+    core = core_with_a_ready_task(tmp_path)
+    turn(core)
+    assert core.made == ["alpha#1"] and core.calls.count("queue") == 1
+
+
+def test_a_begun_task_is_stepped_without_a_read_of_the_queue(tmp_path):
+    core = core_with_a_ready_task(tmp_path)
+    Journal("alpha", 1, core.state).append({"step": "setup", "result": "ok", "source": "engine"})
+    core.listed = []
+    turn(core)
+    assert core.made == ["alpha#1"] and "queue" not in core.calls
+
+
+def test_a_task_is_not_begun_while_the_queue_does_not_answer(tmp_path):
+    core = core_with_a_ready_task(tmp_path)
+
+    def down():
+        raise OSError("no answer")
+
+    core.engine("alpha").tracker.queue, core.pool = down, Threaded()
+    turn(core)
+    assert core.made == [] and core.store.lease("alpha#1") is None
+    assert [row.reference for row in core.store.ready(core.now[0] + INTERVAL)] == ["alpha#1"], "tried again"
+
+
+def test_a_runner_gives_back_a_task_that_left_the_queue(tmp_path):
+    core = core_with_a_ready_task(tmp_path)
+    core.listed, sent = [], []
+    core.remote = lambda what, body: sent.append((what, body))
+    lease = Lease("alpha#1", core.executor, NO_GENERATION, core.now[0], core.now[0] + 60)
+    with core.store.transaction() as tx:
+        tx.put_lease(lease)
+    core.start_step(lease, core.now[0])
+    core.harvest(core.now[0])
+    assert core.made == []
+    assert [(what, body["outcome"]["retry_at"]) for what, body in sent] == [("done", core.now[0] + INTERVAL)], "the hub looks again"
+    assert core.store.lease("alpha#1") is None
