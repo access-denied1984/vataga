@@ -82,3 +82,10 @@ def test_a_rule_without_a_parser_is_refused(home, parser_table, rule_table):
 def test_a_default_rule_holds_for_repositories_that_each_name_their_parser(home):
     home.repository_layer(f'[{DEFAULTS}.task_filing]\nparser = ""\n[{OWN}.task_filing]\nparser = "steps"\n' + rule(DEFAULTS, "a plan"))
     assert names_of(home.load()) == ["a plan"]
+
+
+def test_no_parser_is_shipped(home):
+    """With nothing but the shipped layer to name one, a repository has no parser: a plan is read only where the settings say so."""
+    loaded = home.load()
+    assert loaded.repository_value("o/r", "task_filing.parser") == ""
+    assert loaded.layer("repository_defaults.task_filing.parser") == "shipped"
