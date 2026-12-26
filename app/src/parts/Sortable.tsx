@@ -4,7 +4,7 @@ import { Icon } from "./Icon";
 
 export type SortWords = { list: string; move: string; first: string; higher: string; lower: string; remove: string };
 /** `items` is the whole list, `shown` how many of its first are drawn: one can be moved lower than the last that is seen. */
-type Props<T> = { items: T[]; shown?: number; words: SortWords; render: (item: T, place: number) => ReactNode; onOrder: (ids: string[]) => void; onRemove: (id: string) => void };
+type Props<T> = { items: T[]; shown?: number; words: SortWords; render: (item: T, place: number) => ReactNode; onOrder: (ids: string[]) => void; onRemove: (id: string) => void; /** the last one cannot be taken out */ keepsOne?: boolean };
 type Box = { top: number; height: number };
 type Start = { id: string; from: number; y: number; boxes: Box[] };
 type Drag = { id: string; from: number; to: number; dy: number; height: number };
@@ -15,7 +15,7 @@ const STARTS_AFTER = 6;   // px: a finger that moves less has tapped
  * A list the owner puts in order. The grip is dragged with a finger or a mouse; a tap on it, or the keyboard, opens a menu that does the same.
  * The drag is made of pointer events: the drag and drop of the browser does not start with a finger everywhere.
  */
-export function Sortable<T extends { id: string; title: string }>({ items, shown = items.length, words, render, onOrder, onRemove }: Props<T>) {
+export function Sortable<T extends { id: string; title: string; /** what is said of it instead of the title */ spoken?: string }>({ items, shown = items.length, words, render, onOrder, onRemove, keepsOne }: Props<T>) {
   const list = useRef<HTMLUListElement>(null);
   const grip = useRef<HTMLButtonElement | null>(null);
   const held = useRef<Start | null>(null);
@@ -91,7 +91,7 @@ export function Sortable<T extends { id: string; title: string }>({ items, shown
             <li key={item.id} className="row" data-dragging={dragged || undefined} style={shift ? { transform: `translateY(${shift}px)` } : undefined}>
               {render(item, placeNow(index) + 1)}
               <button
-                type="button" className="grip" aria-haspopup="menu" aria-expanded={menu === item.id} aria-label={`${words.move}: ${item.title}`}
+                type="button" className="grip" aria-haspopup="menu" aria-expanded={menu === item.id} aria-label={`${words.move}: ${item.spoken ?? item.title}`}
                 onPointerDown={(event) => start(event, item.id, index)} onPointerMove={go} onPointerUp={end} onPointerCancel={stop}
                 onClick={(event) => { if (moved.current) { moved.current = false; return; } grip.current = event.currentTarget; setMenu(item.id); }}
               ><Icon name="grip" /></button>
@@ -100,7 +100,7 @@ export function Sortable<T extends { id: string; title: string }>({ items, shown
         })}
       </ul>
       <Popover triggerRef={grip} isOpen={menu !== null} onOpenChange={(open) => { if (!open) setMenu(null); }} placement="bottom end" className="menu">
-        <Menu aria-label={words.move} autoFocus="first" onAction={(key) => act(String(key))} onClose={() => setMenu(null)} disabledKeys={[...(at <= 0 ? ["first", "higher"] : []), ...(at === ids.length - 1 ? ["lower"] : [])]}>
+        <Menu aria-label={words.move} autoFocus="first" onAction={(key) => act(String(key))} onClose={() => setMenu(null)} disabledKeys={[...(at <= 0 ? ["first", "higher"] : []), ...(at === ids.length - 1 ? ["lower"] : []), ...(keepsOne && ids.length === 1 ? ["remove"] : [])]}>
           <MenuItem id="first" className="menu-item">{words.first}</MenuItem>
           <MenuItem id="higher" className="menu-item">{words.higher}</MenuItem>
           <MenuItem id="lower" className="menu-item">{words.lower}</MenuItem>

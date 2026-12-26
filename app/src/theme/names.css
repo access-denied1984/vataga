@@ -13,7 +13,7 @@ html {
   isolation: isolate;   /* the scene lies under the content and over this background */
 }
 .app.loose { padding: var(--space-4); }
-.app *, .app *::before { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }   /* everywhere: a sheet and a menu are drawn outside of .app */
 /* on a phone; the bar of the sections covers the bottom, so what gets the focus is scrolled above it */
 @media (max-width: 760px) {
   html { --size-head: 42px; --size-task: 25px; --size-low: 30px; --size-under: 16px; --size-problem: 22px; --size-group: 17px; --top: 300px; --overlap: 40px; scroll-padding-bottom: 90px; }

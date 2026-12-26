@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { TextArea, TextField } from "react-aria-components";
 import { Button } from "./Button";
 
@@ -10,6 +10,7 @@ type Props = { remarks: Remark[]; words: RemarkWords; hint?: string; onAdd: (tex
 /** What the owner adds to a task, who has read it, and what was answered. */
 export function Remarks({ remarks, words, hint, onAdd, onOffer }: Props) {
   const [text, write] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);   // the pressed button is off or gone afterwards, so the focus goes here
   return (
     <section className="group">
       <h2><span className="heading">{words.title} {remarks.length > 0 && <b>{remarks.length}</b>}</span></h2>
@@ -17,12 +18,12 @@ export function Remarks({ remarks, words, hint, onAdd, onOffer }: Props) {
         <li key={one.id}>
           <p>{one.text}</p><span className="small">{one.state}</span>
           {one.answer && <div className="reply"><span className="small">{one.answer.by}</span><p>{one.answer.text}</p>
-            {one.answer.offer && <div className="acts"><Button kind="need" onPress={() => onOffer(one.id, true)}>{words.yes}</Button><Button kind="quiet" onPress={() => onOffer(one.id, false)}>{words.no}</Button></div>}</div>}
+            {one.answer.offer && <div className="acts"><Button kind="need" onPress={() => onOffer(one.id, true)}>{words.yes}</Button><Button kind="quiet" onPress={() => { onOffer(one.id, false); field.current?.focus(); }}>{words.no}</Button></div>}</div>}
         </li>
       ))}</ul>}
       <div className="compose">
-        <TextField className="field" aria-label={words.label} value={text} onChange={write}><TextArea rows={2} placeholder={words.placeholder} /></TextField>
-        <div className="compose-foot"><span className="small">{hint}</span><Button kind="quiet" isDisabled={!text.trim()} onPress={() => { onAdd(text.trim()); write(""); }}>{words.add}</Button></div>
+        <TextField className="field" aria-label={words.label} value={text} onChange={write}><TextArea ref={field} rows={2} placeholder={words.placeholder} /></TextField>
+        <div className="compose-foot"><span className="small">{hint}</span><Button kind="quiet" isDisabled={!text.trim()} onPress={() => { onAdd(text.trim()); write(""); field.current?.focus(); }}>{words.add}</Button></div>
       </div>
     </section>
   );

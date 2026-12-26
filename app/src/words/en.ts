@@ -32,14 +32,14 @@ export const en = {
   },
   agent: {
     back: "To the task", now: "Now", result: "The result", talk: "Talk", you: "You", label: "Message to the agent", placeholder: "Write to this agent", hint: "The agent answers. To change the work, make a remark of it.", send: "Send",
-    steps: "Steps", did: "What it did", noSteps: "No steps are recorded.", role: (name: string) => `The role "${name}"`, roleText: "Which models do it and by what instruction", stop: "Stop the agent",
+    steps: "Steps", did: "What it did", noSteps: "No steps are recorded.", role: (name: string) => `The role "${name}"`, roleText: "Which models do it and by what instruction",
   },
   roles: { title: "Roles", text: "A role is a job for a model: what to do and how to work", back: "Agents" },
   role: {
     back: "Roles", does: "What to do and how", own: "Add your own", ownText: "In your words, in any language", ownHint: "The model reads it together with the shipped instruction.", ownExample: "For example: add no new settings without my yes", onComputer: "It is changed on the computer",
     skills: "Skills", skillsText: "Ways of working the model is taught for this role", none: "None", instruction: "Shipped instruction", instructionText: "The full text for the model", instructionHint: "What the model reads before each task.",
     models: "Which models do it", next: "Taken next", nobody: "Nobody would take it now: there is no open model whose condition holds.", first: "Which is taken first", firstLeft: "The one with most left", firstLeftText: "The limits are spent evenly", firstList: "In my order", firstListText: "The next is taken when the first is out of its limit",
-    add: "Add a model", addText: "One subscription can be taken several times: Sonnet always, Opus after the work was returned twice.", when: "When it is taken", remove: "Take out of the role", hard: "How hard to try", effort: "How much to think",
+    add: "Add a model", addText: "One subscription can be taken several times: Sonnet always, Opus after the work was returned twice.", when: "When it is taken", remove: "Take out of the role", removed: "Taken out", putBack: "Put back", addYes: "Add", replace: "Another model instead", replaceYes: "Replace", source: "Subscription and limits", hard: "How hard to try", effort: "How much to think",
     efforts: [{ id: "less", label: "Less", detail: "Quicker and cheaper" }, { id: "usual", label: "As usual" }, { id: "more", label: "More", detail: "Longer and dearer" }], tries: "Attempts", triesText: "Then you are asked", fewer: "Fewer attempts", more: "More attempts", done: "Done", close: "Close", save: "Save",
     sort: { list: "Models in order", move: "Move", first: "Make it the first", higher: "Higher", lower: "Lower", remove: "Take out of the role" },
   },

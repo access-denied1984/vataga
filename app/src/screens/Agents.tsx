@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button as Plain, Link, TextArea, TextField } from "react-aria-components";
 import { Button } from "../parts/Button";
 import { Field } from "../parts/Field";
@@ -12,6 +12,7 @@ import { Sortable } from "../parts/Sortable";
 import { Stepper } from "../parts/Stepper";
 import { Switch } from "../parts/Switch";
 import { Group } from "../parts/TaskRow";
+import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
 import { Frame } from "./Frame";
 
@@ -42,6 +43,9 @@ export function Agent({ data, around, onSay, onTurn, onStop }: { data: AgentData
   const words = all.agent;
   const [text, write] = useState("");
   const [stops, setStops] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const turned = useRef<HTMLElement | null>(null);
+  useEffect(() => { turned.current?.querySelector<HTMLElement>("[data-done]")?.focus(); turned.current = null; }, [data.talk]);
   return (
     <Frame section="tasks" low title={data.name} text={data.task} back={{ label: words.back, href: data.taskHref }} {...around}>
       {data.waits && <Link className="service waits" href={data.taskHref}>{data.waits}<Icon name="right" /></Link>}
@@ -50,11 +54,11 @@ export function Agent({ data, around, onSay, onTurn, onStop }: { data: AgentData
       <Group title={words.talk}>
         {data.talk.length > 0 && <ul className="remarks">{data.talk.map((one) => (
           <li key={one.id}><span className="small">{one.by ?? words.you}{one.state && `, ${one.state}`}</span><p>{one.text}</p>
-            {one.turn && ("label" in one.turn ? <Plain className="text-button" onPress={() => onTurn(one.id)}>{one.turn.label}</Plain> : <span className="small">{one.turn.done}</span>)}</li>
+            {one.turn && ("label" in one.turn ? <Plain className="text-button" onPress={(event) => { turned.current = event.target.closest("li"); onTurn(one.id); }}>{one.turn.label}</Plain> : <span className="small" data-done tabIndex={-1}>{one.turn.done}</span>)}</li>
         ))}</ul>}
         <div className="compose">
-          <TextField className="field" aria-label={words.label} value={text} onChange={write}><TextArea rows={2} placeholder={words.placeholder} /></TextField>
-          <div className="compose-foot"><span className="small">{words.hint}</span><Button kind="quiet" isDisabled={!text.trim()} onPress={() => { onSay(text.trim()); write(""); }}>{words.send}</Button></div>
+          <TextField className="field" aria-label={words.label} value={text} onChange={write}><TextArea ref={field} rows={2} placeholder={words.placeholder} /></TextField>
+          <div className="compose-foot"><span className="small">{words.hint}</span><Button kind="quiet" isDisabled={!text.trim()} onPress={() => { onSay(text.trim()); write(""); field.current?.focus(); }}>{words.send}</Button></div>
         </div>
       </Group>
       <Group title={data.now ? words.steps : words.did}>
@@ -62,7 +66,7 @@ export function Agent({ data, around, onSay, onTurn, onStop }: { data: AgentData
       </Group>
       <Group title={all.task.actions}>
         <Line label={words.role(data.role)} detail={words.roleText} href={data.roleHref} />
-        {data.now && <Line label={words.stop} detail={all.task.stopText} danger onPress={() => setStops(true)} />}
+        {data.now && <Line label={all.task.stop} detail={all.task.stopText} danger onPress={() => setStops(true)} />}
       </Group>
       <Sheet title={all.task.stopSure} text={all.task.stopText} isOpen={stops} onClose={() => setStops(false)}>
         <div className="acts sheet-acts"><Button kind="danger" onPress={() => { setStops(false); onStop(); }}>{all.task.stopYes}</Button><Button kind="quiet" onPress={() => setStops(false)}>{all.task.keep}</Button></div>
@@ -80,7 +84,8 @@ export function Roles({ roles, around }: { roles: { id: string; name: string; te
   );
 }
 
-export type RoleModel = { id: string; title: string; from: string; left: string; when: string; next?: boolean };
+/** `id` is that of the offer it was made of. */
+export type RoleModel = { id: string; title: string; from: string; fromHref: string; left: string; when: string; next?: boolean };
 /** `offers`: each pair of a model and where it comes from; one that is in the role already, or is too weak for it, is off. */
 export type RoleData = {
   name: string; text: string; does: string[]; own: string; skills: { id: string; name: string; on: boolean }[]; instruction: string; models: RoleModel[]; first: "left" | "list";
@@ -88,14 +93,27 @@ export type RoleData = {
 };
 export type RoleActions = {
   onOwn: (text: string) => void; onSkill: (id: string, on: boolean) => void; onFirst: (first: "left" | "list") => void; onOrder: (ids: string[]) => void; onWhen: (id: string, when: string) => void;
-  onAddModel: (offer: string) => void; onRemoveModel: (id: string) => void; onEffort: (effort: RoleData["effort"]) => void; onTries: (tries: number) => void;
+  onAddModel: (offer: string) => void; onReplaceModel: (id: string, offer: string) => void; onRemoveModel: (id: string) => void; onReturnModel: (model: RoleModel, at: number) => void; onEffort: (effort: RoleData["effort"]) => void; onTries: (tries: number) => void;
 };
 export function Role({ data, around, ...on }: { data: RoleData; around: Around } & RoleActions) {
   const words = useWords().role;
   const [open, setOpen] = useState<"own" | "skills" | "instruction" | "add" | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [own, write] = useState(data.own);
-  const shut = () => { setOpen(null); setModel(null); };
+  const [offer, setOffer] = useState<string>();
+  const [replaces, setReplaces] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<{ model: RoleModel; at: number } | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const shut = () => { setOpen(null); setModel(null); setOffer(undefined); setReplaces(null); };
+  // a new model is shown at once: when it is taken is the next thing to say
+  const add = () => { if (replaces) on.onReplaceModel(replaces, offer!); else on.onAddModel(offer!); shut(); setModel(offer!); };
+  const remove = (id: string) => {
+    const at = data.models.findIndex((one) => one.id === id);
+    setRemoved({ model: data.models[at], at });
+    on.onRemoveModel(id);
+    shut();
+    setTimeout(() => { const rows = list.current?.querySelectorAll<HTMLElement>("[data-model] .line, .open"); rows?.[Math.min(at, rows.length - 1)]?.focus(); }, 60);   // after the sheet is gone
+  };
   const shown = data.models.find((one) => one.id === model);
   const about = (one: RoleModel) => <>{one.from}, {one.left}<span className="strong">{data.conditions.find((when) => when.id === one.when)?.label}{one.next && <>. <span data-status="run">{words.next}</span></>}</span></>;
   const mine = data.first === "list" && data.models.length > 1;
@@ -103,14 +121,14 @@ export function Role({ data, around, ...on }: { data: RoleData; around: Around }
     <Frame section="agents" low title={data.name} text={data.text} back={{ label: words.back, href: "#/agents/roles" }} {...around}>
       <Group title={words.does}>
         <ul className="does">{data.does.map((one) => <li key={one}>{one}</li>)}</ul>
-        <Line label={words.own} detail={data.own ? <span className="mine">{data.own}</span> : words.ownText} opens onPress={() => { write(data.own); setOpen("own"); }} />
+        <Line label={words.own} detail={data.own ? <span className="mine">{data.own}</span> : words.ownText} opens onPress={() => setOpen("own")} />
         <Line label={words.skills} detail={data.skills.filter((one) => one.on).map((one) => one.name).join(", ") || words.none} opens onPress={() => setOpen("skills")} />
         <Line label={words.instruction} detail={words.instructionText} opens onPress={() => setOpen("instruction")} />
       </Group>
       <Group title={words.models}>
-        {mine
-          ? <Sortable items={data.models} words={words.sort} onOrder={on.onOrder} onRemove={on.onRemoveModel} render={(one, place) => <button type="button" className="open" onClick={() => setModel(one.id)}><span className="place">{place}</span><span className="line-words">{one.title}<span className="small">{about(one)}</span></span></button>} />
-          : data.models.map((one) => <Line key={one.id} label={one.title} detail={about(one)} opens onPress={() => setModel(one.id)} />)}
+        <div ref={list}>{mine
+          ? <Sortable items={data.models.map((one) => ({ ...one, spoken: `${one.title}, ${one.from}` }))} keepsOne words={words.sort} onOrder={on.onOrder} onRemove={remove} render={(one, place) => <button type="button" className="open" onClick={() => setModel(one.id)}><span className="place">{place}</span><span className="line-words">{one.title}<span className="small">{about(one)}</span></span></button>} />
+          : data.models.map((one) => <div key={one.id} data-model><Line label={one.title} detail={about(one)} opens onPress={() => setModel(one.id)} /></div>)}</div>
         {!data.models.some((one) => one.next) && <p className="empty">{words.nobody}</p>}
         {data.models.length > 1 && <Pick label={words.first} value={data.first} options={[{ id: "left", label: words.firstLeft, detail: words.firstLeftText }, { id: "list", label: words.firstList, detail: words.firstListText }]} done={words.done} onChange={(id) => on.onFirst(id as "left" | "list")} />}
         <div className="queue-foot"><Plain className="plain-button" onPress={() => setOpen("add")}><Icon name="plus" />{words.add}</Plain></div>
@@ -120,6 +138,7 @@ export function Role({ data, around, ...on }: { data: RoleData; around: Around }
         <Stepper label={words.tries} detail={words.triesText} less={words.fewer} more={words.more} value={data.tries} max={20} onChange={on.onTries} />
       </Group>
 
+      {removed && <Undo key={removed.model.id} text={words.removed} action={words.putBack} onUndo={() => { on.onReturnModel(removed.model, removed.at); setRemoved(null); }} onGone={() => setRemoved(null)} />}
       <Sheet title={words.own} text={data.onlyRead ? words.onComputer : words.ownHint} isOpen={open === "own"} onClose={shut}>
         {data.onlyRead ? <p className="mine">{data.own}</p> : <><TextField className="field sheet-field" aria-label={words.own} value={own} onChange={write}><TextArea rows={6} placeholder={words.ownExample} /></TextField><div className="acts sheet-acts"><Button onPress={() => { on.onOwn(own.trim()); shut(); }}>{words.save}</Button></div></>}
         <SheetEnd label={words.close} onPress={shut} />
@@ -128,11 +147,15 @@ export function Role({ data, around, ...on }: { data: RoleData; around: Around }
         <div className="sheet-list">{data.skills.map((one) => <Switch key={one.id} label={one.name} isSelected={one.on} onChange={(is) => on.onSkill(one.id, is)} />)}</div><SheetEnd label={words.done} onPress={shut} />
       </Sheet>
       <Sheet title={words.instruction} text={words.instructionHint} isOpen={open === "instruction"} onClose={shut}><pre className="instruction" lang="en" tabIndex={0}>{data.instruction}</pre><SheetEnd label={words.close} onPress={shut} /></Sheet>
-      <Sheet title={words.add} text={words.addText} isOpen={open === "add"} onClose={shut}><Options label={words.add} options={data.offers} onChange={(id) => { on.onAddModel(id); shut(); }} /><SheetEnd label={words.close} onPress={shut} /></Sheet>
+      <Sheet title={replaces ? words.replace : words.add} text={replaces ? undefined : words.addText} isOpen={open === "add"} onClose={shut}><Options label={words.add} options={data.offers} value={offer} onChange={setOffer} /><div className="acts sheet-acts stays"><Button isDisabled={!offer} onPress={add}>{replaces ? words.replaceYes : words.addYes}</Button></div><SheetEnd label={words.close} onPress={shut} /></Sheet>
       <Sheet title={shown?.title ?? ""} text={shown && `${shown.from}, ${shown.left}`} isOpen={!!shown} onClose={shut}>
         <h3 className="sheet-part">{words.when}</h3>
         <Options label={words.when} options={data.conditions} value={shown?.when} onChange={(when) => shown && on.onWhen(shown.id, when)} />
-        <div className="acts sheet-acts"><Button kind="danger" onPress={() => { if (shown) on.onRemoveModel(shown.id); shut(); }}>{words.remove}</Button></div>
+        <div className="sheet-lines">
+          <Line label={words.replace} opens onPress={() => { setReplaces(model); setModel(null); setOpen("add"); }} />
+          {shown && <Line label={words.source} detail={shown.from} href={shown.fromHref} />}
+          {shown && data.models.length > 1 && <Line label={words.remove} danger onPress={() => remove(shown.id)} />}
+        </div>
         <SheetEnd label={words.done} onPress={shut} />
       </Sheet>
     </Frame>

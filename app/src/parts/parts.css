@@ -149,3 +149,4 @@ button.open { padding: 0; border: 0; background: none; font: inherit; text-align
 .option[data-disabled] { opacity: .55; cursor: default; }
 .instruction { max-height: 46dvh; margin: var(--side) 0 0; padding: var(--between); overflow: auto; border-radius: var(--round-small); background: var(--page); font: 400 var(--size-note)/1.5 var(--font); white-space: pre-wrap; }
 @media (max-width: 760px) { .source { flex-wrap: wrap; } .source .line-words { flex: 1 1 70%; } .source .limits { order: 3; flex: 1 1 100%; } .source > .icon { margin-left: auto; } }
+.sheet-lines { margin: var(--side) calc(-1 * var(--side)) 0; } .sheet .stays { position: sticky; bottom: 0; padding: var(--near) 0; background: var(--surface); } [data-model] + [data-model] .line::before, [data-model] ~ .line::before { content: ""; position: absolute; left: var(--side); right: 0; top: 0; height: 1px; background: var(--line); } [data-done] { outline: none; }

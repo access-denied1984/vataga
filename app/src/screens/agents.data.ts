@@ -47,10 +47,10 @@ export const roleOf = (language: Language): RoleData => {
     does: [say("Do the whole task, in a folder of your own.", "Сделай задачу целиком, в своей папке."), say("Write a test first and see it fail. Then the code.", "Сначала напиши тест и убедись, что он падает. Потом код."), say("Do not change the tests to make them pass.", "Не меняй тесты, чтобы они прошли."), say("When the terms of the task have to change, ask the owner.", "Если условия задачи нужно изменить, спроси владельца.")],
     skills: [{ id: "test", name: say("Test first", "Сначала тест"), on: true }, { id: "cause", name: say("Look for the cause of a failure", "Искать причину сбоя"), on: true }, { id: "check", name: say("Check before handing over", "Проверять перед сдачей"), on: true }, { id: "design", name: say("Design of screens", "Оформление экранов"), on: false }],
     instruction: "You implement one card from start to submission in the worktree the brief names. The card gives the goal, the contract and the acceptance; the implementation inside the contract is yours.\n\n## Boundaries\n- Write only in your worktree; run commands there.\n- Never change the card's contract, scope or goal.\n\n## Work\n1. List the cases the acceptance implies. Write a test for each, run it and see it fail.\n2. Write the code. Do not edit the tests to make them pass.",
-    models: [{ id: "main|Sonnet", title: "Sonnet", from: main, left: left(76), when: "any", next: true }, { id: "second|Sonnet", title: "Sonnet", from: second, left: left(62), when: "any" }],
+    models: [{ id: "main|Sonnet", title: "Sonnet", from: main, fromHref: "#/agents/model/main", left: left(76), when: "any", next: true }, { id: "second|Sonnet", title: "Sonnet", from: second, fromHref: "#/agents/model/second", left: left(62), when: "any" }],
     offers: [
-      { id: "main|Opus", label: "Opus", detail: `${main}, ${left(76)}` }, { id: "second|Opus", label: "Opus", detail: `${second}, ${left(62)}` }, { id: "codex|Terra", label: "Terra", detail: `Codex, ${left(29)}` }, { id: "codex|Sol", label: "Sol", detail: `Codex, ${left(29)}` },
-      { id: "local|Qwen", label: "Qwen4 35B", detail: say("Laptop, without limits", "Ноутбук, без лимитов") }, { id: "main|Sonnet", label: "Sonnet", detail: say(`${main}: already in this role`, `${main}: уже в этой роли`), off: true },
+      { id: "main|Sonnet", label: "Sonnet", detail: `${main}, ${left(76)}` }, { id: "main|Opus", label: "Opus", detail: `${main}, ${left(76)}` }, { id: "second|Sonnet", label: "Sonnet", detail: `${second}, ${left(62)}` }, { id: "second|Opus", label: "Opus", detail: `${second}, ${left(62)}` },
+      { id: "codex|Terra", label: "Terra", detail: `Codex, ${left(29)}` }, { id: "codex|Sol", label: "Sol", detail: `Codex, ${left(29)}` }, { id: "local|Qwen", label: "Qwen4 35B", detail: say("Laptop, without limits", "Ноутбук, без лимитов") },
     ],
     conditions: [
       { id: "any", label: say("Always", "Всегда") }, { id: "spare", label: say("When the others are out of their limit", "Когда у остальных кончился лимит") }, { id: "half", label: say("While more than half of the week is left", "Пока за неделю осталось больше половины") },
@@ -77,3 +77,14 @@ export const sourceOf = (language: Language, bad = false): SourceData => {
     roles: rolesOf(language).filter((one) => bad || one.models.includes("Terra")).map((one) => ({ id: one.id, name: one.name, models: bad ? "Sonnet" : "Terra" })), offers: bad ? ["Sonnet", "Opus"] : ["Terra", "Sol"],
   };
 };
+
+/** The role as the engine would give it back after a change: which offers are taken, and which model comes next. */
+export function settled(data: RoleData, language: Language): RoleData {
+  const say = pick(language);
+  const taken = new Set(data.models.map((one) => one.id));
+  const left = (one: { left: string }) => Number(/\d+/.exec(one.left)?.[0] ?? 100);
+  const open = data.models.filter((one) => ["any", "half"].includes(one.when) && (one.when === "any" || left(one) > 50));
+  const free = open.length ? open : data.models.filter((one) => one.when === "spare");
+  const next = data.first === "left" ? [...free].sort((a, b) => left(b) - left(a))[0] : free[0];
+  return { ...data, models: data.models.map((one) => ({ ...one, next: one === next })), offers: roleOf(language).offers.map((one) => (taken.has(one.id) ? { ...one, off: true, detail: `${one.detail!.split(",").slice(0, -1).join(",")}: ${say("already in this role", "уже в этой роли")}` } : one)) };
+}

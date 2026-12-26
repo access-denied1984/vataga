@@ -54,7 +54,7 @@ export function Task({ data, waiting, notices, ...on }: Props) {
       <div ref={place}>{first[now.kind]()}</div>
       <p className="unseen" role="status">{said}</p>
       {data.agents.length > 0 && <Group title={words.task.agents} count={data.agents.length}>{data.agents.map((one) => <Line key={one.id} label={one.name} detail={one.note} live={one.live} value={words.task.write} href={`#/agent/${one.id}`} />)}</Group>}
-      <Remarks remarks={data.remarks} words={{ ...words.remarks, placeholder: data.idle ? words.remarks.idlePlaceholder : words.remarks.placeholder }} hint={data.idle ? words.remarks.idleHint : undefined} onAdd={on.onRemark} onOffer={on.onOffer} />
+      <Remarks remarks={data.remarks} words={{ ...words.remarks, placeholder: data.idle ? words.remarks.idlePlaceholder : words.remarks.placeholder }} hint={data.idle ? words.remarks.idleHint : undefined} onAdd={on.onRemark} onOffer={(id, yes) => (yes ? act(on.onOffer)(id, yes) : on.onOffer(id, yes))} />
       {data.what && <Group title={words.task.what}><p className="what">{data.what}</p></Group>}
       {data.steps.length > 0 && <Group title={words.task.plan}><Steps steps={data.steps} /></Group>}
       <Group title={words.task.actions}>
