@@ -105,6 +105,16 @@ class Tx:
                         (at, kind, reference, repository, json.dumps(body, sort_keys=True)))
         self.db.execute("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?", (keep,))
 
+    def set_left(self, reference: str, left: bool) -> None:
+        """Whether the task left the queue before it was begun: kept in `meta`, so that a restarted core knows it."""
+        if left:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (f"left:{reference}",))
+        else:
+            self.db.execute("DELETE FROM meta WHERE key = ?", (f"left:{reference}",))
+
+    def left(self, reference: str) -> bool:
+        return self.db.execute("SELECT 1 FROM meta WHERE key = ?", (f"left:{reference}",)).fetchone() is not None
+
     def drop_ready(self, reference: str) -> bool:
         """Whether the task was still ready: another executor may have taken it between the look and this transaction."""
         return self.db.execute("DELETE FROM ready WHERE reference = ?", (reference,)).rowcount > 0

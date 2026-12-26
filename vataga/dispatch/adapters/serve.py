@@ -606,6 +606,7 @@ class Core:
             self.failed_pass.discard(repository)
             self.note_pass(repository, now)
             self.job_due.pop(("close newer", repository), None)        # after each pass
+            self.leave_queue(repository, {ref.text() for ref, _ in items})     # before an event of this pass makes one of them ready
             self.ready_after_read(repository, readied, now)
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
             for ref, version in items:
@@ -626,6 +627,16 @@ class Core:
             self.passing[repository] = self.pool.submit(self.discover, engine)
             with self.store.transaction() as tx:
                 tx.release_held(repository, now)
+
+    def leave_queue(self, repository, listed):
+        """The tasks a pass of `repository` no longer lists, removed on the page or in the tracker before they were begun, are not begun."""
+        if (engine := self.engine(repository)) is None:
+            return
+        queued = lambda workflow: engine.loaded.workflow_value(repository, workflow, "starts_from") in ("tracker queue", "epics")
+        begun = lambda reference: reference in self.flights or self.begun(reference)
+        for reference in events.leave_queue(self.store, repository, listed, queued, begun):
+            self.asked_facts.pop(reference, None)      # no slot is kept for it
+            self.log(f"core: {reference}: left the queue")
 
     def due_at_next_pass(self, reference, repository, now):
         """When a task that only the next read may help is due. While a pass runs, the next one has not begun and its time is not known:

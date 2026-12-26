@@ -2,46 +2,65 @@
 
 `store` is the core's store (`vataga/dispatch/adapters/store.py`); each use case here is one transaction of it.
 """
-from typing import Iterable
+from typing import Callable, Iterable
 
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
 from vataga.dispatch.domain.ready import (EVENT_KINDS, Read, after, base_moved, blockers_moved, pause_notices, records_over, tell_again, unlisted_to_read,
                                           with_repairs, yields_to_a_read)
 
-__all__ = ["Read", "base_moved", "blockers_moved", "found", "hang", "pause_notices", "record_event", "records_over", "release", "report_done", "run_ended",
+__all__ = ["Read", "base_moved", "blockers_moved", "found", "hang", "leave_queue", "pause_notices", "record_event", "records_over", "release", "report_done", "run_ended",
            "settle", "sweep", "tell_again", "unlisted_to_read", "with_repairs", "yields_to_a_read"]
 
 
 def record_event(store, kind: str, repository: str, reference: str | None, body: dict, now: float) -> None:
     """An event, written with the task it makes ready: one row per task, so many events before the task is taken are one step. `body["due"]`
     is when the task is due (else now). With no reference, a `settings` event makes every task of the repository ready; any other event of no
-    task (a list changed) is only kept, for a discovery pass to read."""
+    task (a list changed) is only kept, for a discovery pass to read. A task that left the queue (`leave_queue`) is made ready by no event."""
     if kind not in EVENT_KINDS:
         raise ValueError(f"{kind!r} is not a kind of event (known: {', '.join(EVENT_KINDS)})")
     with store.transaction() as tx:
         tx.add_event(now, kind, repository, reference, body, store.keep)
         if reference is not None:
-            tx.put_ready(Ready(reference, repository, kind, now, body.get("due", now)))
+            if not tx.left(reference):
+                tx.put_ready(Ready(reference, repository, kind, now, body.get("due", now)))
         elif kind == "settings":
             for found in tx.live_refs(repository):
-                tx.put_ready(Ready(found, repository, kind, now, now))
+                if not tx.left(found):
+                    tx.put_ready(Ready(found, repository, kind, now, now))
 
 
 def found(store, repository: str, items: Iterable[tuple[str, str, bool]], now: float, titles: dict[str, str] | None = None) -> list[str]:
     """What a discovery pass of `repository` found, `(reference, workflow, changed)`: a reference not known yet, or whose version changed, is
-    ready by a `read` event (a reference whose round ended and is found changed begins a new one); the rest stays as it is. `titles`: the title each
+    ready by a `read` event (a reference whose round ended and is found changed begins a new one), and so is one that is back in the queue it left;
+    the rest stays as it is. `titles`: the title each
     reference was listed with, kept in its event for the API's rows. Returns the references made ready."""
     readied = []
     with store.transaction() as tx:
         for reference, workflow, changed in items:
             known = tx.ref(reference)
-            if known is not None and not changed:
+            if known is not None and not changed and not tx.left(reference):
                 continue
+            tx.set_left(reference, False)
             tx.add_event(now, "read", repository, reference, {"workflow": workflow, **({"title": titles[reference]} if titles and titles.get(reference) else {})}, store.keep)
             tx.put_ref(reference, repository, workflow, False)
             tx.put_ready(Ready(reference, repository, "read", now, now))
             readied.append(reference)
     return readied
+
+
+def leave_queue(store, repository: str, listed: set[str], queued: Callable[[str], bool], begun: Callable[[str], bool]) -> list[str]:
+    """A pass of `repository` listed `listed`. A task of a workflow that starts from the queue (`queued(workflow)`) that it lists no more, and that
+    was not begun (`begun(reference)`, or a lease), left the queue: it is not ready until a pass finds it again (`found`). Returns those that left now."""
+    left = []
+    with store.transaction() as tx:
+        for reference in tx.live_refs(repository):
+            if (reference in listed or tx.left(reference) or not queued(tx.ref(reference)[0])
+                    or tx.lease(reference) is not None or begun(reference)):
+                continue
+            tx.set_left(reference, True)
+            tx.drop_ready(reference)
+            left.append(reference)
+    return left
 
 
 def run_ended(store, reference: str, now: float) -> None:
@@ -97,6 +116,9 @@ def release(store, repository: str) -> None:
     with store.transaction() as tx:
         for table in ("leases", "ready", "held", "refs", "hung"):
             tx.db.execute(f"DELETE FROM {table} WHERE reference LIKE ? ESCAPE '\\'", (repository.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#%",))
+        for reference in [row[0] for row in tx.db.execute("SELECT substr(key, 6) FROM meta WHERE key LIKE 'left:%'")]:
+            if reference.rpartition("#")[0] == repository:
+                tx.set_left(reference, False)
 
 
 def sweep(store, repository: str, begun, now: float) -> list[str]:

@@ -473,3 +473,46 @@ def test_a_list_method_the_tracker_names_is_listened_to():
     assert listened.failed is error
     tracker.board = lambda: []
     assert listened.board() == [] and listened.answered
+
+
+@pytest.mark.integration("git")       # the real core over the world's code checkout
+def test_a_task_that_left_the_queue_before_it_was_begun_is_not_begun(world):
+    def step(engine, ref):
+        Journal(engine.repository, ref.name(), engine.state).append({"step": "setup", "result": "ok", "source": "engine"})
+        return Outcome(Wait("idle"), None, "", retry=False)
+    found = world(fake=step, queue={"parallel": 1})
+    found.world.states[2], found.world.labels[2], found.world.blockers[2] = "open", "queue", []
+    tracker = found.engines["alpha"].tracker
+    tracker.queue_candidates = lambda: [tracker.task(n) for n in (1, 2) if found.world.labels[n] == "queue"]
+
+    def one_pass():
+        found.advance(found.poll_interval + 1)
+        found.tick()
+        for future in list(found.core.passing.values()):
+            future.result(timeout=10)
+        found.tick()
+
+    def ready():
+        return [row.reference for row in found.core.store.ready()]
+
+    found.block("alpha", 1)
+    one_pass()
+    assert list(found.core.flights) == ["alpha#1"] and ready() == ["alpha#2"]
+    found.world.labels[2] = "backlog"
+    one_pass()
+    record_event(found.core.store, "changed", "alpha", "alpha#2", {}, found.clock())     # the delivery that tells of the removal
+    assert ready() == []
+    found.release("alpha", 1)
+    settle_turns(found, 2)
+    assert "alpha#2" not in found.core_steps("alpha")
+
+    found.world.labels[1] = "backlog"      # a task already begun goes on
+    one_pass()
+    record_event(found.core.store, "hook", "alpha", "alpha#1", {}, found.clock())
+    steps = found.core_steps("alpha").count("alpha#1")
+    settle_turns(found, 1)
+    assert found.core_steps("alpha").count("alpha#1") > steps
+
+    found.world.labels[2] = "queue"      # back with the same list row: begun as any other
+    settle_turns(found, 2)
+    assert "alpha#2" in found.core_steps("alpha")
