@@ -335,6 +335,16 @@ def until(condition, seconds=60):          # the bound only ends a hang: real pr
     raise AssertionError("the condition did not come true")
 
 
+def environ_ready(pid, token, shows):
+    """Linux gives `/proc/<pid>/environ` empty for a moment after an exec: wait until the command line of `pid` holds `shows` (the
+    exec that is awaited is over) and its environ can be read with `token`, so that a scan right after does not take it for a
+    process without one."""
+    until(lambda: shows in Path(f"/proc/{pid}/cmdline").read_bytes() and processes.has_token(processes.environ_of(pid), token))
+
+
+LEADER, SLEEP = b"out.jsonl", b"sleep\0"      # in the command line of the leader of a shell run (fixtures/adapter_sh.py), and of a `sleep`
+
+
 class Clock:
     def __init__(self):
         self.now = time.time()
@@ -386,9 +396,14 @@ def info_of(found, handle):
 
 
 def crash_after_spawn(monkeypatch):
-    def die(*args, **kwargs):
+    """The processes spawned before the crash."""
+    spawned = []
+
+    def die(home, info, process, name):
+        spawned.append(process)
         raise KeyboardInterrupt("the engine died between the process and its record")
     monkeypatch.setattr(processes, "record_started", die)
+    return spawned
 
 
 @pytest.mark.parametrize("kind", ["agent", "check"])
@@ -396,14 +411,15 @@ def test_agent_crash_between_spawn_and_pid(runner, monkeypatch, kind):
     clock = Clock()
     found = runner(kind, launch_wait=1, launch_grace=1, clock=clock)
     marker = runner.tmp / "ran"
-    crash_after_spawn(monkeypatch)
+    spawned = crash_after_spawn(monkeypatch)
     with pytest.raises(KeyboardInterrupt):
         start(found, "h", f"touch {marker}", runner.folder)
     monkeypatch.undo()
     token = info_of(found, "h")["run_token"]
     assert info_of(found, "h")["pid"] is None and found.poll("h") == "running"
     assert found.stop("h") == "signalled"                       # in the window a Stop waits it out, never `gone`
-    until(lambda: not processes.owned(token).fds)               # the wrapper saw no `go` and exited by itself
+    until(lambda: spawned[0].poll() is not None)                # the wrapper saw no `go` and exited by itself
+    assert not processes.owned(token).fds
     assert not marker.exists()                                  # without running the command
     clock.now += 1.9
     assert found.poll("h") == "running" and found.stop("h") == "signalled"
@@ -459,18 +475,15 @@ def test_wrapper_owned_while_waiting_for_go_and_between_children(runner, monkeyp
     start(agent, "w", "true", runner.folder)
     token = info_of(agent, "w")["run_token"]
     wrapper_pid = info_of(agent, "w")["pid"]
-    until(lambda: b"VATAGA_RUN=" + token.encode() in Path(f"/proc/{wrapper_pid}/environ").read_bytes())      # in /proc while it waits for `go` (empty during an exec)
+    environ_ready(wrapper_pid, token, b"/go")        # the wrapper, while it waits for `go`
     assert agent.stop("w") == "signalled"
     until(lambda: agent.stop("w") == "gone")
     monkeypatch.undo()
-    handle = start(agent, "b", "sleep 0.4; sleep 60", runner.folder)       # between two child commands the shell is still the owner
-    token = info_of(agent, "b")["run_token"]
-    time.sleep(0.2)
-    pids = {Path(f"/proc/{pid}").name for pid in [info_of(agent, "b")["pid"]]}
-    assert any(str(info_of(agent, "b")["pid"]) in pids for _ in [0]) and processes.owned(token).fds
-    assert agent.stop(handle) == "signalled"
-    until(lambda: agent.stop(handle) == "gone")
-    assert not processes.owned(token).fds
+    with monkeypatch.context() as alone:      # between two child commands the shell has no child, and is still the owner
+        alone.setattr(processes, "os", SimpleNamespace(listdir=lambda path: ["101", "102"], stat=lambda path: SimpleNamespace(st_uid=7),
+                                                       getuid=lambda: 7, getpid=lambda: 1, pidfd_open=lambda pid: pid, close=lambda fd: None))
+        alone.setattr(processes, "environ_of", {101: b"VATAGA_RUN=t\0", 102: b"HOME=/\0"}.__getitem__)      # the shell and a stranger
+        assert processes.owned("t").fds == [101]
 
 
 def test_signal_never_hits_reused_pid(runner, monkeypatch):
@@ -516,6 +529,7 @@ def test_setsid_child_owned(runner):
         until(lambda: marker.exists() and marker.read_text().strip())
         until(lambda: found.poll(handle) == "finished")      # the leader is gone, the setsid child lives on
         child = int(marker.read_text())
+        environ_ready(child, info_of(found, kind)["run_token"], SLEEP)
         assert processes.process_start(child) is not None
         assert found.stop(handle) == "signalled"
         until(lambda: processes.process_start(child) is None or found.stop(handle) == "gone")
@@ -524,6 +538,7 @@ def test_setsid_child_owned(runner):
         marker2 = runner.tmp / f"pid2-{kind}"
         handle = start(found, kind + "2", f"setsid sh -c 'echo $$ > {marker2}; exec sleep 60' &", runner.folder)
         until(lambda: marker2.exists() and marker2.read_text().strip())
+        environ_ready(int(marker2.read_text()), info_of(found, kind + "2")["run_token"], SLEEP)
         again = runner(kind)
         again.state = found.state
         assert again.stop(handle) == "signalled"
@@ -534,12 +549,14 @@ def test_stop_signals_group_and_forces_after_grace(runner):
     agent = runner("agent")
     handle = start(agent, "g", "sleep 60 & sleep 60", runner.folder)
     token = info_of(agent, "g")["run_token"]
+    environ_ready(info_of(agent, "g")["pid"], token, LEADER)
     until(lambda: len(processes.owned(token).fds) >= 3)
     assert agent.stop(handle) == "signalled"
     until(lambda: agent.stop(handle) == "gone")
     handle = start(agent, "f", "trap '' TERM; touch trapped; sleep 60 & wait", runner.folder)       # a child that ignores SIGTERM
     token = info_of(agent, "f")["run_token"]
     until(lambda: (runner.folder / "trapped").exists())
+    environ_ready(info_of(agent, "f")["pid"], token, LEADER)
     assert agent.stop(handle) == "signalled"
     time.sleep(0.3)
     assert processes.owned(token).fds                                   # SIGTERM did not end the shell
@@ -556,6 +573,8 @@ def test_first_stop_of_a_home_without_mark_signals_every_process(runner):
     until(lambda: marker.exists() and marker.read_text().strip())
     child = int(marker.read_text())
     info = info_of(agent, "r")
+    environ_ready(info["pid"], info["run_token"], LEADER)
+    environ_ready(child, info["run_token"], SLEEP)
     processes.write_json(agent.state / "r" / "agent.json", {key: value for key, value in info.items() if key != "adapter"})
     assert agent.stop(handle) == "signalled"
     until(lambda: processes.process_start(child) is None)
@@ -563,9 +582,11 @@ def test_first_stop_of_a_home_without_mark_signals_every_process(runner):
 
 def test_stop_dead_leader_child_survives(runner):
     agent = runner("agent")
-    handle = start(agent, "d", "sleep 60 &", runner.folder)          # the leader exits at once, its child lives
+    marker = runner.tmp / "child"
+    handle = start(agent, "d", f"sleep 60 & echo $! > {marker}", runner.folder)          # the leader exits at once, its child lives
     until(lambda: agent.poll(handle) == "finished")
     token = info_of(agent, "d")["run_token"]
+    environ_ready(int(marker.read_text()), token, SLEEP)
     assert processes.owned(token).fds
     assert agent.stop(handle) == "signalled"
     until(lambda: agent.stop(handle) == "gone")
@@ -577,6 +598,7 @@ def test_stop_unknown_ownership(runner, monkeypatch):
     token = info_of(agent, "u")["run_token"]
     real = processes.environ_of
     leader = info_of(agent, "u")["pid"]
+    environ_ready(leader, token, LEADER)
 
     def unreadable(pid):
         if pid == leader:
@@ -665,12 +687,13 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
     agent = runner("agent")
     env = {k: v for k, v in os.environ.items() if k != processes.TOKEN_ENV}
     survivor = runner.tmp / "survivor"
-    leader = subprocess.Popen(["sh", "-c", f"sleep 0.8 & setsid sh -c 'echo $$ > {survivor}; exec sleep 60' & wait"], env=env, start_new_session=True)
-    old_handle(agent, "o", leader.pid)
-    time.sleep(0.3)
-    stray = subprocess.Popen(["sleep", "60"], env=env, start_new_session=True)       # an old child in another session
-    cgroup = fake_cgroup(runner.tmp, monkeypatch, [leader.pid, stray.pid])
+    leader = subprocess.Popen(["sh", "-c", f"setsid sh -c 'echo $$ > {survivor}; exec sleep 60' & exec sleep infinity"], env=env, start_new_session=True)
+    stray = None
     try:
+        old_handle(agent, "o", leader.pid)
+        until(lambda: survivor.exists() and survivor.read_text().strip())
+        stray = subprocess.Popen(["sleep", "infinity"], env=env, start_new_session=True) # an old child in another session
+        cgroup = fake_cgroup(runner.tmp, monkeypatch, [leader.pid, stray.pid])
         assert agent.stop("o") == "signalled" and leader.poll() is None and stray.poll() is None       # drained, nothing signalled
         leader.kill()
         leader.wait()
@@ -680,15 +703,18 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
         stray.wait()
         cgroup.write_text(f"{os.getpid()}\n")
         assert agent.stop("o") == "gone"                     # only the daemon in the cgroup: every old process is gone
-        token_child = subprocess.Popen(["sleep", "5"], env={**env, processes.TOKEN_ENV: "x"})
-        cgroup.write_text(f"{os.getpid()}\n{token_child.pid}\n")
-        assert agent.stop("o") == "gone"                     # a token process is a launch of the new kind: not an old one
-        token_child.kill()
-        token_child.wait()
+        token_child = subprocess.Popen(["sleep", "infinity"], env={**env, processes.TOKEN_ENV: "x"})      # ended by this test only
+        try:
+            environ_ready(token_child.pid, "x", SLEEP)
+            cgroup.write_text(f"{os.getpid()}\n{token_child.pid}\n")
+            assert agent.stop("o") == "gone"                 # a token process is a launch of the new kind: not an old one
+        finally:
+            token_child.kill()
+            token_child.wait()
         monkeypatch.setattr(processes, "SELF_CGROUP", runner.tmp / "missing")
         assert agent.stop("o") == "unknown"                  # no readable service cgroup
     finally:
-        for process in (leader, stray):
+        for process in filter(None, (leader, stray)):
             process.kill()
             process.wait()
         if survivor.exists() and survivor.read_text().strip():

@@ -1,5 +1,6 @@
 """The runner (H7): the poll thread against a fake hub speaking C5, the commands, the keys and the cut-off rule (C9)."""
 import hashlib
+import io
 import json
 import re
 import threading
@@ -328,21 +329,35 @@ def test_a_long_hub_wait_does_not_cut_the_runner_off(world, hub, ticking, monkey
     assert hub.times[1] - hub.times[0] >= 0.5
 
 
-def test_silent_poll_times_out_and_retries(world, hub, monkeypatch):
+def test_silent_poll_times_out_and_retries(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    world = World(tmp_path, SimpleNamespace(url="http://127.0.0.1:9"))       # no server: the silence is `urlopen`'s TimeoutError
     daemon = world.daemon()
     fleet = daemon.fleet
     original = fleet.loaded.value
-    monkeypatch.setattr(fleet.loaded, "value", lambda path: 1 if path == "hub.request_timeout" else original(path))
-    hub.delay = 4
-    hub.delay_all = True
-    fleet.start(daemon)
-    end = time.monotonic() + 3.5
-    while len(hub.polls) < 2 and time.monotonic() < end:
-        time.sleep(0.02)
-    assert len(hub.polls) >= 2
-    assert hub.times[1] - hub.times[0] >= 2
-    hub.delay = 0
-    until(daemon, lambda: fleet.sent is not None)
+    monkeypatch.setattr(fleet.loaded, "value", lambda path: {"hub.request_timeout": 7, "hub.retry_wait": 3}.get(path, original(path)))
+    steps = []
+
+    class Recorder(threading.Event):
+        def wait(self, timeout=None):
+            steps.append(("waited", timeout))
+            return False
+
+    def silent_once(request, timeout=None):
+        steps.append(("asked", timeout))
+        if len(steps) == 1:
+            raise TimeoutError("timed out")
+        fleet.stop()                 # the second poll is answered and ends the loop
+        return io.BytesIO(b"{}")
+
+    fleet.stopping = Recorder()
+    monkeypatch.setattr(runner_.urllib.request, "urlopen", silent_once)
+    try:
+        fleet.poll_loop(daemon)
+    finally:
+        world.stop()
+    assert steps == [("asked", 7), ("waited", 3), ("asked", 7)]
+    assert [fleet.answers.get_nowait()[0] for _ in range(2)] == ["failed", "answer"]
 
 
 def test_exchange_sends_journal_and_persists_ack(world, hub, monkeypatch):
