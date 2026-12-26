@@ -134,50 +134,72 @@ def test_what_a_shared_fixture_needed_is_told_once_its_setup_is_over():
     assert "may not use: network" in after.longreprtext and "may not use: git" not in after.longreprtext
 
 
-# the seam with pytest: which ways to a fixture it has, only a run of it shows
-@pytest.mark.integration("process")
-def test_what_a_fixture_needed_counts_however_it_is_used(tmp_path):
-    outcomes, text = run(tmp_path, """
-@pytest.fixture(scope="module", params=["quiet", "git"])
+def test_what_a_shared_fixture_needed_is_told_with_a_setup_that_failed():
+    test, setup = levels.Test("a::b", "unit", set()), levels.Setup()
+    setup.reached = ["git"]
+    test.shared.add(setup)
+    ended = report("setup", "failed")
+    levels.settle(ended, test, None)
+    assert "a::b: a unit test may not use: git" in ended.longreprtext
+
+
+# The fixtures below give the scope their setup ran in: what a user of them has to hold in `shared`. This file runs under the plugin,
+# so the ways pytest itself leads to a fixture are the ones tried.
+SETUPS = {}      # of `by_param`, by the parameter it was set up with
+
+
+@pytest.fixture(scope="module", params=["one", "other"])
 def by_param(request):
-    if request.param == "git":
-        subprocess.run(GIT)
+    SETUPS[request.param] = levels.local.scope
+    return request.param
 
-def test_param(by_param): pass
-
-@pytest.fixture(scope="module")
-def runs_git():
-    subprocess.run(GIT)
 
 @pytest.fixture(scope="module")
-def asks(request, runs_git_late):
-    pass
+def inner():
+    return levels.local.scope
+
 
 @pytest.fixture(scope="module")
-def runs_git_late(request):
-    request.getfixturevalue("runs_git")
+def outer(request):
+    return levels.local.scope, request.getfixturevalue("inner")
 
-def test_direct(runs_git): pass
 
-def test_through_another(asks): pass
+@pytest.fixture(scope="module")
+def outer_of_a_held_one(request, inner):
+    return levels.local.scope, request.getfixturevalue("inner")
 
-def test_asked_for_in_the_test(request):
-    request.getfixturevalue("asks")
 
 @pytest.fixture(scope="module")
 def broken():
-    subprocess.run(GIT)
-    raise ValueError("broken")
+    raise ValueError(levels.local.scope)
 
-def test_first_of_broken(broken): pass
 
-def test_second_of_broken(broken): pass
-""")
-    assert outcomes.pop("param") != "PASSED" and "test_param[git]: a unit test may not use: git" in text, text
-    assert "PASSED tests/test_it.py::test_param[quiet]" in text, text
-    for name in ("direct", "through_another", "asked_for_in_the_test", "first_of_broken", "second_of_broken"):
-        assert outcomes.get(name) in ("FAILED", "ERROR"), (name, text)
-        assert f"test_{name}: a unit test may not use: git" in text, (name, text)
+def used_by(request):
+    return request.node.stash[levels.test_key].shared
+
+
+def test_a_test_holds_the_setup_of_the_parameter_it_uses_and_of_no_other(request, by_param):
+    others = {setup for name, setup in SETUPS.items() if name != by_param}
+    assert SETUPS[by_param] in used_by(request) and not used_by(request) & others
+
+
+@pytest.mark.parametrize("time_of_use", ["first", "cached"])
+def test_a_shared_fixture_asked_for_in_the_test_counts_for_it(request, time_of_use):
+    setup = request.getfixturevalue("inner")
+    assert setup in used_by(request)
+
+
+@pytest.mark.parametrize("name", ["outer", "outer_of_a_held_one"])
+def test_what_a_shared_setup_asks_for_counts_through_it(request, name):
+    outer_setup, inner_setup = request.getfixturevalue(name)
+    assert outer_setup in used_by(request) and inner_setup in outer_setup.shared
+
+
+@pytest.mark.parametrize("time_of_use", ["first", "cached"])
+def test_a_shared_fixture_whose_setup_failed_counts_for_each_user(request, time_of_use):
+    with pytest.raises(ValueError) as failed:
+        request.getfixturevalue("broken")
+    assert failed.value.args[0] in used_by(request)
 
 
 GIT_STARTS = ("subprocess.Popen", ("git", [], None, None))
