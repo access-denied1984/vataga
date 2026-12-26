@@ -179,6 +179,7 @@ class Core:
         self.unloaded = {}       # the repositories whose settings did not load at the last try
         self.connected = {}      # repository -> its last engine: the runs of a repository that stops meanwhile are watched through it
         self.failed_pass = set()        # the repositories whose last pass failed: an event does not bring the next one forward
+        self.tracker_read = set()       # the repositories whose tracker answered in their last pass, or the one under way
         self.busy_until = {}            # by repository, when the source that ended its last pass may be asked: no pass starts before
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
@@ -645,12 +646,16 @@ class Core:
     def discover(self, engine):
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
         lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once."""
+        self.tracker_read.discard(engine.repository)
+
         def find(through):
             self.repair_order[through.repository] = findings.repair_tasks(through)
             queue = read_queue(through, self.clock())
             if queue is not None:
                 self.keep_queue(through.repository, queue)
+                self.tracker_read.add(through.repository)
             found = daemon.find(through, create=True, queue=queue)
+            self.tracker_read.add(through.repository)
             facts.record_listed(self.state, through.repository, found.marks, {**member_tasks(through, queue), **found.tasks}, self.stamp())
             self.record_facts(through, {ref.text() for ref, _ in found})
             return [(ref, version) for ref, version in found], {reference: task.title for reference, task in found.tasks.items()}
@@ -775,13 +780,15 @@ class Core:
                 problems.failed_call(engine, failed, reference, moment)
 
     def note_pass(self, repository, now, error=None):
-        """A tracker that gives a pass no answer is a problem also when no task waits for it; an answered pass ends that."""
+        """What a pass says of the tracker. No answer from it is a problem also when no task waits for it. It ends with a pass that got
+        through, or that failed for another reason once the tracker had answered."""
         moment = datetime.fromtimestamp(now, timezone.utc)
         try:
-            if error is None:
+            failed = None if error is None else run.service_error(error)
+            if failed is not None and (engine := self.engine(repository)) is not None and problems.unanswered_pass(engine, failed, moment):
+                return
+            if error is None or repository in self.tracker_read:
                 problems.heard(self.state, repository, moment)
-            elif (failed := run.service_error(error)) is not None and (engine := self.engine(repository)) is not None:
-                problems.unanswered_pass(engine, failed, moment)
         except OSError as unkept:      # a problem that cannot be written must not stop the passes
             self.log(f"core: {repository}: the problem of the tracker was not kept: {unkept}")
 

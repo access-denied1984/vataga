@@ -1,12 +1,17 @@
 """The core's own rules over the fake world of `tests/product/update_world.py`: a step that raises, a slot, the order."""
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from tests.dispatch.unstarted_core import INTERVAL, core_of
 from tests.engine.older_scheme import pin_older
+from tests.product import core_driver
 from tests.product.update_world import UpdateWorld
+from vataga.dispatch.application import problems as cases
 from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
+from vataga.dispatch.domain import problems as rules
 from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
@@ -316,62 +321,109 @@ class Silent(Exception):
     reason, write, source = "transient", False, "fake"
 
 
-def silence(found, monkeypatch):
-    """The tracker answers no read of its queue until the returned function is called."""
-    tracker, down = found.engine("alpha").tracker, [True]
-    for name in ("queue", "queue_candidates"):
-        def read(*args, real=getattr(tracker, name), **kwargs):
-            if down:
-                raise Silent("no route to the tracker")
-            return real(*args, **kwargs)
-        monkeypatch.setattr(tracker, name, read)
-    return down.clear
+AT = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 
 
-def silent_world(world, monkeypatch):
-    found = world(core=False)
-    answer = silence(found, monkeypatch)
-    found.start_core()
-    settle_turns(found, 2)
-    return found, answer
+def pass_core(tmp_path):
+    core = core_of(tmp_path)
+    core.cache["alpha"].state = core.state      # the state folder a real engine writes its problems in
+    return core
 
 
-def inbox_rows(found):
-    return [(item.title, item.output.splitlines()[1:]) for item in inbox.problem_items(found.state, "inbox")]
+def silent_core(tmp_path, monkeypatch):
+    """A core never started whose tracker answers no read of its queue until `down` is emptied."""
+    core, down = pass_core(tmp_path), [True]
+    core.pool = core_driver.Inline()      # it keeps what a pass raised for the turn that records it
+    tracker = core.cache["alpha"].tracker
+
+    def queue(answered=tracker.queue):
+        if down:
+            raise Silent("no route to the tracker")
+        return answered()
+    monkeypatch.setattr(tracker, "queue", queue)
+    for source in (tracker, core.cache["alpha"].host):      # what a pass that gets through asks beside the queue
+        source.me, source.queue_candidates, source.mentions = lambda: "me", list, lambda me, since: []
+    return core, down
 
 
-@pytest.mark.integration("git")
-def test_a_tracker_that_does_not_answer_is_told_when_no_task_waits(world, monkeypatch):
-    found, answer = silent_world(world, monkeypatch)
-    assert found.core.store.refs("alpha") == [], "no task is begun"
-    assert inbox_rows(found) == [], "`sources.<service>.show` delays the inbox"
-    found.advance(found.core.loaded.source_value("fake", "show")["inbox"])
-    settle_turns(found, 2)
-    assert inbox_rows(found) == [("fake", [])]
-    [problem] = problems.open_problems(found.state)
-    assert problem.reason == "does not answer: no route to the tracker"
-    answer()
-    settle_turns(found, 2)
-    assert problems.open_problems(found.state) == [] and inbox_rows(found) == []
+def one_pass(core):
+    """The next discovery pass: begun on the first turn, recorded on the second (the pool of `core` runs it in `submit`)."""
+    core.now[0] += INTERVAL
+    core.run_passes(core.now[0])
+    core.run_passes(core.now[0])
 
 
-@pytest.mark.integration("git")
-def test_a_task_that_waits_for_the_silent_tracker_shares_its_problem(world, monkeypatch):
-    found, answer = silent_world(world, monkeypatch)
-    [alone] = problems.open_problems(found.state)
-    problems.wait(found.state, alone.key, "service", "fake", alone.reason, "alpha#1", alone.since, 0)
-    [shared] = problems.open_problems(found.state)
-    assert shared.since == alone.since and shared.waiting == ("alpha#1",)
-    problems.leave(found.state, "alpha#1", alone.since)
-    assert [p.key for p in problems.open_problems(found.state)] == [alone.key], "the pass still gets no answer"
-    answer()
-    settle_turns(found, 2)
-    assert problems.open_problems(found.state) == []
+def inbox_rows(core):
+    core.show_problems(core.now[0])
+    return [item.title for item in inbox.problem_items(core.state, "inbox")]
 
 
-@pytest.mark.integration("git")
-def test_the_problem_of_a_pass_goes_with_its_repository(world, monkeypatch):
-    found, _ = silent_world(world, monkeypatch)
-    assert problems.open_problems(found.state)
-    problems.keep_served(found.state, set(), found.clock.now())
-    assert problems.open_problems(found.state) == []
+def test_a_tracker_that_does_not_answer_is_told_when_no_task_waits(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    [problem] = problems.open_problems(core.state)
+    assert problem.reason == "does not answer: no route to the tracker" and problem.tasks == ()
+    assert inbox_rows(core) == [], "`sources.<service>.show` delays the inbox"
+    core.now[0] += core.loaded_of("alpha").source_value("fake", "show")["inbox"]
+    assert inbox_rows(core) == ["fake"]
+    down.clear()
+    one_pass(core)
+    assert problems.open_problems(core.state) == [] and inbox_rows(core) == []
+
+
+def test_a_tracker_that_answered_closes_its_problem_though_the_pass_fails_later(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+
+    def broken(*args):
+        raise RuntimeError("the facts are not kept")
+    monkeypatch.setattr(core, "record_facts", broken)
+    one_pass(core)
+    assert problems.open_problems(core.state), "nothing answered"
+    down.clear()
+    one_pass(core)
+    assert problems.open_problems(core.state) == []
+
+
+@pytest.mark.parametrize("answered, error, still_open", [
+    (False, None, False),                       # the whole pass got through
+    (True, RuntimeError("a bug"), False),       # the tracker answered, something else failed
+    (False, RuntimeError("a bug"), True),       # it failed before the tracker was asked
+    (True, Silent("again"), True),              # the tracker stopped answering during the pass
+])
+def test_what_a_pass_says_of_the_tracker(tmp_path, answered, error, still_open):
+    core = pass_core(tmp_path)
+    core.note_pass("alpha", 0.0, Silent("no route"))
+    if answered:
+        core.tracker_read.add("alpha")
+    core.note_pass("alpha", 1.0, error)
+    assert bool(problems.open_problems(core.state)) is still_open
+
+
+def test_a_step_that_gets_through_does_not_answer_the_passes_without_an_answer():
+    problem = rules.missed(None, "k", "fake", "down", "alpha", AT, 0)
+    problem = rules.missed(problem, "k", "fake", "down", "beta", AT, 0)
+    shared = rules.met(problem, "k", "service", "fake", "down", "alpha#1", AT, 0)
+    assert shared.since == AT and shared.waiting == ("alpha#1",), "one problem for the passes and the task"
+    for over in (rules.passed(shared, "alpha#1", AT), rules.left(shared, "alpha#1", AT)):
+        assert over.open and over.waiting == () and over.unread == ("alpha", "beta")
+    half = rules.heard(rules.passed(shared, "alpha#1", AT), "alpha", AT)
+    assert half.open and half.unread == ("beta",)
+    assert not rules.heard(half, "beta", AT).open
+
+
+@pytest.mark.parametrize("place, seconds", [("queue", 10), ("inbox", 20), ("telegram", 30)])
+def test_the_problem_of_a_pass_is_shown_where_and_when_its_table_says(place, seconds):
+    table = {"queue": 10, "inbox": 20, "telegram": 30}
+    problem = rules.missed(None, "k", "fake", "down", "alpha", AT, 0)
+    assert not rules.visible(rules.due(problem, table, AT + timedelta(seconds=seconds - 1)), place)
+    shown = rules.due(problem, table, AT + timedelta(seconds=seconds))
+    assert [p for p in rules.PLACES if rules.visible(shown, p)] == [p for p in rules.PLACES if table[p] <= seconds]
+
+
+def test_the_problem_of_a_pass_goes_with_its_repository(tmp_path):
+    cases.missed(problems.File(tmp_path), "k", "fake", "down", "alpha", AT, 0)
+    problems.keep_served(tmp_path, {"alpha"}, AT)
+    assert problems.open_problems(tmp_path)
+    problems.keep_served(tmp_path, set(), AT)
+    assert problems.open_problems(tmp_path) == []

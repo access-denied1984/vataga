@@ -253,13 +253,14 @@ def failed_call(engine, error, ref, now):
 
 def unanswered_pass(engine, error, now):
     """A discovery pass of `engine`'s repository met `error`, a failure of a service (`run.service_error`): when it is the tracker that
-    did not answer, that is its problem, whether or not a task waits."""
+    did not answer, that is its problem, whether or not a task waits. Whether it is the tracker."""
     source = getattr(error, "source", "github")
     if source != trackers.source_name(engine.loaded, engine.repository, "tracker"):
-        return
+        return False
     key, name = service_of(engine, source)
     reason = reason_of(error.reason, getattr(error, "stderr", None) or str(error))
     cases.missed(File(engine.state), key, name, reason, engine.repository, now, engine.loaded.source_value(name, "settle"))
+    return True
 
 
 def heard(state, repository, now):

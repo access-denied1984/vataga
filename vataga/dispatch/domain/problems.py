@@ -2,7 +2,7 @@
 
 One key has one problem, however many tasks wait for it. It is open until it is answered; a failure of the same key within `settle`
 seconds of the answer is the same problem still, with its start and what was told of it. A problem of a service is answered also
-when a step of a task that waits for it gets through, and when its last task stops waiting; the kinds of `STANDING` are open with no
+when a step of a task that waits for it gets through, and when its last task stops waiting, unless a pass still holds it; the kinds of `STANDING` are open with no
 task and are answered only by name. A problem of a service that gave a discovery pass no answer is open with no task too, until a pass of
 each such repository is answered. A problem of the engine is a cause tasks wait for repair (ADR 0022): who waits for it is said by
 their journals alone (`held`), so no step that passes or fails takes a task off it, and it holds back no call.
@@ -142,9 +142,10 @@ def dropped(problem: Problem, ref, now: datetime) -> Problem:
 
 
 def passed(problem: Problem, ref, now: datetime) -> Problem:
-    """The problem once a step of `ref` has got through: a service it waited for answers, so no task waits for it any more."""
+    """The problem once a step of `ref` has got through: a service it waited for answers, so no task waits for it any more. The
+    passes with no answer stay: each ends with a pass of its own repository."""
     if ref in problem.waiting and problem.kind not in (*STANDING, ENGINE):
-        return answered(problem, now)
+        return replace(problem, waiting=()) if problem.unread else answered(problem, now)
     return left(problem, ref, now)
 
 

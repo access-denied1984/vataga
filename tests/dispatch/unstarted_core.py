@@ -50,6 +50,7 @@ class Engine:
     host: Source
     git: object = None
     intake: object = None
+    state: object = None
 
 
 class Found(list):
