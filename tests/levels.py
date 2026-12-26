@@ -239,11 +239,17 @@ def pytest_runtest_protocol(item):
         local.scope = before
 
 
+def refusal(nodeid, marker):
+    """The words for a mark `integration` that names no thing, whatever the level of the test is; None for any other."""
+    mark = marker("integration")
+    return f"{nodeid}: {BAD_WORD}" if mark and not names_a_thing(mark) else None
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_call(item):
-    mark = item.get_closest_marker("integration")
-    if mark and item.stash[test_key].level == "integration" and not names_a_thing(mark):
-        pytest.fail(f"{item.nodeid}: {BAD_WORD}", pytrace=False)
+    words = refusal(item.nodeid, item.get_closest_marker)
+    if words:
+        pytest.fail(words, pytrace=False)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -270,22 +276,30 @@ def pytest_fixture_setup(fixturedef, request):
         fixturedef.addfinalizer(taking_down)
 
 
-@pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_makereport(item, call):
-    """The report fails for what the test reached, its code having caught the error or not."""
-    report = yield
-    test = item.stash.get(test_key, None)
-    if test is None:
-        return report
+def settle(report, test, refused):
+    """The report fails for what the test reached, its code having caught the error or not, and for a `refused` mark, however the
+    test ended: a fixture may have skipped it, or it was expected to fail."""
     reached = list(test.reached)
     # what shared fixtures needed is told once their setup is over: with the call, or with a setup that did not get there
     if report.when != "setup" or not report.passed:
         reached += [thing for thing in every_need(test.shared) if test.refused(thing)]
     new = [thing for thing in dict.fromkeys(reached) if thing not in test.told]
+    words = []
+    if refused and (report.when == "call" or (report.when == "setup" and not report.passed)):
+        words.append(refused)
     if new:
         test.told.update(new)
-        words = "\n".join(test.words(thing) for thing in new)
-        before = f"\n\n{report.longreprtext}" if report.failed else ""
-        report.outcome, report.longrepr = "failed", f"{words}\n{ADVICE[test.level]}{before}"
+        words += [test.words(thing) for thing in new] + [ADVICE[test.level]]
+    if words:
+        before = f"\n\n{report.longreprtext}" if report.failed and report.longreprtext != refused else ""
+        report.outcome, report.longrepr = "failed", "\n".join(words) + before
         vars(report).pop("wasxfail", None)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    test = item.stash.get(test_key, None)
+    if test is not None:
+        settle(report, test, refusal(item.nodeid, item.get_closest_marker))
     return report

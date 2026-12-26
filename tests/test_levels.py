@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -74,22 +75,66 @@ def run(project, body, plugin=("-p", "no:xdist", "-p", "tests.levels"), path=ROO
     return outcomes, text
 
 
-@pytest.mark.integration("process")
-def test_a_wrong_word_of_integration_fails_the_test_and_says_the_words(tmp_path):
-    outcomes, text = run(tmp_path, """
-@pytest.mark.integration("disk")
-def test_wrong(): pass
-
-@pytest.mark.integration
-def test_none(): pass
-
-@pytest.mark.integration("git", "network")
-def test_two(): pass
-""")
-    assert outcomes == {"wrong": "FAILED", "none": "FAILED", "two": "FAILED"}, text
-    assert text.count("integration(<thing>) takes one of: git, process, network") >= 3, text
+def marked(**marks):
+    """The `marker` of a test with these marks: `name=args`."""
+    return {name: pytest.Mark(name, args, {}, _ispytest=True) for name, args in marks.items()}.get
 
 
+@pytest.mark.parametrize("args", [("disk",), (), ("git", "network")])
+def test_a_wrong_word_of_integration_is_refused_and_says_the_words(args):
+    for marks in ({"integration": args}, {"integration": args, "unit": ()}):
+        assert levels.refusal("a::b", marked(**marks)) == "a::b: integration(<thing>) takes one of: git, process, network"
+
+
+@pytest.mark.parametrize("marks", [{}, {"integration": ("git",)}, {"unit": ()}])
+def test_a_right_mark_or_none_is_not_refused(marks):
+    assert levels.refusal("a::b", marked(**marks)) is None
+
+
+def report(when, outcome="passed"):
+    return pytest.TestReport("a::b", ("a", 0, "b"), {}, outcome, None if outcome == "passed" else ("a", 0, outcome), when)
+
+
+@pytest.mark.parametrize("when, outcome", [("call", "passed"), ("call", "skipped"), ("setup", "skipped"), ("setup", "failed")])
+def test_a_refused_mark_fails_the_test_however_it_ended(when, outcome):
+    ended = report(when, outcome)
+    ended.wasxfail = "expected"
+    levels.settle(ended, levels.Test("a::b", "integration", None), "the words")
+    assert ended.failed and ended.longreprtext.startswith("the words") and not hasattr(ended, "wasxfail")
+
+
+@pytest.mark.parametrize("when, outcome", [("setup", "passed"), ("teardown", "passed")])
+def test_a_refused_mark_is_told_once_with_the_test(when, outcome):
+    ended = report(when, outcome)
+    levels.settle(ended, levels.Test("a::b", "integration", None), "the words")
+    assert ended.passed
+
+
+@pytest.mark.parametrize("when, outcome", [("call", "passed"), ("call", "skipped"), ("teardown", "passed")])
+def test_what_was_reached_fails_the_report_even_when_the_code_hid_it(when, outcome):
+    test, ended = levels.Test("a::b", "unit", set()), report(when, outcome)
+    test.reached.append("git")
+    ended.wasxfail = "expected"
+    levels.settle(ended, test, None)
+    assert ended.failed and "a::b: a unit test may not use: git" in ended.longreprtext and not hasattr(ended, "wasxfail")
+    again = report("teardown")
+    levels.settle(again, test, None)
+    assert again.passed
+
+
+def test_what_a_shared_fixture_needed_is_told_once_its_setup_is_over():
+    test, setup, inner = levels.Test("a::b", "integration", {"git", "sleep"}), levels.Setup(), levels.Setup()
+    setup.reached, inner.reached = ["git"], ["network"]
+    setup.shared.add(inner)
+    test.shared.add(setup)
+    before, after = report("setup"), report("call")
+    levels.settle(before, test, None)
+    levels.settle(after, test, None)
+    assert before.passed and after.failed
+    assert "may not use: network" in after.longreprtext and "may not use: git" not in after.longreprtext
+
+
+# the seam with pytest: which ways to a fixture it has, only a run of it shows
 @pytest.mark.integration("process")
 def test_what_a_fixture_needed_counts_however_it_is_used(tmp_path):
     outcomes, text = run(tmp_path, """
@@ -135,46 +180,52 @@ def test_second_of_broken(broken): pass
         assert f"test_{name}: a unit test may not use: git" in text, (name, text)
 
 
-@pytest.mark.integration("process")
-def test_a_function_fixture_and_a_thread_count_as_the_test(tmp_path):
-    outcomes, text = run(tmp_path, """
+GIT_STARTS = ("subprocess.Popen", ("git", [], None, None))
+
+
 @pytest.fixture
-def runs_git_after():
-    yield
-    subprocess.run(GIT)
+def as_scope(monkeypatch):
+    """The running thread belongs to the given scope until the test ends."""
+    return lambda scope: monkeypatch.setattr(levels.local, "scope", scope, raising=False)
 
-def test_taken_down(runs_git_after): pass
 
-def test_in_a_thread():
+def test_a_reach_of_a_test_is_refused_at_once_while_it_runs_and_fails_nobody_after(as_scope):
+    test = levels.Test("a::b", "unit", set())
+    as_scope(test)
+    with pytest.raises(levels.LevelError, match="a::b: a unit test may not use: git"):
+        levels.watch(*GIT_STARTS)
+    test.live = False
+    levels.watch(*GIT_STARTS)
+    assert test.reached == ["git"]
+
+
+def test_what_a_shared_setup_reaches_is_noted_and_the_taking_down_is_nobodys(as_scope):
+    setup = levels.Setup()
+    as_scope(setup)
+    levels.watch(*GIT_STARTS)
+    as_scope(levels.NOBODY)
+    levels.watch(*GIT_STARTS)
+    assert setup.reached == ["git"]
+
+
+def test_a_thread_of_a_thread_belongs_to_the_test(as_scope):
+    test, seen = levels.Test("a::b", "unit", set()), []
+    as_scope(test)
+
     def work():
-        inner = threading.Thread(target=subprocess.run, args=(GIT,))
+        inner = threading.Thread(target=lambda: seen.append(levels.local.scope))
         inner.start()
         inner.join()
     thread = threading.Thread(target=work)
     thread.start()
     thread.join()
+    assert seen == [test]
 
-@pytest.mark.xfail
-def test_expected_to_fail():
-    subprocess.run(GIT)
 
-def test_skips_after():
-    try:
-        subprocess.run(GIT)
-    except BaseException:
-        pytest.skip("hidden")
-
-@pytest.fixture(scope="module")
-def thread_of_the_file():
-    thread = threading.Thread(target=subprocess.run, args=(GIT,))
-    thread.start()
-    thread.join()
-
-def test_shared_thread(thread_of_the_file): pass
-""")
-    assert {name: outcomes[name] for name in ("taken_down", "in_a_thread", "expected_to_fail", "skips_after")} == {
-        "taken_down": "ERROR", "in_a_thread": "FAILED", "expected_to_fail": "FAILED", "skips_after": "FAILED"}, text
-    assert outcomes["shared_thread"] == "PASSED", text
+def test_a_thread_of_a_shared_setup_is_nobodys(as_scope):
+    as_scope(levels.Setup())
+    body = levels.handed_on(lambda: levels.local.scope)
+    assert body() is levels.NOBODY
 
 
 @pytest.mark.integration("process")
