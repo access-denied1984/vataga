@@ -4,7 +4,7 @@ side (`browser_navigate` over stdio) and the snapshot file see the mask, never t
 Skipped, naming the prerequisite, without `npx`, or when the shipped `check` says the server is not in the npx cache
 (`vataga engine tools install` fills it) or its Chromium is missing.
 
-Run: `python -m pytest -q tests/live/test_browser_secrets.py`
+Run: `python -m pytest -q tests/engine/test_browser_secrets.py`
 """
 import json
 import queue
@@ -75,6 +75,7 @@ class Rpc:
         self.proc.wait()
 
 
+@pytest.mark.integration("process")
 def test_browser_secret_masked(tmp_path):
     missing = prerequisite(tmp_path)
     if missing:

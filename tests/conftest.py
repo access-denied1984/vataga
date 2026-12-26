@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 FAKES = Path(__file__).resolve().parent / "fakes"
 PRIVATE_NAME_CHECK = "test_deny_terms.py"
 ROLE_SKILLS = ("test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review")
+pytest_plugins = ["tests.levels"]      # every test under tests/ has a level and is held to it
 
 
 def pytest_configure(config):

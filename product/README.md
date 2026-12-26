@@ -33,6 +33,22 @@ other tests: its steps change what is outside of the engine, let time pass and l
 
 The other examples of `product/` keep their step code in `tests/product/steps/`, which a task may change.
 
+## Levels of the tests
+
+Each test has one level (`architecture/test-levels.feature`, words in the glossary). `tests/contract/` and `tests/live/` are levels by
+their folder; the examples of `product/` outside of the contract and `tests/bugs/` count as integration. Any other test is a unit test
+unless it is marked:
+
+    @pytest.mark.integration("git")      # the one real thing it needs: git, process or network; a process may use the other two
+    @pytest.mark.unit                    # a test of the list below that was rewritten
+
+A unit test may write in a folder of its own, a store it opens there included. A fixture that several tests share counts for each
+test that uses it. The level `live` is not the tag `@live`: the tag marks an example of a feature that needs a real outside system.
+
+`architecture/not-unit-yet.txt` names the tests that reached outside before there were levels. They are held to nothing and run with the
+integration tests. A task that rewrites one marks it, and does not touch the list: nothing is added to it, and a name whose test is
+gone or marked says nothing. The list goes when all of its tests are marked or gone.
+
 ## Designs
 
 A change is designed as a pull request into this folder: its rules

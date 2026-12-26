@@ -2,7 +2,7 @@
 `web.origin`) does preflighted `fetch` calls (session from test-signed initData, a read, a write) and an `EventSource`
 reconnect against the public listener, and posts the results to the port it came from. Skipped without a system Chromium.
 
-Run: `python3 -m pytest -q tests/live/test_cross_origin_browser.py` (stdlib and a system `chromium` or `google-chrome`).
+Run: `python3 -m pytest -q tests/engine/test_cross_origin_browser.py` (stdlib and a system `chromium` or `google-chrome`).
 """
 from vataga import shipped
 import json
@@ -23,7 +23,7 @@ from tests.engine.test_telegram_auth import sign
 from tests.ports import free_port
 
 BROWSER = next((found for name in ("chromium", "google-chrome", "chromium-browser") if (found := shutil.which(name))), None)
-pytestmark = pytest.mark.skipif(BROWSER is None, reason="no chromium or google-chrome on PATH")
+pytestmark = [pytest.mark.integration("process"), pytest.mark.skipif(BROWSER is None, reason="no chromium or google-chrome on PATH")]
 
 PAGE = """<!doctype html><meta charset=utf-8><body><script>
 const API = "http://127.0.0.1:%(port)s", INIT = %(init)s, out = {};

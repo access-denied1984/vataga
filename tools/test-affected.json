@@ -271,10 +271,10 @@
     },
     "contract": {
       "concurrency": "independent: temporary folders and repositories, fake commands",
-      "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "tests/contract", "tests/bugs"],
+      "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-p", "tests.levels", "-q", "-n", "6", "--dist", "loadfile", "tests/contract", "tests/bugs"],
       "partial": {
         "files": ["tests/contract/test_*.py", "tests/bugs/test_*.py"],
-        "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-q", "-n", "6", "--dist", "loadfile", "{files}"]
+        "cmd": ["python3", "-m", "pytest", "-c", "tests/contract/pytest.ini", "--rootdir=.", "--confcutdir=tests/contract", "-p", "tests.levels", "-q", "-n", "6", "--dist", "loadfile", "{files}"]
       },
       "comment_only": {"readers": {"tests/contract/test_steps.py": ["tests/contract/steps.py"]}},
       "coverage": {"collector": "python", "whole": ["tools/coverage/*"]}
@@ -342,6 +342,8 @@
     {"glob": "pyproject.toml", "suites": ["engine", "client", "core", "plugins", "product", "contract"]},
     {"glob": ".python-version", "suites": ["core"], "files": ["tests/test_ci_python.py"]},
     {"glob": "tests/conftest.py", "suites": ["engine", "client", "core", "product"]},
+    {"glob": "tests/levels.py", "suites": ["engine", "client", "core", "product"]},
+    {"glob": "product/architecture/not-unit-yet.txt", "suites": ["engine", "client", "core", "product"]},
     {"glob": "tests/collector.py", "suites": ["engine"]},
     {"glob": "tests/ports.py", "suites": ["engine", "core", "product"]},
     {"glob": "tests/timeout_stacks.py", "suites": ["engine", "client", "core", "product"]},
