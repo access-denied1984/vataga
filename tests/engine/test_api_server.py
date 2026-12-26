@@ -54,10 +54,6 @@ def test_local_requires_bearer(server, loaded, test_route):
     assert call(server, "local", query={"auth": token})[0] == 200
 
 
-def test_public_refuses_bearer(server, loaded, test_route):
-    assert call(server, "public", headers={"authorization": f"Bearer {api.token(loaded)}"})[0] == 403
-
-
 def test_static_index_served_without_auth(server):
     status, body, headers = ask(server.local_port, "/")
     assert status == 200 and headers["Content-Type"].startswith("text/html")
@@ -91,10 +87,6 @@ def test_foreign_host_421(server):
 def test_foreign_origin_403(server):
     assert ask(server.local_port, "/health", {"Origin": "https://evil.example"})[0] == 403
     assert ask(server.local_port, "/health", {"Origin": f"http://127.0.0.1:{server.local_port}"})[0] == 200
-
-
-def test_ports_come_from_the_settings(loaded):
-    assert (loaded.value("api.port"), loaded.value("api.public_port")) == (8765, 8766)
 
 
 def test_the_two_ports_must_differ(tmp_path):

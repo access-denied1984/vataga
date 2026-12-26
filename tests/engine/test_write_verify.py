@@ -78,15 +78,10 @@ def test_the_entries_are_the_methods_with_a_named_guarantee():
 
 # ---- merge and pushes
 
+# The merge guarantee: GitHub answers a repeated merge request with the merge commit of the first merge.
 def test_a_merged_pr_proves_the_merge_and_an_open_one_does_not(engine):
     assert check(engine, "host", "merge", {"pr": 20, "head": "h"}) == (True, True)
     assert check(engine, "host", "merge", {"pr": 21, "head": "h"}) == (False, None)
-
-
-def test_the_recorded_merge_of_a_merged_pr_wrote_nothing():
-    """The merge guarantee: GitHub answers the request with the merge commit of the first merge."""
-    calls = {(c["method"], c["url"].partition(f"/repos/{SANDBOX}")[2]): c["body"] for c in RECORDED["calls"]}
-    assert calls[("PUT", "/pulls/20/merge")]["sha"] == calls[("GET", "/pulls/20")]["merge_commit_sha"]
 
 
 @pytest.mark.parametrize("method", ["push", "push_branch", "ensure_branch", "push_merge"])

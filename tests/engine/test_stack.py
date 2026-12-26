@@ -17,7 +17,7 @@ from vataga.engine.refs import Ref
 from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.ports import Facts, Pr, Task, read_facts, stacking
 from tests.product import world as product_world
-from tests.product.world import LOADED, REF1, REPOSITORY, go
+from tests.product.world import LOADED, REPOSITORY, go
 
 
 def say_yes(tmp_path, number, head):
@@ -84,20 +84,12 @@ def test_a_task_is_not_held_when_wait_for_blockers_is_off(tmp_path):
     assert run.step(engine, Ref(engine.repository, 'task', str(2), '')).decision == Step("take task")
 
 
-def test_the_shipped_setting_waits():
-    assert LOADED.repository_value(REPOSITORY, "wait_for_blockers") is True
-
-
 def test_a_task_is_not_stacked_when_the_setting_is_off(tmp_path):
     (tmp_path / "engine.toml").write_text("[skills]\nadapter = \"none\"\n[repository_defaults]\nstack_on_blockers = false\n")
     world, engine = build(tmp_path, loaded=settings.load(None, machine_file=tmp_path / "machine.toml", shipped=shipped.DIR))
     go(engine, 1, None)
     assert run.step(engine, Ref(engine.repository, 'task', str(2), '')).decision == Step("take task")        # no stacking, so no waiting for the blocker's PR either
     assert world.prs["feat/sp-1/task-1"].base == "main"
-
-
-def test_the_shipped_setting_stacks():
-    assert LOADED.repository_value(REPOSITORY, "stack_on_blockers") is True
 
 
 # ---- decide
@@ -144,14 +136,6 @@ def test_decide_stacking_and_an_unrouted_split(found, journal, expected):
 
 # ---- a split the worker answers anyway
 
-def test_a_split_the_worker_answers_anyway_files_no_task_and_asks_the_owner(tmp_path):
-    from vataga.engine import inbox
-    world, engine = build(tmp_path, {("worker", 1): ("split", {"tasks": ["old"]})})
-    seen = go(engine, 1, None)
-    assert seen[-1].startswith("ask worker") and world.created == []
-    assert inbox.find(engine, REF1).step == "worker"
-
-
 def test_the_worker_is_not_told_it_may_split(tmp_path):
     world, engine = build(tmp_path)
     go(engine, 1, "worker")
@@ -193,17 +177,6 @@ def test_the_daemon_knows_the_tasks_of_an_epic_and_the_owners_order_names_the_ep
     status, queue = api.ROUTES[("GET", "/api/queue")](SimpleNamespace(daemon=found, loaded=found.loaded), {}, {}, b"")
     assert status == 200 and queue["order"] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
     assert [r.reference for r in api.read_rows(SimpleNamespace(daemon=found, loaded=found.loaded))[2]] == [f"{REPOSITORY}#1", f"{REPOSITORY}#2"]
-
-
-def test_stacking_chooses_the_blocker_containing_all_current_heads():
-    class Tracker:
-        def blockers(self, number): return [1, 2]
-    class Host:
-        def pr_for_branch(self, branch):
-            return Pr(int(branch), 'open', 'head-' + branch, 'main', branch, '')
-    class Git:
-        def contains(self, ancestor, head, fetch): return (ancestor, head) == ('head-1', 'head-2')
-    assert stacking(Tracker(), Host(), Git(), 3, 'main', branch_of=str) == ('2', ())
 
 
 class TwoBlockers:

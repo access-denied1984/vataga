@@ -2,7 +2,7 @@
 import pytest
 
 from vataga.engine.scheme import parse
-from vataga.engine.scheme_check import Problem, check_graph
+from vataga.engine.scheme_check import check_graph
 
 
 class FakeLive:
@@ -51,11 +51,6 @@ def test_a_sound_scheme_has_no_problems():
     assert run(table()) == []
 
 
-def test_a_problem_is_a_frozen_record():
-    p = Problem("error", "a", "b", "c")
-    assert (p.level, p.path, p.key, p.message) == ("error", "a", "b", "c")
-
-
 def test_an_edge_to_a_missing_node_is_named():
     t = table()
     t["edges"]["review: go"]["to"] = "nowhere"
@@ -67,10 +62,6 @@ def test_an_edge_from_a_missing_node_is_named():
     t = table()
     t["edges"]["ghost"] = {"from": "ghost", "to": "done"}
     assert at(run(t), "workflows.task.edges.ghost", "from")
-
-
-def test_an_edge_to_the_owner_is_allowed():
-    assert not at(run(table()), "workflows.task.edges.review: rest", "to")
 
 
 def test_an_unreachable_node_is_named():

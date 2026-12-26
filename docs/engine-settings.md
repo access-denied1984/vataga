@@ -542,6 +542,26 @@ merge conflict are counted by neither limit. The core counts them with the funct
 When the owner of a left process cannot be told, or a process outlives SIGKILL, nothing is started beside it: the step
 records `error`, which counts as a failure of the step.
 
+## A wait that says why
+
+A `wait` node with `why` (a text), `why_from` (a fact of a text or a list of texts) or both tells why it holds:
+
+```toml
+[workflows.task.nodes.gate]
+kind = "wait"
+until = "'go' in labels"
+why = "not marked to go"
+why_from = "labels"
+notice = true            # also a notice in the inbox
+next = "stopped"
+```
+
+The journal gets one waiting entry with the text and the reasons, once per change of them, also as the first entry of a task
+never started, and the row of the queue shows them: `waits: gate: not marked to go: red`. With `notice = true` the engine also
+opens one notice in journal 0 of the repository (token `wait:<name of the reference>`, option `seen`). Other reasons close it and
+open another; `seen` puts it away until the reasons change; it closes when the task no longer waits at such a node, is closed
+or stopped.
+
 ## A step that keeps failing
 
 The scheme of the workflow says what a failure does. Each shipped workflow has the interrupt `step fails`, of the phase `first`
@@ -755,7 +775,8 @@ A `push` and a `post review` wait only in a workflow that has their ask. `merge_
 
 ## `task_filing.parser`: what reads a task
 
-`repositories.<r>.task_filing.parser` (also `repository_defaults.task_filing.parser`, shipped `"steps"`) names the task parser of a repository.
+`repositories.<r>.task_filing.parser` (also `repository_defaults.task_filing.parser`, shipped `""`) names the task parser of a repository.
+A repository whose tasks carry a plan names `steps`.
 Everything that reads a plan asks it: the facts, the step a run is given, `step tests`, the body without its plan and the sizes the hub counts
 with. Why a plan cannot be read is said by the parser.
 
@@ -783,6 +804,93 @@ under it.
 
 Install the package on every machine that loads these settings (the hub and each machine of the fleet), into the Python vataga runs on:
 a machine without it refuses the settings.
+
+## `task_filing.contract`: what a task has to hold
+
+`repositories.<r>.task_filing.contract.<rule>` (also `repository_defaults.task_filing.contract.<rule>`) is one rule; shipped, there is none.
+
+```toml
+[repository_defaults.task_filing.contract."a plan"]
+holds = "steps > 0"
+says = "the task has no plan"
+
+[repository_defaults.task_filing.contract."a small plan"]
+holds = "steps <= 4"
+says = "the plan has {steps} steps, and a task has at most 4"
+```
+
+- `holds`: a condition a task has to meet, in the language of the schemes' conditions, without its functions.
+- `says`: what is missing when `holds` is false; `{name}` stands for the value of `name`.
+- `disabled = true`: the rule of a lower layer is not asked. A repository asks the rules of `repository_defaults` and then its own; a key it
+  sets for a rule of the defaults wins.
+
+Both read the fields of the repository's parser (`task_filing.parser`) and `labels` (the task's labels, a `list<string>`). The settings are
+refused when the repository names no parser, when `holds` or `says` reads any other name, when a rule lacks one of the two, or when `holds` is
+no condition or `says` no template.
+
+The shipped workflows `task` and `task local` begin with the wait `filing contract` (`until = "filing_kept"`, interruptible,
+`notice = true`): a task that breaks a rule is not started, takes no slot, branch or status, and starts by itself once it is mended.
+The facts are `filing_kept` and `filing_problems` (the `says` of each broken rule, in the order of the settings). `notice = false`
+on that node tells it in the queue alone.
+
+The reasons can also be written on the task, for whoever filed it. The action `comment` writes one comment on the task of the reference:
+`args.text`, then a line for each string of the fact `args.why_from` names (a fact that is a list of strings; any other name is refused with
+the settings). Either of the two may be left out; with no reason and no `text` nothing is written and the step passes. It is a write like any other: it goes through the forbidden-words guard, and a recovered step
+does not make it twice. To write the reasons of a broken contract on the task and not into the inbox:
+
+```toml
+[workflows.task]
+start = "filing"
+[workflows.task.nodes.filing]
+kind = "xor"
+next = "filing contract"
+[workflows.task.edges."filing: broken"]
+from = "filing"
+to = "tell the author"
+when = "!filing_kept"
+[workflows.task.nodes."tell the author"]
+kind = "action"
+do = "comment"
+args = { text = "This task is not started yet:", why_from = "filing_problems" }
+passes = ["ok"]
+next = "filing contract"
+[workflows.task.nodes."filing contract"]
+notice = false
+```
+
+Or the owner can be asked. An `ask` node with `why_from` (a fact of a text or a list of texts; any other name is refused with the settings)
+shows each reason on a line of its own under its `text`. To ask the owner whether a task with a broken contract is started anyway or stopped:
+
+```toml
+[repository_defaults.questions.authorities]
+"a broken contract" = "approval"
+[workflows.task.nodes."filing contract"]
+disabled = true
+[workflows.task]
+start = "filing"
+[workflows.task.nodes.filing]
+kind = "xor"
+next = "taking"
+[workflows.task.edges."filing: broken"]
+from = "filing"
+to = "a broken contract"
+when = "!filing_kept"
+[workflows.task.nodes."a broken contract"]
+kind = "ask"
+text = "The task breaks the filing contract."
+why_from = "filing_problems"
+options = ["start anyway", "stop"]
+[workflows.task.edges."a broken contract: start anyway"]
+from = "a broken contract"
+to = "taking"
+when = "result == 'start anyway'"
+order = 1
+[workflows.task.edges."a broken contract: stop"]
+from = "a broken contract"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+```
 
 ## `cards`: how the cards a role proposes are filed
 

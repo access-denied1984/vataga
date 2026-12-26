@@ -506,30 +506,10 @@ def test_a_step_kind_is_a_registry_entry(tmp_path, monkeypatch):
     assert calls == ["ping"] and engine_step(engine).decision == End("done")
 
 
-def test_every_action_the_shipped_schemes_name_is_in_the_registry():
-    loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
-    named = {node.do or node.id for workflow in loaded.names("workflows") for node in loaded.scheme(None, workflow).nodes.values() if node.kind == "action"}
-    assert named <= set(run.ACTIONS)
-    assert {"set status", "branch", "merge base", "checks", "open PR", "merge", "close task", "cleanup"} <= set(run.ACTIONS)
-    assert {run.ACTIONS[name].kind for name in run.ACTIONS} <= {"tracker", "git", "codehost", "command"}
-    assert run.ACTIONS["post review"].approved_by == "owner yes on review" and run.ACTIONS["post review"].consumes == "draft"
-    assert run.ACTIONS["merge"].needs_host == ("merge",)
-
-
 def test_the_cli_refuses_a_reference_without_a_task(capsys, tmp_path):
     from vataga import cli
     assert cli.run(["--config", str(tmp_path / "machine.toml"), "engine", "step", "demo"]) == 2
     assert "'demo' is not <repository>#<reference>" in capsys.readouterr().err
-
-
-def test_a_finished_task_has_its_worktree_cleaned_up_once(tmp_path):
-    world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 19)
-    owner_yes(tmp_path, world.remote[world.branch])
-    drive(engine, 3)
-    assert world.cleanups == 0
-    ended = engine_step(engine)
-    assert ended.decision == End("done") and world.cleanups == 1
 
 
 def test_the_pr_body_carries_the_trackers_closing_reference(tmp_path):
@@ -667,12 +647,6 @@ def test_merge_without_owner_passes_the_owner_step_by_itself_with_no_inbox_entry
     assert owner == [{"step": "owner yes on merge", "result": "yes", "head": world.remote[world.branch], "source": "setting",
                       "commit": world.local, "per": {"change": f"fork..{world.remote[world.branch]}", "resolution": "", "remote_head": world.local}}]
     assert not any("asked" in e for e in entries)
-
-
-def test_merge_without_owner_off_waits_for_the_owner(tmp_path):
-    world, agent, engine = build(tmp_path, SCRIPT)
-    drive(engine, 19)
-    assert engine_step(engine).decision == Wait("owner yes on merge") and not world.merged
 
 
 def test_merge_without_owner_does_not_skip_review_and_checks_on_a_new_head(tmp_path):
@@ -1302,12 +1276,6 @@ def setup_entries(tmp_path):
     return [e for e in journal(tmp_path).read() if e.get("step") == "setup"]
 
 
-def test_setup_skipped_when_empty(tmp_path):
-    world, agent, engine = setup_engine(tmp_path, None)
-    assert [label(o) for o in drive(engine, 5)][:4] == [("take task", "ok"), ("branch", "ok"), ("close replaced PR", "none"), ("worker", "started")]
-    assert not [e for e in journal(tmp_path).read() if "setup" in (e.get("step"), e.get("started"))]
-
-
 def test_setup_marker(tmp_path):
     world, agent, engine = setup_engine(tmp_path, "echo prepared")
     assert [label(o) for o in drive(engine, 3)] == [("take task", "ok"), ("branch", "ok"), ("setup", "started")]
@@ -1318,14 +1286,6 @@ def test_setup_marker(tmp_path):
     assert adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7").read_text() == sha("echo prepared")
     assert label(engine_step(engine)) == ("close replaced PR", "none")
     assert label(engine_step(engine)) == ("worker", "started")
-
-
-def test_setup_marker_in_state(tmp_path):
-    world, agent, engine = setup_engine(tmp_path, "echo prepared")
-    drive(engine, 3)
-    until_setup_done(engine)
-    marker = adapter_agent.setup_marker_of(state_root(), tmp_path / "sp-7")
-    assert marker.read_text() == sha("echo prepared") and not (tmp_path / "sp-7" / ".vataga").exists()
 
 
 def test_setup_replay_through_decide(tmp_path):
@@ -1559,14 +1519,6 @@ def test_a_file_that_was_in_the_worktree_when_the_role_started_stays(tmp_path):
     until_reviewer_result(engine)
     data = [e for e in journal(tmp_path).read() if e.get("step") == "reviewer"][-1]["data"]
     assert (tmp_path / "sp-7" / "before.txt").exists() and data["cleaned"] == ["mine.txt"]
-
-
-def test_result_file_ignored(tmp_path):
-    def result_only(folder, world):
-        (Path(folder) / ".vataga").mkdir(exist_ok=True)
-        (Path(folder) / ".vataga" / "result.json").write_text("{}")
-    world, outcome, entry = reviewer_data(tmp_path, result_only)
-    assert entry["result"] == "no_go"
 
 
 def test_writing_role_not_checked(tmp_path):

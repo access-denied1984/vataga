@@ -1194,6 +1194,13 @@ def at_text(entries):
 UNREADABLE_STEP = "waits: its journal cannot be read"
 
 
+def waits_text(entries, node, token=""):
+    """`waits: <node>` of the row, with why it holds when the wait says so."""
+    found = run.reason_waits(entries).get(token)
+    reason = found[1]["reason"] if found and found[1]["waiting"] == node else ""
+    return f"waits: {node}: {reason}" if reason else f"waits: {node}"
+
+
 def step_of(engine, ref, entries, facts=None, journal=None):
     """What the task's workflow is at, from the facts and the journal (the same replay a step does)."""
     if not entries:
@@ -1205,14 +1212,16 @@ def step_of(engine, ref, entries, facts=None, journal=None):
     if isinstance(flow, run.Outcome):
         return f"waits: {flow.decision.step}"
     if facts is None and isinstance(flow, run.SchemeFlow) and (node := run.held_node(engine, entries, flow)) is not None:
-        return f"waits: {node.id}"      # a caller without facts: a held task's may be the ones that cannot be read
+        return waits_text(entries, node.id)      # a caller without facts: a held task's may be the ones that cannot be read
     facts = facts or run.read(engine, ref, entries)
     decision = flow.decisions(facts, entries)[0]
     if isinstance(decision, Step):
         return decision.name
     if isinstance(decision, End):
         return f"ended: {decision.reason}"
-    return ("asks: " if isinstance(decision, Ask) else "waits: ") + decision.step
+    if isinstance(decision, Ask):
+        return f"asks: {decision.step}"
+    return waits_text(entries, decision.step, decision.token)
 
 
 def tree_node(ref, stored):

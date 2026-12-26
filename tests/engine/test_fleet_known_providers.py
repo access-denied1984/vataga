@@ -179,11 +179,3 @@ def test_poll_writes_providers_before_loading_repository_settings(tmp_path):
     answer = channel.answer(state, loaded, row, {}, datetime.now(timezone.utc), None)
     assert answer["providers"]["laptop"] == MAP["laptop"]
     assert "laptop:qwen" in answer["keys"]["owner/app"]
-
-
-def test_status_closed_not_on_this_machine(tmp_path):
-    test_status_closes_a_provider_not_on_this_machine(tmp_path)
-
-
-def test_no_runner_reports_not_usable(tmp_path):
-    test_unreported_kind_is_not_usable(tmp_path)

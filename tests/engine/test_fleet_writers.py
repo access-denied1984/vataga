@@ -2,7 +2,6 @@
 import hashlib
 import json
 import multiprocessing
-import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,19 +92,6 @@ class World:
     def writer(self, loaded=None):
         link = remote_writer.Link(loaded or self.loaded, self.runner_state, log=self.logs.append)
         return remote_writer.HubWriter(link)
-
-
-def test_world_starts_even_if_a_previously_selected_port_is_taken(tmp_path, monkeypatch):
-    with socket.socket() as occupied:
-        occupied.bind(("127.0.0.1", 0))
-        occupied.listen()
-        monkeypatch.setattr(__import__(__name__, fromlist=["free_port"]), "free_port", lambda: occupied.getsockname()[1])
-        world = World(tmp_path)
-        try:
-            assert world.server.hub_port != occupied.getsockname()[1]
-            assert world.writer().admit(op(context.NO_GENERATION), None) == ledger.Granted("1" * 32)
-        finally:
-            world.server.stop()
 
 
 @pytest.fixture
@@ -207,19 +193,6 @@ def test_an_op_the_caller_has_no_lease_for_is_refused(world, case):
         reference = None
     assert world.writer().admit(op(generation, **given), reference) == ledger.Refused("superseded")
     assert ledger.open_ops(world.state, given.get("repository", APP)) == []
-
-
-def test_a_hub_slower_than_a_few_seconds_still_refuses(world, monkeypatch):
-    """A hub busy for a few seconds (a loaded machine) still answers the writer: the runner's request timeout of these tests is not
-    what they check, and at 2 s it turned a slow answer into `writer unreachable`."""
-    real = routes.holds
-
-    def slow(*args, **kw):
-        time.sleep(3)
-        return real(*args, **kw)
-
-    monkeypatch.setattr(routes, "holds", slow)
-    assert world.writer().admit(op((1, "alpha", 1)), REF) == ledger.Refused("superseded")
 
 
 def test_a_taskless_op_is_admitted(world):

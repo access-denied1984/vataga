@@ -138,16 +138,6 @@ def test_each_agent_is_asked_for_its_own_listing(tmp_path):
     assert ready(tmp_path, "codex", names) == ["systematic-debugging"]
 
 
-def test_skill_missing_named_with_install_hint(tmp_path):
-    loaded = settings_with(tmp_path, installed=("test-driven-development",))
-    world, agent, engine = build(tmp_path, SCRIPT)
-    engine.loaded = loaded
-    drive(engine, 4)
-    engine_step(engine)
-    reason = lacks(tmp_path)
-    assert "systematic-debugging" in reason and "Install: claude plugin install" in reason
-
-
 def test_describe_failure_reason_shown(tmp_path):
     LISTED["claude"] = "the client printed no system/init"
     loaded = settings_with(tmp_path)

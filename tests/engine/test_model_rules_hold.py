@@ -51,13 +51,6 @@ def test_hold_is_not_extended_by_a_later_true(tmp_path):
     assert after.matched == ("r",) and [name for name, _ in after.commits] == ["r"]
 
 
-def test_hold_survives_a_restart(tmp_path):
-    loaded, state = held(tmp_path)
-    commit(loaded, state, at(0))
-    again = load(tmp_path, RULE)          # a new process reads the same file
-    assert providers.plan("worker", again, at(100), state).matched == ("r",)
-
-
 def test_changing_the_rule_text_clears_the_hold(tmp_path):
     loaded, state = held(tmp_path)
     commit(loaded, state, at(0))

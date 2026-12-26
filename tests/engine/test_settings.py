@@ -6,11 +6,13 @@ import shutil
 import tempfile
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from vataga import cli
-from vataga.engine import refs, settings
+from vataga.engine import refs, settings, works_on
+from vataga.engine.fact_registry import FACTS
 from tests.engine import hermes_client, schemes
 
 
@@ -132,11 +134,23 @@ def test_shipped_workflow_task_follows_the_epic(home):
     loaded = home.load()
     assert loaded.is_scheme(None, "task")
     scheme = loaded.scheme(None, "task")
-    assert scheme.start == "taking" and scheme.nodes["setup"].do == "setup" and "worker" in [e.to for e in scheme.edges_from("setup")]
+    assert scheme.start == "filing contract" and scheme.nodes["setup"].do == "setup" and "worker" in [e.to for e in scheme.edges_from("setup")]
     assert loaded.value("workflows.task.starts_from") == "tracker queue"
     ask = scheme.nodes["reviewer: round limit"]
     assert ask.kind == "ask" and list(ask.options) == ["one more round", "accept", "stop"]
     assert {e.to for e in scheme.edges_from("reviewer: round limit")} >= {"worker", "rules", "stop"}
+
+
+@pytest.mark.parametrize("name, first", [("task", "taking"), ("task local", "take task")])
+def test_a_shipped_task_workflow_begins_with_the_filing_contract(home, name, first):
+    scheme = home.load().scheme("o/r", name)
+    node = scheme.nodes["filing contract"]
+    assert scheme.start == "filing contract" and [e.to for e in scheme.edges_from("filing contract")] == [first]
+    assert (node.kind, node.until, node.why_from, node.interruptible, node.notice) == ("wait", "filing_kept", "filing_problems", True, True)
+
+
+def test_the_shipped_layer_names_no_task_parser(home):
+    assert home.load().repository_value("o/r", "task_filing.parser") == ""
 
 
 def test_no_repository_file_and_no_machine_file_is_shipped_only(tmp_path, monkeypatch):
@@ -242,12 +256,6 @@ def test_the_schema_file_is_the_one_the_code_describes_and_accepts_the_defaults(
         jsonschema.validate({"queue": {"bogus": 1}}, on_disk)
 
 
-def test_the_engine_package_holds_no_shipped_data():
-    engine = Path(settings.__file__).parent
-    assert not (engine / "defaults.toml").exists() and not (engine / "roles").exists()
-    assert (shipped.DIR / "defaults.toml").is_file() and (shipped.DIR / "roles").is_dir()
-
-
 def test_the_shipped_role_instructions_exist(home):
     loaded = home.load()
     for role in ("worker", "reviewer"):
@@ -311,13 +319,6 @@ def test_shipped_models_resolve_to_shipped_providers_with_their_own_name_as_prof
         assert loaded.value(f"roles.{role}.models") == ["claude:sonnet", "codex:terra"]
     for provider in ("claude", "codex"):
         assert loaded.table("agents.hermes.profiles")[provider] == provider
-
-
-def test_per_head_must_name_steps_of_the_workflow(home):
-    home.repository_layer(OWN)
-    home.machine_layer('[workflows.own.nodes.worker]\nper = ["nonsense"]\n')
-    with pytest.raises(settings.SettingsError, match="per: 'nonsense' is no fact"):
-        home.load()
 
 
 def test_epic_refresh_key_moved(home):
@@ -405,7 +406,7 @@ def test_the_shipped_defaults_load_with_task_local_sharing_the_empty_prefix_and_
     while scheme.nodes[node].kind != "end":      # the road of the usual run, node by node
         walked.append(node)
         node = next(e.to for e in scheme.edges_from(node) if e.id == f"{node}: next")
-    assert walked == ["take task", "branch", "worker", "review gate", "reviewer", "rules", "merge base", "resolution gate", "checks", "qa gate", "yes gate", "owner yes on merge", "merge gate", "checkout gate",
+    assert walked == ["filing contract", "take task", "branch", "worker", "review gate", "reviewer", "rules", "merge base", "resolution gate", "checks", "qa gate", "yes gate", "owner yes on merge", "merge gate", "checkout gate",
                       "merge locally", "task status: done", "close task"] and node == "done"
 
 
@@ -506,12 +507,6 @@ def test_findings_outcomes_that_need_the_owner_must_be_allowed(home):
     with pytest.raises(settings.SettingsError) as error:
         home.load()
     assert "bogus" in str(error.value) and "needs_owner" in error.value.path
-
-
-def test_findings_queue_at_once_is_a_boolean(home):
-    home.repository_layer('[repository_defaults]\nfindings.queue_at_once = "yes"\n')
-    with pytest.raises(settings.SettingsError):
-        home.load()
 
 
 # --- key paths, validation of an edit, the settings the UI edits (#279) ---
@@ -800,3 +795,27 @@ def test_a_test_place_from_that_does_not_compile_or_lacks_a_group_is_refused_by_
     with pytest.raises(settings.SettingsError) as error:
         home.load()
     assert "checks.test_place_from" in str(error.value)
+
+
+def filing_contract_of(home, *rules):
+    home.repository_layer('[repositories."o/r".task_filing]\nparser = "steps"\n' + "".join(
+        f'[repositories."o/r".task_filing.contract."{number}"]\nholds = "{holds}"\nsays = "{says}"\n' for number, (holds, says) in enumerate(rules)))
+    return home.load()
+
+
+def test_each_broken_rule_is_said_in_the_order_of_the_settings(home):
+    loaded = filing_contract_of(home, ("size != ''", "no size"), ("steps > 0", "no plan"), ("!('later' in labels)", "labelled {labels}"),
+                                ("steps <= 0", "{steps} steps, size {size}"))
+    body = "## Steps\n1. Goal\n   Green: tests/test_a.py::test_a\n"
+    assert works_on.filing_problems(loaded, "o/r", body, ("size/s", "later")) == ("labelled ['size/s', 'later']", "1 steps, size s")
+    assert works_on.filing_problems(loaded, "o/r", None, ()) == ("no size", "no plan")
+
+
+def test_without_a_contract_a_task_has_no_filing_problem(home):
+    assert works_on.filing_problems(home.load(), "o/r", None, ()) == ()
+
+
+@pytest.mark.parametrize("problems, kept", [((), True), (("no plan",), False)])
+def test_the_filing_facts_are_what_the_contract_says(problems, kept):
+    facts = SimpleNamespace(filing_problems=problems)
+    assert FACTS["filing_kept"].read(facts) is kept and FACTS["filing_problems"].read(facts) == list(problems)

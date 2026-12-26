@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from vataga.engine import journal_facts  # noqa: F401  (registers the facts)
 from vataga.engine.decisions import Ask, End, Step, Wait
-from vataga.engine.interpret import Env, Live, active_tokens, current_round, decide, replay
+from vataga.engine.interpret import Env, current_round, decide, replay
 from vataga.engine.per import work_digest
 from vataga.engine.ports import Facts, Task
 from vataga.engine.scheme import parse
@@ -175,11 +175,6 @@ def test_current_round_again_and_starts_when():
     assert current_round(s, facts(), [])[1] is None
     assert decide(s, facts(head="h2"), first, LIVE) == [Step("take")]
     assert decide(s, facts(head="h1"), first, LIVE) == [End("done")]
-
-
-def test_active_tokens_is_one_empty_token():
-    assert active_tokens(scheme(), facts(), []) == [""]
-    assert Live is not None
 
 
 def test_decide_is_pure():

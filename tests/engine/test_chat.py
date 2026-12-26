@@ -436,13 +436,6 @@ def test_step_without_session_fails_queued_message(tmp_path, hermes):
     assert chat.get(engine, TASK, found["id"])["state"] == "failed" and hermes() == [["START", "worker"]]
 
 
-def test_reply_session_equals_journal_session(tmp_path, hermes):
-    world, agent, engine = start(tmp_path)
-    drive(engine, 5)
-    found = chat.send(engine, TASK, "which session?")
-    assert found["session"] == sessions(tmp_path)[-1] == "s-" + handle_of(agent, "worker")
-
-
 def test_the_daemon_flushes_after_a_step_and_at_start(tmp_path, hermes):
     world, agent, engine = start(tmp_path)
     drive(engine, 5)

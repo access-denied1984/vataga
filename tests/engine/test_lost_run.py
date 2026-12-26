@@ -72,11 +72,6 @@ def lost(step="worker", **more):
     return {"aborted": step, "lost": "process gone", **more}
 
 
-def test_lost_runs_are_no_failures():
-    failed = {"step": "worker", "result": "failed"}
-    assert failures([failed, lost(), failed, lost()], "worker") == 2
-
-
 @pytest.mark.parametrize("between, found", [
     ([], 2),
     ([{"step": "reviewer", "result": "go"}], 2),

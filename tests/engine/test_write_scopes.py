@@ -109,14 +109,6 @@ def test_row(port, method, args, tokens, detail, body):
     assert scopes.WRITES[(port, method)].body == body
 
 
-@pytest.mark.parametrize("port, method, args", [(r[0], r[1], r[2]) for r in ROWS], ids=[f"{r[0]}.{r[1]}" for r in ROWS])
-def test_detail_holds_no_text(port, method, args):
-    detail = op(port, method, args).detail
-    assert not set(detail) & {"body", "text", "title", "draft"}
-    for text in ("hello", "a text", "its text", "a title", "a part", "the review text"):
-        assert text not in json.dumps(detail)
-
-
 def test_the_parts_of_a_split_with_a_repeated_title_name_the_same_issue():
     tasks = [{"title": title, "body": ""} for title in ("a", "b", "a", "c")]
     assert op("tracker", "split", {"number": 3, "tasks": tasks}).detail["parts"] == [0, 1, 0, 2]

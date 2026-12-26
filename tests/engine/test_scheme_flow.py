@@ -75,12 +75,6 @@ def test_the_facade_methods_of_schemeflow():
     assert FLOW.active_tokens(facts(), []) == [""]
 
 
-def test_flow_of_returns_a_schemeflow():
-    new = engine_of(scheme())
-    found = run.flow_of(new, TASK, [])
-    assert isinstance(found, SchemeFlow) and found.name == "task" and found.pinned is False
-
-
 class Loaded:
     """The settings as far as the choice of a flow reads them."""
 

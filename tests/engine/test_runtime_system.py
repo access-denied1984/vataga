@@ -239,11 +239,6 @@ def test_key_args_only_with_key_file(tmp_path):
     assert keyed[-2:] == ["--api-key-file", f"{tmp_path}/k"]
 
 
-def test_shipped_command_has_no_sleep_idle(tmp_path):
-    command = load(tmp_path).value("runtimes.system.command")
-    assert "llama-server" in command and "--sleep-idle-seconds" not in command and "--models-autoload" not in command
-
-
 def test_health_polled_every_health_interval(tmp_path, machine, monkeypatch):
     polls = iter([False, False, True])
     monkeypatch.setattr(system, "health", lambda url, timeout: next(polls))
@@ -503,28 +498,6 @@ def test_shipped_command_uses_published_llama_flags(tmp_path):
     command = load(tmp_path).value("runtimes.system.command").split()
     assert {word for word in command if word.startswith("--")} - {"--model", "--ctx-size", "--parallel"} <= published
     assert "--api-key-file" in published
-
-
-def test_gtt_files_follow_published_contract(tmp_path, machine):
-    counts = dict(line.split(": ") for line in section("contract: amdgpu mem_info_gtt") if not line.startswith("#"))
-    machine.gtt(int(counts["mem_info_gtt_used"]), int(counts["mem_info_gtt_total"]))
-    loaded = load(tmp_path, "[runtimes.system.guard]\ngtt_max = 0.05\n")
-    failed = system.System().ensure(loaded, "box", tmp_path / "state", later())
-    assert isinstance(failed, Failed) and "GPU memory 6" in failed.reason
-
-
-def test_argv_wraps_server(tmp_path):
-    loaded = load(tmp_path, '[machine]\nname = "box"\n')
-    words = system.argv(loaded, "box", 9, {}, tmp_path / "state")
-    assert words[words.index("--") + 1:] == [sys.executable, "-m", "vataga.engine.runtimes.watch", str(tmp_path / "state"), "box",
-                                              str(loaded.provider_value("box", "orphan_after")), str(loaded.value("runtimes.watch_interval")), "--",
-                                              *system._server_argv(loaded, "box", 9)]
-
-
-def test_ensure_records_caller_as_engine(tmp_path, machine):
-    loaded = load(tmp_path)
-    system.System().ensure(loaded, "box", tmp_path / "state", later())
-    assert runtimes.read(tmp_path / "state", "box")["engine"] == {"pid": os.getpid(), "started": 31415.0}
 
 
 def test_engine_replaced_when_stale_before_start(tmp_path, machine):

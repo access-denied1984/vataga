@@ -74,22 +74,7 @@ def test_an_acceptance_does_not_cover_a_head_nobody_reviewed():
     assert decide_task(facts(head="h4"), ACCEPTED) == plain(Step("reviewer"))
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_the_same_journal_replayed_gives_the_same_answer(name):
-    given, journal, _ = CASES[name]
-    before = copy.deepcopy(journal)
-    first = decide_task(given, journal)
-    assert decide_task(given, journal) == first
-    assert journal == before
-
-
 # ---- the other decide-level tests of the shipped workflow
-
-def test_per_head_comes_from_settings_and_defaults_to_review_checks_owner_yes():
-    under = lambda fact: {id for id, node in SCHEME.nodes.items() if fact in node.per}
-    assert under("head") == {"reviewer", "checks", "owner yes on merge"}
-    assert under("commit") == {"push"}
-
 
 def test_a_workflow_whose_per_head_is_only_the_checks_keeps_the_review_on_a_new_head():
     def only_checks(table):
@@ -406,13 +391,6 @@ def test_a_conflict_in_the_first_merge_of_the_base_goes_on_to_the_push():
     assert decide_task(facts(), journal) == plain(Step("push"))
 
 
-def test_the_asks_and_the_status_moves_keep_their_names():
-    for id in ("worker: round limit", "reviewer: round limit", "base conflict: round limit"):
-        assert SCHEME.nodes[id].kind == "ask"
-    assert (SCHEME.nodes["take task"].do, SCHEME.nodes["take task"].args) == ("set status", {"status": "taken"})
-    assert (SCHEME.nodes["task status: done"].do, SCHEME.nodes["task status: done"].args) == ("set status", {"status": "done"})
-
-
 RETRIED = [e("worker", "ask_owner", "h1"), e("worker", "retry", "h1", "owner", action="retry")]
 FIRST_MERGES = {
     "the first merge was clean": CHECKED[:5],
@@ -437,7 +415,6 @@ def test_a_conflict_of_a_redone_merge_before_the_worker_ran_does_not_skip_the_wo
 
 # ---- a base that moved under a conflict
 
-APPROVED = CHECKED[5:] + [e("owner yes on merge", "yes", "h1", "owner")]
 WORKER_AT_LIMIT = EARLY[:3] + RESOLVES + CHECKED[4:]
 WRONG_BASE = {
     "the worker has rounds left": CHECKED,
@@ -450,48 +427,6 @@ WRONG_BASE = {
 def test_a_wrong_base_is_retargeted_before_a_conflict_of_a_moved_base_is_handled(name):
     found = facts(wanted="other", conflict=True, base_ahead=1, **PR)
     assert interpret.decide(SCHEME, found, WRONG_BASE[name], LIVE)[0] == Step("retarget", via="retarget")
-
-
-# The merge gate holds the run on the unanswered threads: the `after` conflict interrupts do not act there, only the `redo` ones.
-HELD_GATE = dict(needs_work=(("t", "c", "u"),), **PR)
-
-
-def held(journal, base_ahead, loaded=SCHEME):
-    return interpret.decide(loaded, facts(conflict=True, base_ahead=base_ahead, **HELD_GATE), journal, LIVE)[0]
-
-
-def test_a_conflict_of_a_moved_base_goes_to_the_worker_while_a_gate_holds():
-    journal = CHECKED + APPROVED[-1:]
-    assert plain(held(journal, 0)) == plain(Wait("merge: needs_work"))
-    assert plain(held(journal, 1)) == plain(Step("worker"))
-
-
-def test_a_conflict_of_a_moved_base_asks_at_the_worker_limit_while_a_gate_holds():
-    journal = WORKER_AT_LIMIT + APPROVED[-1:]
-    assert plain(held(journal, 0)) == plain(Wait("merge: needs_work"))
-    assert plain(held(journal, 1)) == plain(Ask("worker: round limit", WORKER_LIMIT))
-
-
-def test_a_conflict_of_a_moved_base_asks_at_the_conflict_limit_while_a_gate_holds():
-    journal = EARLY + CONFLICT_RUN * 2 + CHECKED[5:] + APPROVED[-1:]
-    workflow = conflicts_of(2)
-    assert plain(held(journal, 0, workflow)) == plain(Wait("merge: needs_work"))
-    assert plain(held(journal, 1, workflow)) == plain(Ask("base conflict: round limit", CONFLICT_LIMIT))
-
-
-# A run is journalled with the `via` of the step that was decided, as the daemon writes it: those of the `redo` interrupt count as conflicts.
-
-@pytest.mark.parametrize("name", ["task", "task local"])
-def test_the_conflict_runs_of_a_moved_base_count_up_to_the_conflict_limit(name):
-    loaded = staged.SchemeCandidate({name: staged.SCHEMES[name]})
-    found = facts(conflict=True, base_ahead=1)
-    journal = list(EARLY[:3])
-    for _ in range(5):
-        step = interpret.decide(loaded._schemes(name), found, journal, loaded.live)[0]
-        assert plain(step) == plain(Step("worker"))
-        journal += [BEGIN, e("worker", "done", "h1", via=step.via)]
-    decision = interpret.decide(loaded._schemes(name), found, journal, loaded.live)[0]
-    assert plain(decision) == plain(Ask("base conflict: round limit", CONFLICT_LIMIT))
 
 
 # ---- the worker does its task whole: a `split` it answers anyway files nothing

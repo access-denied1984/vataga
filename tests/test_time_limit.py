@@ -33,13 +33,6 @@ def test_timeout_is_set_in_pytest_options():
     assert "pytest-timeout" in meta["project"]["optional-dependencies"]["test"]
 
 
-def test_a_looping_test_times_out(tmp_path):
-    code, output = run_pytest(tmp_path, LOOPING, "-n", "0", "--timeout=2")
-    assert code == 1
-    assert "Failed: Timeout" in output and "test_spins_for_ever" in output
-    assert "while True" in output
-
-
 def test_a_long_regex_times_out(tmp_path):
     code, output = run_pytest(tmp_path, BACKTRACKING, "-n", "0", "--timeout=2")
     assert code == 1

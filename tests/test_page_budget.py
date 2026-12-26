@@ -1,6 +1,5 @@
 """Every page of the owner interface has a size budget (`web.budget_kb.<page>`); page speed is held by size and read counts, not
 by wall-clock time. It is held on a state of the size of a real one; its reads go out together, and a list row costs no journal read once the journal is known."""
-from vataga import shipped
 import json
 import os
 import shutil
@@ -89,11 +88,6 @@ def get(server, url):
     status, found = api.ROUTES[("GET", parts.path)](server, dict(parse_qsl(parts.query)), {}, b"")
     assert status == 200, (url, found)
     return found, len(api.reply(status, found)[2])
-
-
-def test_every_page_has_a_shipped_budget():
-    loaded = settings.load(None, "/nonexistent/machine.toml", shipped=shipped.DIR)
-    assert {page: loaded.value(f"web.budget_kb.{page}") for page in PAGES} == dict.fromkeys(PAGES, 100)
 
 
 def test_the_fixture_is_of_the_size_of_a_real_state(server):

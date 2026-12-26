@@ -4,7 +4,7 @@ Feature: A task is not started until it keeps the filing contract
 
   Rule: A task is started once it keeps the filing contract
 
-    @target @task-1548
+    @task-1548
     Scenario: A task that breaks the filing contract is not started, and the owner sees why
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And task 1 is filed with 2 steps, the second without a test, and the size "s"
@@ -15,7 +15,7 @@ Feature: A task is not started until it keeps the filing contract
       And the owner's queue says of task 1 "step 2: it has no test"
       And nothing was written on task 1
 
-    @target @task-1548
+    @task-1548
     Scenario: A mended task starts by itself
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And task 1 is filed without a plan
@@ -25,7 +25,7 @@ Feature: A task is not started until it keeps the filing contract
       And within 20 minutes task 1 is in work
       And the owner's inbox says nothing of task 1
 
-    @target @task-1548
+    @task-1548
     Scenario: A task that breaks the filing contract holds no other task
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And one task is worked on at a time
@@ -38,7 +38,7 @@ Feature: A task is not started until it keeps the filing contract
 
   Rule: The filing contract asks only for what the parser reads
 
-    @target @task-1548
+    @task-1548
     Scenario Outline: A filing contract the parser cannot answer is refused with the settings
       Given the repository names <parser>
       When the filing contract asks for <what>
@@ -51,7 +51,7 @@ Feature: A task is not started until it keeps the filing contract
 
   Rule: The workflow says where a task that does not keep it is shown
 
-    @target @task-1548
+    @task-1548
     Scenario: A repository has a broken contract told in the queue alone
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And the workflow leaves a broken filing contract to the queue
@@ -61,7 +61,7 @@ Feature: A task is not started until it keeps the filing contract
       And the owner's inbox says nothing of task 1
       And the owner's queue says of task 1 "the task has no plan"
 
-    @target @task-1549
+    @task-1549
     Scenario: A repository has the reasons written on the task and not into the inbox
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And the workflow writes a broken filing contract on the task, and not into the inbox
@@ -72,7 +72,7 @@ Feature: A task is not started until it keeps the filing contract
       And the owner's inbox says nothing of task 1
       And the owner's queue says of task 1 "the task has no plan"
 
-    @target @task-1549
+    @task-1549
     Scenario: A repository has the owner asked about a broken contract
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And the workflow asks the owner about a broken filing contract

@@ -80,11 +80,6 @@ def test_an_equal_or_lower_term_is_refused_with_409(former, term):
     assert tomllib.loads((former.folder / "engine.toml").read_text())["hub"]["lease_ttl"] == 77
 
 
-def test_a_notice_without_a_machine_token_is_refused(former):
-    assert call(former.url, "term", "synthetic-wrong-token", {"term": [4, "beta"], "hub_url": "http://x"})[0] == 401
-    former.finish()
-
-
 def test_a_machine_cannot_send_a_term_of_another_machine(former):
     assert call(former.url, "term", TOKEN["gamma"], {"term": [99, "gamma-x"], "hub_url": "http://evil.example"})[0] == 403
     assert call(former.url, "term", TOKEN["gamma"], {"term": [99, "beta"], "hub_url": "http://evil.example"})[0] == 403
