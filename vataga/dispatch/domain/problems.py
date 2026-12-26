@@ -3,7 +3,8 @@
 One key has one problem, however many tasks wait for it. It is open until it is answered; a failure of the same key within `settle`
 seconds of the answer is the same problem still, with its start and what was told of it. A problem of a service is answered also
 when a step of a task that waits for it gets through, and when its last task stops waiting; the kinds of `STANDING` are open with no
-task and are answered only by name. A problem of the engine is a cause tasks wait for repair (ADR 0022): who waits for it is said by
+task and are answered only by name. A problem of a service that gave a discovery pass no answer is open with no task too, until a pass of
+each such repository is answered. A problem of the engine is a cause tasks wait for repair (ADR 0022): who waits for it is said by
 their journals alone (`held`), so no step that passes or fails takes a task off it, and it holds back no call.
 
 On a fleet a runner reports its open problems to the hub. A service account is one problem of all machines, with the tasks of each
@@ -37,10 +38,16 @@ class Problem:
     shown: dict[str, str] = field(default_factory=dict)      # place (or `SEEN`) -> when it was told there
     elsewhere: dict[str, tuple[str, ...]] = field(default_factory=dict)      # on a hub: runner that reports it -> its tasks that wait
     answered_here: datetime | None = None      # on a hub: when it was over here while a runner still reported it
+    unread: tuple[str, ...] = ()      # the repositories whose discovery pass the service gave no answer
 
     @property
     def open(self):
         return self.answered_at is None
+
+    @property
+    def held_here(self):
+        """Whether something here keeps it open: a task that waits, or a pass with no answer."""
+        return bool(self.waiting or self.unread)
 
     @property
     def tasks(self) -> tuple[str, ...]:
@@ -54,6 +61,20 @@ def met(before: Problem | None, key, kind, name, reason, ref, now: datetime, set
         before = Problem(key, kind, name, reason, now)
     waiting = before.waiting if ref is None or ref in before.waiting else (*before.waiting, ref)
     return replace(before, kind=kind, name=name, reason=reason, answered_at=None, waiting=waiting, answered_here=None)
+
+
+def missed(before: Problem | None, key, name, reason, repository, now: datetime, settle: int) -> Problem:
+    """The problem of the service `key` after it gave a discovery pass of `repository` no answer at `now`."""
+    problem = met(before, key, "service", name, reason, None, now, settle)
+    return problem if repository in problem.unread else replace(problem, unread=(*problem.unread, repository))
+
+
+def heard(problem: Problem, repository, now: datetime) -> Problem:
+    """The problem once a discovery pass of `repository` is answered, or none is made any more."""
+    if repository not in problem.unread:
+        return problem
+    left_over = replace(problem, unread=tuple(other for other in problem.unread if other != repository))
+    return left_over if left_over.held_here else answered(left_over, now)
 
 
 def held_providers(waits, hold_of, account_of) -> dict[str, tuple[str, str, tuple[str, ...]]]:
@@ -88,8 +109,8 @@ def answered(problem: Problem, now: datetime) -> Problem:
     """The problem once it is over here: no task here waits, and it is closed unless a runner still reports it."""
     if not problem.open:
         return problem
-    here = now if problem.elsewhere and problem.waiting else problem.answered_here
-    return replace(problem, answered_at=None if problem.elsewhere else now, waiting=(), answered_here=here)
+    here = now if problem.elsewhere and problem.held_here else problem.answered_here
+    return replace(problem, answered_at=None if problem.elsewhere else now, waiting=(), unread=(), answered_here=here)
 
 
 def held(before: Problem | None, key, cause, tasks, looked, now: datetime) -> Problem | None:
@@ -115,7 +136,7 @@ def dropped(problem: Problem, ref, now: datetime) -> Problem:
     if ref not in problem.waiting:
         return problem
     waiting = tuple(other for other in problem.waiting if other != ref)
-    if not waiting and problem.kind not in STANDING:
+    if not waiting and not problem.unread and problem.kind not in STANDING:
         return answered(problem, now)
     return replace(problem, waiting=waiting)
 
@@ -154,7 +175,7 @@ def reported(before: Problem | None, one: Problem, elsewhere, now: datetime, set
     A report with the start of the closed problem is that problem still: its runner was not heard for a while."""
     if before is None or (not before.open and before.since != one.since and now - before.answered_at >= timedelta(seconds=settle)):
         before = replace(one, waiting=(), answered_at=None, shown={})
-    said = before if before.waiting else one
+    said = before if before.held_here else one
     return replace(before, name=said.name, reason=said.reason, repair=said.repair, answered_at=None, elsewhere=elsewhere)
 
 
@@ -163,7 +184,7 @@ def unreported(problem: Problem, now: datetime) -> Problem:
     if not problem.elsewhere:
         return problem
     alone = replace(problem, elsewhere={})
-    return alone if alone.waiting else answered(alone, now)
+    return alone if alone.held_here else answered(alone, now)
 
 
 def reason_of(reason, message):
@@ -174,8 +195,8 @@ def reason_of(reason, message):
 
 
 def waited_for(problem: Problem) -> bool:
-    """Whether it is shown at all: it is open, and a task waits for it or it needs none."""
-    return problem.open and (bool(problem.tasks) or problem.kind in STANDING)
+    """Whether it is shown at all: it is open, and a task or a pass waits for it or it needs none."""
+    return problem.open and (bool(problem.tasks or problem.unread) or problem.kind in STANDING)
 
 
 def may_ask(problems, ref, asking) -> bool:
@@ -193,7 +214,7 @@ def counts_from(problem: Problem | None, written: datetime) -> datetime | None:
         return written
     if problem.answered_here is not None:
         return max(written, problem.answered_here)
-    if problem.elsewhere and not problem.waiting:
+    if problem.elsewhere and not problem.held_here:
         return written
     return None if problem.open else max(written, problem.answered_at)
 

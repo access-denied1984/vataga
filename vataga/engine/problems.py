@@ -31,7 +31,7 @@ def _of(row):
     return cases.Problem(row["key"], row["kind"], row["name"], row["reason"], datetime.fromisoformat(row["since"]),
                    datetime.fromisoformat(answered_at) if answered_at else None, tuple(row["waiting"]), row["repair"], row["shown"],
                    {machine: tuple(refs) for machine, refs in row.get("elsewhere", {}).items()},
-                   datetime.fromisoformat(here) if here else None)
+                   datetime.fromisoformat(here) if here else None, tuple(row.get("unread", ())))
 
 
 def _row(problem):
@@ -42,6 +42,8 @@ def _row(problem):
         found["elsewhere"] = {machine: list(refs) for machine, refs in problem.elsewhere.items()}
     if problem.answered_here:
         found["answered_here"] = problem.answered_here.isoformat()
+    if problem.unread:
+        found["unread"] = list(problem.unread)
     return found
 
 
@@ -214,10 +216,13 @@ def loaded_again(state, repository, now):
 
 
 def keep_served(state, served, now):
-    """A repository no longer in `served` has no problem of its settings and no task that waits: nothing would load or step it again."""
+    """A repository no longer in `served` has no problem of its settings, no pass and no task that waits: nothing would load or step it again."""
     for problem in open_problems(state):
         if problem.kind == SETTINGS and problem.name not in served:
             answered(state, problem.key, now)
+        for repository in problem.unread:
+            if repository not in served:
+                heard(state, repository, now)
         for ref in problem.waiting:
             if ref.rpartition("#")[0] not in served:
                 cases.drop(File(state), ref, now)
@@ -244,6 +249,22 @@ def failed_call(engine, error, ref, now):
     """The same for `error`, a failure of a service an adapter raised (`run.service_error`)."""
     message = getattr(error, "stderr", None) or str(error)
     unanswered(engine, getattr(error, "source", "github"), reason_of(error.reason, message), ref, now)
+
+
+def unanswered_pass(engine, error, now):
+    """A discovery pass of `engine`'s repository met `error`, a failure of a service (`run.service_error`): when it is the tracker that
+    did not answer, that is its problem, whether or not a task waits."""
+    source = getattr(error, "source", "github")
+    if source != trackers.source_name(engine.loaded, engine.repository, "tracker"):
+        return
+    key, name = service_of(engine, source)
+    reason = reason_of(error.reason, getattr(error, "stderr", None) or str(error))
+    cases.missed(File(engine.state), key, name, reason, engine.repository, now, engine.loaded.source_value(name, "settle"))
+
+
+def heard(state, repository, now):
+    """A discovery pass of `repository` is answered, or none is made any more."""
+    cases.heard(File(state), repository, now)
 
 
 def writes_count_from(engine):

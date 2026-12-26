@@ -7,7 +7,7 @@ import pytest
 from tests.engine.older_scheme import pin_older
 from tests.product.update_world import UpdateWorld
 from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
-from vataga.engine import inbox, refs
+from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
@@ -310,3 +310,68 @@ def test_a_task_with_an_open_question_is_not_stepped_and_waits_ready_for_no_slot
     settle_turns(found, 2)
     assert found.core_steps("alpha") == []
     assert found.core.store.ready() == [], "an answer is an event that makes it ready again"
+
+
+class Silent(Exception):
+    reason, write, source = "transient", False, "fake"
+
+
+def silence(found, monkeypatch):
+    """The tracker answers no read of its queue until the returned function is called."""
+    tracker, down = found.engine("alpha").tracker, [True]
+    for name in ("queue", "queue_candidates"):
+        def read(*args, real=getattr(tracker, name), **kwargs):
+            if down:
+                raise Silent("no route to the tracker")
+            return real(*args, **kwargs)
+        monkeypatch.setattr(tracker, name, read)
+    return down.clear
+
+
+def silent_world(world, monkeypatch):
+    found = world(core=False)
+    answer = silence(found, monkeypatch)
+    found.start_core()
+    settle_turns(found, 2)
+    return found, answer
+
+
+def inbox_rows(found):
+    return [(item.title, item.output.splitlines()[1:]) for item in inbox.problem_items(found.state, "inbox")]
+
+
+@pytest.mark.integration("git")
+def test_a_tracker_that_does_not_answer_is_told_when_no_task_waits(world, monkeypatch):
+    found, answer = silent_world(world, monkeypatch)
+    assert found.core.store.refs("alpha") == [], "no task is begun"
+    assert inbox_rows(found) == [], "`sources.<service>.show` delays the inbox"
+    found.advance(found.core.loaded.source_value("fake", "show")["inbox"])
+    settle_turns(found, 2)
+    assert inbox_rows(found) == [("fake", [])]
+    [problem] = problems.open_problems(found.state)
+    assert problem.reason == "does not answer: no route to the tracker"
+    answer()
+    settle_turns(found, 2)
+    assert problems.open_problems(found.state) == [] and inbox_rows(found) == []
+
+
+@pytest.mark.integration("git")
+def test_a_task_that_waits_for_the_silent_tracker_shares_its_problem(world, monkeypatch):
+    found, answer = silent_world(world, monkeypatch)
+    [alone] = problems.open_problems(found.state)
+    problems.wait(found.state, alone.key, "service", "fake", alone.reason, "alpha#1", alone.since, 0)
+    [shared] = problems.open_problems(found.state)
+    assert shared.since == alone.since and shared.waiting == ("alpha#1",)
+    problems.leave(found.state, "alpha#1", alone.since)
+    assert [p.key for p in problems.open_problems(found.state)] == [alone.key], "the pass still gets no answer"
+    answer()
+    settle_turns(found, 2)
+    assert problems.open_problems(found.state) == []
+
+
+@pytest.mark.integration("git")
+def test_the_problem_of_a_pass_goes_with_its_repository(world, monkeypatch):
+    found, _ = silent_world(world, monkeypatch)
+    assert problems.open_problems(found.state)
+    problems.keep_served(found.state, set(), found.clock.now())
+    assert problems.open_problems(found.state) == []

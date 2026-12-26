@@ -590,6 +590,7 @@ class Core:
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
                 self.waits_for_sources(repository, now, error)
+                self.note_pass(repository, now, error)
                 self.note_token(repository, error)
                 self.failed_pass.add(repository)
                 continue
@@ -600,6 +601,7 @@ class Core:
                 self.ready_after_read(repository, readied, now)
                 continue
             self.failed_pass.discard(repository)
+            self.note_pass(repository, now)
             self.job_due.pop(("close newer", repository), None)        # after each pass
             self.ready_after_read(repository, readied, now)
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
@@ -771,6 +773,17 @@ class Core:
                 problems.busy_source(engine, self.intake, source, reference, moment)
             elif getattr(failed, "source", "github") == source:
                 problems.failed_call(engine, failed, reference, moment)
+
+    def note_pass(self, repository, now, error=None):
+        """A tracker that gives a pass no answer is a problem also when no task waits for it; an answered pass ends that."""
+        moment = datetime.fromtimestamp(now, timezone.utc)
+        try:
+            if error is None:
+                problems.heard(self.state, repository, moment)
+            elif (failed := run.service_error(error)) is not None and (engine := self.engine(repository)) is not None:
+                problems.unanswered_pass(engine, failed, moment)
+        except OSError as unkept:      # a problem that cannot be written must not stop the passes
+            self.log(f"core: {repository}: the problem of the tracker was not kept: {unkept}")
 
     def give_unread(self, now):
         """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""
