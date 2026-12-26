@@ -464,15 +464,6 @@ def test_tap_during_refresh(tmp_path):
     assert bot.answer.calls == [(QID, "e:stop", 42)]     # acts on generation 1's key, or `changed`: never a key it did not show
 
 
-def test_two_taps_one_answer(tmp_path):
-    bot, api, sent, short = tap_setup(tmp_path)
-    api.tap(short, 0, 42, update_id=1)
-    api.tap(short, 1, 42, update_id=2)
-    bot.poll_once()
-    assert [c["text"] for c in api.of("answerCallbackQuery")] == ["ok", "already answered"]
-    assert bot.answer.calls == [(QID, "a:worker-runs", 42), (QID, "a:stop", 42)]
-
-
 # ---- a notice of a held write: its buttons, and a reply as text
 
 

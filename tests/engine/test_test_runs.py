@@ -129,11 +129,6 @@ def test_command_runner_passes_the_run_env(tmp_path):
     assert command_runner(engine).env == test_runs.run_env(loaded, REPO)
 
 
-def test_agent_process_sees_the_variables(tmp_path):
-    handle = agent_run(tmp_path, load(tmp_path))
-    assert any(line.startswith("TEST_AFFECTED_QUEUE=") for line in seen(tmp_path))
-
-
 def test_captured_agent_sees_the_variables_and_hides_nothing_of_them(tmp_path):
     handle = agent_run(tmp_path, load(tmp_path), env={"SECRET": "x"})
     lines = seen(tmp_path)

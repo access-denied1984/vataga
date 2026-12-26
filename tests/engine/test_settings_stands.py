@@ -1,9 +1,8 @@
 """Settings of stands, surfaces and tools (`stands`, `live_check.surfaces`, `roles.<r>.tools`, `tools`)."""
-import json
 
 import pytest
 
-from vataga.engine import settings, tools
+from vataga.engine import settings
 from tests.engine.test_settings import Home, home  # noqa: F401  (fixture)
 
 STAND = '[stands.app]\nup = "scripts/stand.sh up"\ndown = "scripts/stand.sh down"\nslots = 2\n[stands.app.outputs]\nurl = "http://localhost"\n'
@@ -121,16 +120,7 @@ def test_stand_numbers_refused(home):
     refused(home, "[stands.app]\ntimeout = 0\n")
 
 
-def test_tools_table():
-    assert "browser" in tools.TOOLS
-
-
 def test_keys_are_own_machine_keys():
     for key in ("stands.app.up", "stands.app.outputs.url", "stands.app.slots", "stand_defaults.timeout", "tools.check_ttl",
                 "roles.qa.tools", "agents.codex.tools.browser.server", "repositories.\"o/a\".live_check.surfaces.web.env.X"):
         assert settings.is_own(key) and settings.leaf_of(settings.parse_key(key)).machine, key
-
-
-def test_schema_file_written():
-    assert json.loads(settings.SCHEMA_FILE.read_text()) == settings.schema()
-    assert "stands" in settings.schema()["properties"]

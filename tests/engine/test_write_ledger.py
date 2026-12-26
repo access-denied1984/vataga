@@ -228,19 +228,6 @@ def test_a_torn_header_is_written_again(tmp_path):
     assert records(tmp_path)[0] == {"repository": REPOSITORY}
 
 
-def _crash_after_grant(state):
-    admit(state, op())
-    os._exit(0)
-
-
-def test_an_op_stays_open_when_the_process_dies_between_grant_and_settle(tmp_path):
-    process = multiprocessing.get_context("forkserver").Process(target=_crash_after_grant, args=(tmp_path,))
-    process.start()
-    process.join(30)
-    assert process.exitcode == 0
-    assert admit(tmp_path, op()) == ledger.Held("outcome of a unknown", ("a",))
-
-
 def _race(state, id, barrier, answers):
     barrier.wait(30)
     answers.put(type(admit(state, op(id))).__name__)

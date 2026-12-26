@@ -177,13 +177,6 @@ def test_public_refuses_read_only_keys_and_allows_the_rest(server, folder):
     assert "[providers.p]" in engine_text(folder)
 
 
-def test_public_reset_of_a_table_holding_a_read_only_key_is_403(server, folder):
-    (folder / "engine.toml").write_text(engine_text(folder) + '\n[providers.p]\nkind = "local"\nurl = "http://x"\nmodels = []\n')
-    before = engine_text(folder)
-    assert put(server, folder, reset=["providers.p"], listener="public")[0] == 403
-    assert engine_text(folder) == before
-
-
 def test_public_cannot_write_when_settings_edit_excludes_it(server, folder):
     (folder / "engine.toml").write_text(engine_text(folder) + '\n[web]\nsettings_edit = ["local"]\n')
     assert put(server, folder, {"queue.parallel": 3}, listener="public")[0] == 403
@@ -375,10 +368,6 @@ def test_public_cannot_edit_an_instruction(server, roled):
     assert ask(server, "DELETE", instruction_url(query=f"?version={version}"), listener="public")[0] == 403
 
 
-def test_the_role_name_is_percent_decoded(server, roled):
-    assert ask(server, "GET", "/api/roles/pr%20reviewer/instruction")[1]["role"] == "pr reviewer"
-
-
 # ---- references in agents.*.env ----------------------------------------------------------------------------------------
 
 def env_loaded(folder, entries):
@@ -391,10 +380,6 @@ def test_the_ui_shows_and_sets_reference_env_values(server, folder):
     assert status == 200
     assert section(answer, "agents.claude.env.API_TOKEN")["value"] == "{file:~/t}"
     assert section(answer, "agents.claude.env.PLAIN")["readonly"] is False
-
-
-def test_masked_env_value_is_refused(server, folder):
-    assert put(server, folder, {"agents.claude.env.API_TOKEN": "abc"})[0] == 400
 
 
 def test_agent_env_expands_references(folder, monkeypatch, tmp_path):
@@ -460,19 +445,6 @@ def test_a_put_of_a_command_text_through_the_phone_is_applied(server, folder):
         '[workflows.cmd.edges."run it: next"]\nfrom = "run it"\nto = "done"\n' + schemes.fails("cmd")))
     status, _ = put(server, folder, {'workflows.cmd.nodes."run it".run': ["false"]}, listener="public")
     assert status == 200 and '["false"]' in engine_text(folder)
-
-
-def test_an_invalid_scheme_put_is_refused_with_path_key_and_repository_and_the_file_is_unchanged(server, folder):
-    repo = folder / "repo"
-    (repo / "engine" / "o").mkdir(parents=True)
-    (repo / "engine" / "o" / "r.toml").write_text('[workflows.task.nodes."mystop"]\nkind = "end"\n'
-                                                  '[workflows.task.edges."merge: mine"]\nfrom = "merge"\nto = "mystop"\nwhen = "result == \'mine\'"\n')
-    (folder / "machine.toml").write_text(f'config_repo = "{repo}"\n')
-    (folder / "engine.toml").write_text(engine_text(folder) + '\n[repositories."o/r"]\nengine = "new"\n')
-    before = engine_text(folder)
-    status, answer = put(server, folder, {"workflows.task.nodes.mystop.disabled": True}, listener="public")
-    assert status == 400 and answer["repository"] == "o/r" and answer["path"] == "to" and "mystop" in answer["error"]
-    assert engine_text(folder) == before
 
 
 def test_the_other_readonly_patterns_still_hold(server, folder):

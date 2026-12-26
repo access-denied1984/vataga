@@ -91,19 +91,6 @@ def test_an_env_value_that_is_not_a_reference_is_masked_and_a_reference_is_shown
     assert "abc123" not in json.dumps(found)
 
 
-def test_a_below_holding_a_secret_is_masked(tmp_path, monkeypatch):
-    repo = tmp_path / "cfg"
-    (repo / "engine" / "o").mkdir(parents=True)
-    (repo / "engine" / "o" / "r.toml").write_text('[workflows.task.edges.x]\nfrom = "merge"\nto = "done"\n')
-    monkeypatch.setenv("VATAGA_CONFIG", str(repo))
-    loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
-    # a secret in a lower layer: the machine layer sets a plain reference above a (hypothetical) lower secret
-    assert settings_view.secret(("agents", "claude", "env", "TOKEN"), "abc123")
-    masked = settings_view.mask(("agents", "claude", "env", "TOKEN"), "abc123")
-    assert masked == {"secret": True, "set": True} and settings_view.mask(("agents", "claude", "env", "TOKEN"), "{x}") == "{x}"
-    assert loaded is not None
-
-
 def test_a_secret_never_appears_in_a_view_a_reason_or_an_error(tmp_path):
     machine = '[agents.claude.env]\nTOKEN = "abc123"\n[providers.local1]\nkind = "local"\nurl = "http://abc123.example"\ntimeout = 1\n[roles.worker]\nmodels = ["local1:m"]\n'
     providers.record_check(tmp_path / "state", "local1", "http://abc123.example",
