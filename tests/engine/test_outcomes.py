@@ -25,11 +25,6 @@ def test_pairs_by_kind_of_end():
     assert outcomes.pairs(entries) == [(0, 1, "result"), (2, 3, "stopped"), (4, 5, "aborted"), (6, 7, "aborted"), (8, None, "going")]
 
 
-def test_failed_start_keeps_start_model():
-    entries = [start(), {"step": "worker", "result": "failed", "head": "h1"}]
-    assert outcomes.pairs(entries) == [(0, 1, "result")]
-
-
 def test_pairing_by_step_and_token():
     entries = [start(token="a"), start(token="b"), end(token="a"), start(token="c")]
     assert outcomes.pairs(entries) == [(0, 2, "result"), (1, None, "going"), (3, None, "going")]

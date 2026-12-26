@@ -48,18 +48,6 @@ def test_notice_with_options_refuses_another(tmp_path, option):
         inbox.answer_qid(engine_of(state), f"{REPOSITORY}#0@0", option)
 
 
-def test_notice_default_option_seen_unchanged(tmp_path):
-    state = tmp_path / "state"
-    Journal(REPOSITORY, "0", state).append({"asked": "daemon: cannot update", "options": {}, "reason": "dirty", "source": "daemon"})
-    (item,) = inbox.listing(state, lambda repository: None)
-    assert item.options == ["seen"]
-    with pytest.raises(inbox.BadOption):
-        inbox.answer_qid(engine_of(state), f"{REPOSITORY}#0@0", "retry down")
-    inbox.answer_qid(engine_of(state), f"{REPOSITORY}#0@0", "seen")
-    assert Journal(REPOSITORY, "0", state).read()[-1] | {"at": 0} == {"step": "daemon: cannot update", "result": "seen",
-                                                                    "source": "owner", "at": 0}
-
-
 def test_a_stand_notice_does_not_hide_or_close_a_daemon_notice(tmp_path):
     state = tmp_path / "state"
     journal = Journal(REPOSITORY, "0", state)

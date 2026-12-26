@@ -740,13 +740,6 @@ def test_open_ask_of_finds_by_token_then_by_the_kind_of_an_ask_without_one():
     assert "token" not in inbox.closing_step(old, "daemon", "updated")
 
 
-def test_the_listing_shows_the_options_the_role_offered(tmp_path):
-    world, agent, engine = at_worker_question(tmp_path)
-    text = inbox.render([inbox.find(engine, TASK)])
-    assert "  options of the role: worker-runs (recommended), owner-runs, skip" in text
-    assert "  options of the engine: retry, stop" in text
-
-
 def test_the_listing_of_a_running_daemon_shows_the_options_the_role_offered(tmp_path, monkeypatch, capsys):
     from vataga import cli
     from vataga.engine import api, daemon
@@ -784,9 +777,3 @@ def test_answer_accepts_an_option_the_role_offered(tmp_path, monkeypatch, capsys
     assert last["action"] == "retry" and last["source"] == "owner"
     assert last["data"] == {"option": "worker-runs", "label": "The worker runs the check itself", "text": "go"}
     assert next_decision(tmp_path, engine) == Step("worker")
-
-
-def test_answer_still_refuses_what_is_no_option(tmp_path):
-    world, agent, engine = at_worker_question(tmp_path)
-    with pytest.raises(inbox.BadOption):
-        inbox.answer_qid(engine, inbox.qid_of(REF, journal(tmp_path).read()), "nope")

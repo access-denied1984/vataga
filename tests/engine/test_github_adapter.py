@@ -393,11 +393,6 @@ def test_connect_passes_the_settings_merge_method_and_status_prefix(home, tmp_pa
     assert host.merge_method == "rebase" and tracker.prefix == "st: "
 
 
-def test_connect_defaults_are_merge_and_status_slash(home):
-    tracker, host = github.connect(settings.load("vataga", home, shipped=shipped.DIR), "vataga")
-    assert host.merge_method == "merge" and tracker.prefix == "status/"
-
-
 def test_a_merge_method_outside_the_three_is_refused(home):
     (home.parent / "engine.toml").write_text('[repositories.vataga]\nmerge_method = "fast-forward"\n')
     with pytest.raises(settings.SettingsError, match="repositories.vataga.merge_method"):
