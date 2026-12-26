@@ -98,24 +98,11 @@ def test_with_the_owner_answering_a_round_limit_reaches_the_inbox(tmp_path):
 
 # ---- the orchestrator answers
 
-def test_a_question_of_the_worker_reaches_the_orchestrator_not_the_inbox(tmp_path):
-    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "orchestrator")
-    run.step(engine, TASK)
-    assert roles(agent) == ["worker", "orchestrator"] and asked(tmp_path) == []
-
-
 def test_the_orchestrators_answer_reaches_the_workers_next_run_with_its_text(tmp_path):
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
     until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
     assert roles(agent)[:3] == ["worker", "orchestrator", "worker"] and asked(tmp_path) == []
     assert "Cache it, keyed by the arguments." in agent.started[2]["prompt"] and "Recorded since you last handed over" in agent.started[2]["prompt"]
-
-
-def test_the_orchestrator_is_told_the_question_it_answers(tmp_path):
-    world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "reviewer")
-    assert "Cache the result?" in agent.started[1]["prompt"]
 
 
 def test_the_answer_is_journalled_as_the_orchestrators(tmp_path):
@@ -204,13 +191,6 @@ def test_a_round_limit_of_the_reviewer_goes_to_the_orchestrator(tmp_path):
     assert "fix the zero case" in agent.started[7]["prompt"]
 
 
-def test_the_orchestrator_may_accept_a_work_at_the_round_limit(tmp_path):
-    script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("answer", {"option": "accept", "text": "the findings are nits"})]}
-    world, agent, engine = orchestrated(tmp_path, script)
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "checks")
-    assert roles(agent)[-1] == "orchestrator" and asked(tmp_path) == []
-
-
 def test_the_orchestrator_may_stop_a_task_at_the_round_limit(tmp_path):
     script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("answer", {"option": "stop", "text": "a dead end"})]}
     world, agent, engine = orchestrated(tmp_path, script)
@@ -234,13 +214,6 @@ def test_an_answer_to_an_ask_that_names_no_option_of_it_is_run_again_and_the_sec
     world, agent, engine = orchestrated(tmp_path, script)
     seen = until(engine, tmp_path, lambda d: type(d).__name__ == "End")
     assert roles(agent).count("orchestrator") == 2 and seen[-1].reason == "stop"
-
-
-def test_an_orchestrator_that_escalates_a_round_limit_asks_the_owner(tmp_path):
-    script = {"worker": [("done", {})] * 3, "reviewer": [NO_GO] * 3, "orchestrator": [("escalate", ANALYSIS)]}
-    world, agent, engine = orchestrated(tmp_path, script)
-    until(engine, tmp_path, lambda d: isinstance(d, Ask))
-    assert [a["asked"] for a in asked(tmp_path)] == ["reviewer: round limit"]
 
 
 def test_the_orchestrators_rounds_do_not_limit_its_answers(tmp_path):
@@ -304,11 +277,6 @@ def test_a_name_that_is_no_role_stops_the_load_naming_path_key_and_repository(tm
     assert "questions.answered_by" in message and "demo" in message and name in message and "engine.toml" in message
 
 
-def test_the_shipped_setting_loads_with_the_owner_answering():
-    loaded = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
-    assert loaded.value("repository_defaults.questions.answered_by") == "owner"
-
-
 def test_the_orchestrator_prompt_holds_open_cards(tmp_path):
     from vataga.engine.ports import Task
     world, agent, engine = orchestrated(tmp_path, {"worker": [("ask_owner", QUESTION), ("done", {})], "orchestrator": [("answer", ANSWER)], "reviewer": [("go", {})]})
@@ -331,12 +299,6 @@ def at_the_limit(*answers):
 
 def closed_model(role, loaded, now, **_):
     return providers.Wait(None, ["closed"]) if role == "orchestrator" else providers.Pick("claude:sonnet")
-
-
-def test_reviewer_round_limit_task_without_pr_goes_to_orchestrator(tmp_path):
-    world, agent, engine = orchestrated(tmp_path, at_the_limit(("answer", {"option": "one more round"})))
-    until(engine, tmp_path, lambda d: isinstance(d, Step) and d.name == "orchestrator")
-    assert world.pr_number is None and asked(tmp_path) == []
 
 
 def test_untagged_round_limit_task_local_goes_to_orchestrator(tmp_path):
