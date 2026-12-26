@@ -22,11 +22,7 @@ h1 { margin: 0 0 0 -3px; padding-top: 42px; font-weight: 600; font-size: var(--s
 .body { position: relative; margin-top: calc(-1 * var(--overlap)); padding-bottom: 48px; }
 .more-tasks { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; color: inherit; text-decoration: none; font-size: var(--size-row); line-height: var(--row-line); }
 .more-tasks .small { font-size: var(--size-note); } .more-tasks .icon { color: var(--number); } .more-tasks[data-hovered] { background: var(--hover); }
-.problem { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 32px; padding: 24px 28px 28px; margin: 0 -28px 14px; border-radius: var(--round); background: var(--surface); box-shadow: var(--shade); }
-.problem h2 { margin: 6px 0 0; font-size: var(--size-problem); line-height: 1.27; font-weight: 600; letter-spacing: -.022em; text-wrap: balance; }
-.problem p { margin: 10px 0 0; max-width: 62ch; color: var(--text-soft); }
 .service { margin: 0 0 14px; padding: 14px 18px; border-radius: var(--round); background: var(--surface); font-size: var(--size-row); line-height: var(--row-line); font-weight: 600; } .service .small { font-weight: 400; font-size: var(--size-note); }
-.acts { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (prefers-reduced-motion: reduce) { .scene { transition: none; } }
 @media (max-width: 980px) { .bar { gap: 26px; } .sections { gap: 18px; } .tools .word { display: none; } .tools a, .tools button { padding: 0; } }
 @media (max-width: 760px) {
@@ -41,5 +37,10 @@ h1 { margin: 0 0 0 -3px; padding-top: 42px; font-weight: 600; font-size: var(--s
   .under { max-width: 210px; } .scope { margin-top: 0; }
   .rooster { left: auto; right: 26px; bottom: 40px; width: 100px; height: 88px; }
   .body { padding: 0 10px 110px; }
-  .problem { grid-template-columns: minmax(0, 1fr); gap: 20px; margin: 0 0 14px; padding: 20px 18px; } .acts .button { width: 100%; }
 }
+
+.back { display: inline-flex; align-items: center; gap: 4px; height: var(--touch); margin: 4px 0 0 -6px; padding-right: 12px; color: var(--head-soft); text-decoration: none; }
+.top[data-inside] { min-height: calc(var(--top) - 54px); }
+.top[data-inside] h1 { padding-top: 2px; margin-left: -1px; max-width: 15.5em; font-size: var(--size-task); line-height: 1.21; letter-spacing: -.03em; text-wrap: balance; }
+.top[data-inside] .under { margin-top: 6px; font-size: var(--size-text); color: var(--head-soft); }
+@media (max-width: 760px) { .top[data-inside] { min-height: var(--top); } .top[data-inside] h1 { max-width: 240px; text-wrap: pretty; } .back { margin-top: 0; } }

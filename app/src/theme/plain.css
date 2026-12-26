@@ -1,7 +1,7 @@
 /* The second theme: it proves that the look is replaced without touching a part. */
 [data-theme="plain"] {
   --font: system-ui, sans-serif; --size-text: 15px; --size-small: 13px; --size-title: 18px; --round: 4px; --round-small: 4px;
-  --size-row: 15px; --size-note: 13px; --size-group: 15px; --size-head: 34px; --size-under: 15px; --size-problem: 20px; --size-sheet: 20px;
+  --size-row: 15px; --size-note: 13px; --size-group: 15px; --size-head: 34px; --size-under: 15px; --size-problem: 20px; --size-sheet: 20px; --size-task: 24px;
   --top: 230px; --overlap: 0px; --rooster: none;
 }
 [data-theme="plain"][data-light="night"] {

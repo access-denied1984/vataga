@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
-import { Question } from "./Question";
+import { type Draft, Question } from "./Question";
 import { Queue } from "./Queue";
 import { Group, type Task, TaskRow } from "./TaskRow";
 
@@ -50,17 +50,18 @@ export const QueueByDragging: StoryObj = {
 };
 
 const answered = fn();
+const Asked = () => {
+  const [draft, onDraft] = useState<Draft>({ text: "" });
+  return <Question over="An agent asks" title="Should an empty list be exported?" text="The export fails when the list is empty. The task does not say what is expected." options={[{ id: "file", label: "Yes, an empty file", detail: "The same as the other formats do", advised: true }, { id: "say", label: "No, say that there is nothing to export" }]} words={{ answer: "Answer", own: "In my own words", ownPlaceholder: "What to do", choose: "Choose one", advised: "Advised" }} draft={draft} onDraft={onDraft} onAnswer={answered} />;
+};
 export const AgentQuestion: StoryObj = {
-  render: () => <Question title="Should an empty list be exported?" context="The export fails when the list is empty. The task does not say what is expected." options={[{ id: "file", label: "Yes, an empty file", detail: "The same as the other formats do" }, { id: "say", label: "No, say that there is nothing to export" }]} words={{ answer: "Answer", own: "In my own words", ownPlaceholder: "What to do", choose: "Choose one" }} onAnswer={answered} />,
+  render: () => <Asked />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     answered.mockClear();
-    const send = canvas.getByRole("button", { name: "Answer" });
-    expect(send).toBeDisabled();
-    await userEvent.click(canvas.getByRole("radio", { name: /In my own words/ }));
-    expect(send).toBeDisabled();
-    await userEvent.type(canvas.getByRole("textbox"), "Ask me each time");
-    await userEvent.click(send);
-    expect(answered).toHaveBeenCalledWith({ text: "Ask me each time" });
+    expect(canvas.getByRole("button", { name: "Choose one" })).toBeDisabled();
+    await userEvent.click(canvas.getByRole("radio", { name: /empty file/ }));
+    await userEvent.click(canvas.getByRole("button", { name: "Answer" }));
+    expect(answered).toHaveBeenCalledWith({ option: "file" });
   },
 };

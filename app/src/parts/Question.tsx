@@ -1,30 +1,30 @@
-import { useState } from "react";
-import { Label, Radio, RadioGroup } from "react-aria-components";
+import { Button as Plain, Disclosure, DisclosurePanel, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
 import { Button } from "./Button";
-import { Field } from "./Field";
+import { Lead } from "./Lead";
 
-export type Option = { id: string; label: string; detail?: string };
-export type QuestionWords = { answer: string; own: string; ownPlaceholder: string; choose: string };
-type Props = { title: string; context: string; options: Option[]; words: QuestionWords; onAnswer: (answer: { option?: string; text?: string }) => void };
+export type Option = { id: string; label: string; detail?: string; advised?: boolean };
+export type Draft = { option?: string; text: string };
+export type QuestionWords = { answer: string; choose: string; own: string; ownPlaceholder: string; advised: string };
+export type QuestionData = { over: string; title: string; text: string; more?: { title: string; text: string; code?: string }; options: Option[] };
+type Props = QuestionData & { words: QuestionWords; draft: Draft; onDraft: (draft: Draft) => void; onAnswer: (answer: { option?: string; text?: string }) => void };
 
-const OWN = "own-words";
+export const OWN = "own-words";
 
-/** What an agent asks: its options, or an answer in own words. Nothing is chosen for the owner. */
-export function Question({ title, context, options, words, onAnswer }: Props) {
-  const [chosen, choose] = useState<string | null>(null);
-  const [text, write] = useState("");
-  const own = chosen === OWN;
+/** What an agent asks: its options, or an answer in own words. Nothing is chosen for the owner; what is begun is kept by whoever shows it. */
+export function Question({ over, title, text, more, options, words, draft, onDraft, onAnswer }: Props) {
+  const own = draft.option === OWN;
+  const ready = !!draft.option && (!own || !!draft.text.trim());
   return (
-    <section className="question">
-      <div><h2>{title}</h2><p>{context}</p></div>
-      <RadioGroup className="options" value={chosen} onChange={choose}>
-        <Label className="small">{words.choose}</Label>
+    <Lead over={over} title={title} text={text}>
+      {more && <Disclosure className="more-about"><Plain slot="trigger" className="text-button">{more.title}</Plain><DisclosurePanel><p>{more.text}</p>{more.code && <code>{more.code}</code>}</DisclosurePanel></Disclosure>}
+      <RadioGroup className="options" value={draft.option ?? null} onChange={(option) => onDraft({ ...draft, option })}>
+        <Label className="unseen">{title}</Label>
         {[...options, { id: OWN, label: words.own } as Option].map((one) => (
-          <Radio key={one.id} value={one.id} className="option">{one.label}{one.detail && <span className="small">{one.detail}</span>}</Radio>
+          <Radio key={one.id} value={one.id} className="option"><span className="dot" /><span><b>{one.label}</b>{one.advised && <em>{words.advised}</em>}{one.detail && <span className="small">{one.detail}</span>}</span></Radio>
         ))}
       </RadioGroup>
-      {own && <Field label={words.own} lines={3} value={text} onChange={write} placeholder={words.ownPlaceholder} />}
-      <Button kind="need" isDisabled={!chosen || (own && !text.trim())} onPress={() => onAnswer(own ? { text: text.trim() } : { option: chosen! })}>{words.answer}</Button>
-    </section>
+      {own && <TextField className="field" aria-label={words.own} value={draft.text} onChange={(next) => onDraft({ ...draft, text: next })} autoFocus><TextArea rows={3} placeholder={words.ownPlaceholder} /></TextField>}
+      <div className="acts"><Button kind="need" isDisabled={!ready} onPress={() => onAnswer(own ? { text: draft.text.trim() } : { option: draft.option })}>{draft.option ? words.answer : words.choose}</Button></div>
+    </Lead>
   );
 }

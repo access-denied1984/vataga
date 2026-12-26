@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Link, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Button as Act } from "../parts/Button";
 import { Icon } from "../parts/Icon";
+import { Lead } from "../parts/Lead";
 import { Queue } from "../parts/Queue";
 import { Choice, Sheet } from "../parts/Sheet";
 import type { TaskStatus } from "../parts/Status";
@@ -69,11 +69,7 @@ export function Home({ data, ...on }: { data: HomeData } & HomeActions) {
   return (
     <Frame section="tasks" title={title} text={text} waiting={data.need.length} notices={data.need.length + data.mentions.length + (data.problem ? 1 : 0)} paused={!!data.paused} dim={!data.offlineSince && (hard || (!!data.problem && !data.paused))} offline={!!data.offlineSince} scope={scope} onPause={pause} onAdd={on.onAdd}>
       {data.problem && !data.offlineSince && (
-        <section className="problem">
-          <div><span className="small">{words.problem.label}</span><h2>{data.problem.title}</h2>
-          <p>{data.problem.text} {data.held.length > 0 && words.problem.waiting(data.held.length)}</p></div>
-          <div className="acts">{data.problem.actions.map((one, at) => <Act key={one.id} kind={at ? "quiet" : "main"} onPress={() => on.onProblem(one.id)}>{one.label}</Act>)}</div>
-        </section>
+        <Lead over={words.problem.label} title={data.problem.title} text={[data.problem.text, data.held.length > 0 && words.problem.waiting(data.held.length)].filter(Boolean).join(" ")} acts={data.problem.actions.map((one, at) => ({ ...one, kind: at ? "quiet" : "main" }))} onAct={on.onProblem} />
       )}
       {data.services.map((one) => <p key={one.title} className="service">{one.title}<span className="small">{one.text}</span></p>)}
       {group("need", "need")}

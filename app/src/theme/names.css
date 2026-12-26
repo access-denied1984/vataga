@@ -2,7 +2,7 @@
 html {
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
   --touch: 44px;
-  --size-row: 17px; --size-note: 15px; --size-group: 16px; --size-head: 60px; --size-under: 18px; --size-problem: 26px; --size-sheet: 24px;
+  --size-row: 17px; --size-note: 15px; --size-group: 16px; --size-head: 60px; --size-under: 18px; --size-problem: 26px; --size-sheet: 24px; --size-task: 34px;
   --size-logo: 25px; --size-tab: 13px; --size-badge: 12px; --row-line: calc(var(--size-row) * 1.35);
   --top: 372px; --overlap: 52px; --rooster: block; --back: rgba(5, 9, 18, .6); --logo-dot: #d8392b;
 }
@@ -15,5 +15,5 @@ html {
 .app *, .app *::before { box-sizing: border-box; }
 /* on a phone; the bar of the sections covers the bottom, so what gets the focus is scrolled above it */
 @media (max-width: 760px) {
-  html { --size-head: 42px; --size-under: 16px; --size-problem: 22px; --size-group: 17px; --top: 300px; --overlap: 40px; scroll-padding-bottom: 90px; }
+  html { --size-head: 42px; --size-task: 25px; --size-under: 16px; --size-problem: 22px; --size-group: 17px; --top: 300px; --overlap: 40px; scroll-padding-bottom: 90px; }
 }

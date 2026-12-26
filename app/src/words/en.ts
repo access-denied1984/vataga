@@ -15,6 +15,16 @@ export const en = {
     lost: (n: number) => `${count(n, "task", "tasks")} will not be taken`, lostText: "In the queue, but already closed", add: "Add a task", agents: "Agents at once", fewer: "Fewer agents", more: "More agents" },
   pause: { button: "Pause", resume: "Go on", title: "Pause", text: (n: number) => `${count(n, "agent works", "agents work")} now.`, soft: "Let them end", softText: "They end their step, nothing new begins", hard: "Interrupt now", hardText: "What is written is kept, the step is done again later", cancel: "Do not pause" },
   problem: { label: "The reason", waiting: (n: number) => `${count(n, "task waits", "tasks wait")} for this.` },
+  question: { answer: "Send", choose: "Choose an answer", own: "Answer in my own words", ownPlaceholder: "What the agent should do", advised: "The agent's advice" },
+  merge: {
+    over: "Done", title: (branch: string) => `Merge into the main branch (${branch})?`, sure: "How to make sure", before: "Before", after: "Now", pictures: "Before and now", close: "Close", tryIt: "Open the trial version",
+    tryText: "With this change, before it is merged", changes: "See the changes", merge: "Merge", back: "Return the work", what: "What to correct", send: "Send",
+  },
+  remarks: {
+    title: "Remarks", label: "A remark on the task", placeholder: "What to mind in this task", add: "Add", yes: "Yes, take it on", no: "No", idlePlaceholder: "Ask, or say what to change",
+    idleHint: "Nobody works on it now. A question is answered; before a change the agent asks you.",
+  },
+  task: { agents: "Agents", write: "Write", what: "What to do", plan: "Plan", actions: "Actions", journal: "Journal", journalText: "All that happened with the task", open: (name: string) => `Open in ${name}`, stop: "Stop the task", stopText: "What the agents saved in the branch stays" },
   all: { title: "All tasks", text: "Search, epics, what was done before, what the agents noticed" },
 };
 export type Words = typeof en;

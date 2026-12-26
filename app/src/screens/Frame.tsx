@@ -9,17 +9,18 @@ const SECTIONS: [Section, string, IconName][] = [["tasks", "#/", "tasks"], ["age
 
 type Props = {
   section: Section; title: string; text?: string; waiting: number; notices: number; paused: boolean; dim?: boolean; offline?: boolean;
+  /** a screen inside of a section: where Back leads */ back?: { label: string; href: string };
   scope?: ReactNode; onPause: () => void; onAdd: () => void; children: ReactNode;
 };
 
 /** What every top screen has: the sections, the pause, adding a task, the notifications, the settings; on a phone the sections are at the bottom. */
-export function Frame({ section, title, text, waiting, notices, paused, dim, offline, scope, onPause, onAdd, children }: Props) {
+export function Frame({ section, title, text, waiting, notices, paused, dim, offline, back, scope, onPause, onAdd, children }: Props) {
   const words = useWords();
   const badge = (count: number) => count > 0 && <span className="badge" aria-hidden="true">{count}</span>;
   const pause = paused ? words.pause.resume : words.pause.button;
   return (
     <>
-      <header className="top" data-dim={dim || undefined}>
+      <header className="top" data-inside={back ? true : undefined} data-dim={dim || undefined}>
         <div className="scene" />
         <div className="wide">
           <div className="bar">
@@ -36,6 +37,7 @@ export function Frame({ section, title, text, waiting, notices, paused, dim, off
               <Link href="#/settings" aria-label={words.nav.settings}><Icon name="settings" /></Link>
             </div>
           </div>
+          {back && <Link className="back" href={back.href}><Icon name="back" />{back.label}</Link>}
           <div aria-live="polite"><h1>{title}</h1>{text && <p className="under">{text}</p>}</div>
           {scope}
         </div>

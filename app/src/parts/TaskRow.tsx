@@ -17,7 +17,7 @@ export const TaskWords = ({ task, place }: { task: Task; place?: number }) => (
 /** A task in a list: its status, title, what goes on, its number. The whole row opens it. */
 export const TaskRow = ({ task }: { task: Task }) => <Link className="row" href={`#/task/${task.id}`}><TaskWords task={task} /></Link>;
 
-type GroupProps = { title: string; count: number; href?: string; more?: string; children: ReactNode; foot?: ReactNode };
+type GroupProps = { title: string; count?: number; href?: string; more?: string; children: ReactNode; foot?: ReactNode };
 
 /** The tasks of one status. The heading opens the whole list; `more` says how many of it are not shown here. */
 export const Group = ({ title, count, href, more, children, foot }: GroupProps) => (

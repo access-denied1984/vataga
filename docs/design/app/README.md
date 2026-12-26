@@ -5,6 +5,8 @@ The design of the new app (#1504, part of #1503). The app will be called Kochet 
 - `mockup.html`: the whole app as one page that can be clicked through. Open it in a browser, or
   [on the site](https://access-denied1984.github.io/vataga/pr-preview/design/). The row at the bottom switches the state shown:
   a decision waits, all goes well, ten decisions, the work stands still, no connection, the first start; night and day.
+- `../../../app/`: the parts and the screens in React, seen in Storybook (`npm run storybook` in `app/`). Where they differ from the
+  mockup, they are right: a remark on a task that is done or waits for the merge has its place there only.
 - `phone/`, `computer/`: the main screens as pictures.
 - `functions.md`: what the page, the API and the command line can do today, and where it is in the app.
 - `../../../product/app/`: the rules of the app.
