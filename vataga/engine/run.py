@@ -85,6 +85,7 @@ from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
 from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushContentRefused, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
+from .fact_registry import FACTS
 from .works_on import WORKS_ON
 from ..intake.domain.budget import RateLimited, busy_text
 
@@ -684,6 +685,21 @@ def run_comment_task(ctx, node):
     text = with_tests(text, found.get("tasks"))
     comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
+
+
+def run_comment(ctx, node):
+    """Writes one comment on the task of the reference: `args.text`, then a line for each string of the fact `args.why_from`. It needs no
+    recover of its own: a step found started runs again, and the write gate answers for the write that was already made. The gate
+    knows this write by its place (`context.by_place`), so the step that runs again reads the reasons anew."""
+    if ctx.works is not WORKS_ON["task"]:
+        return Aborted("comment: the reference is no task")
+    given, name = ctx.args.get("text"), ctx.args.get("why_from")
+    reasons = FACTS[name].read(ctx.facts) if name else ()
+    text = "\n\n".join(part for part in (given, "\n".join(f"- {one}" for one in reasons)) if part)
+    if not text:        # the reasons of `why_from` may be gone: there is nothing to write
+        return Done("ok", {"skipped": True}) if name else Aborted("comment: the node's args give no `text` and no `why_from`")
+    with context.by_place():
+        return Done("ok", {"comment": ctx.tracker.comment(ctx.facts.task.number, text)})
 
 
 def note_filed(ctx, role, tasks, unless_asked):
@@ -2210,10 +2226,14 @@ def asked_per(ctx):
     return {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}
 
 
-def shown(ctx, step):
-    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), the parts of a split
-    or the replies to the threads."""
-    return preview(ctx, ctx.flow.consumes(step))
+def shown(ctx, step, reason=""):
+    """What the owner is shown with the question of `step`, under its text: the reasons of an ask node's `why_from`, then `reason` (why the
+    answering role left it to the owner) or else the draft it approves (its event, body and number of comments), the parts of a split or the
+    replies to the threads."""
+    said = ctx.flow.why_of(step, ctx.facts) if isinstance(ctx.flow, SchemeFlow) else []
+    under = reason or preview(ctx, ctx.flow.consumes(step)).get("shows")
+    text = "\n\n".join(part for part in ("\n".join(f"- {one}" for one in said), under) if part)
+    return {"shows": text} if text else {}
 
 
 def preview(ctx, field):
@@ -2237,7 +2257,9 @@ def ask_run(ctx, step, reason=""):
     more = {"text": node.text, "recommended": node.recommended} if node else {}
     if node and step in scheme_check.failure_asks(ctx.flow.scheme):
         more["holds"] = True      # the question holds the task until it is answered, also once the interrupt no longer holds
-    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
+    if node and node.why_from:      # recorded also when empty: a question whose reasons are gone is asked again without them
+        more["why_said"] = list(ctx.flow.why_of(step, ctx.facts))
+    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step, reason)})
     return Pending("waiting for the owner")
 
 
@@ -3608,6 +3630,7 @@ ACTIONS = {      # the actions a node's `do` names
     SETUP: action("command", setup_run, "ok", "failed", recover=setup_recover),
     "members": action("tracker", run_members, "ok", "partial"),
     "add tasks": action("tracker", run_add_tasks, "ok", "partial", "none"),
+    "comment": action("tracker", run_comment, "ok"),
     "comment on task": action("tracker", run_comment_task, "ok", "no task"),
     "close finding": action("tracker", run_close_finding, "ok"),
     "branch": action("git", git_branch, "ok", "no target"),

@@ -116,10 +116,15 @@ class SchemeFlow:
         found = self.scheme.nodes.get(node)
         if found is None or found.kind != "wait" or not (found.why or found.why_from):
             return None
-        value = FACTS[found.why_from].read(facts) if found.why_from else ()
-        reasons = [str(one) for one in ([value] if isinstance(value, str) else value or ()) if one]
+        reasons = self.why_of(node, facts)
         text = ": ".join(part for part in (found.why, "; ".join(reasons)) if part)
         return text, reasons, found.notice
+
+    def why_of(self, node, facts):
+        """The reasons the fact `why_from` of `node` holds now: a text is one reason; [] for a node that names none."""
+        found = self.scheme.nodes.get(node)
+        value = FACTS[found.why_from].read(facts) if found is not None and found.why_from else ()
+        return [str(one) for one in ([value] if isinstance(value, str) else value or ()) if one]
 
     def waits_on_fact(self, decision):
         found = self._wait(decision)
