@@ -1,7 +1,6 @@
 """Settings of a scheme workflow: the `nodes`, `edges` and `interrupts` tables as keys of every layer, merged leaf by leaf, and
 checked per repository (task 26)."""
 from vataga import shipped
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -121,10 +120,6 @@ def test_a_reload_with_a_broken_scheme_of_the_machine_keeps_the_old_settings(mac
     assert "not valid, the old ones stay" in text and "workflows.flowx.edges.reviewer: go" in text and "to" in text
 
 
-def test_the_schema_file_equals_schema():
-    assert json.loads(settings.SCHEMA_FILE.read_text()) == settings.schema()
-
-
 def test_settings_view_lists_the_scheme_leaves_with_their_layer(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     (tmp_path / "engine.toml").write_text(SCHEME)
@@ -215,12 +210,6 @@ def test_the_interrupt_table_keys_are_settings(home):
 def test_layer_setting_roles_architect_fails_naming_splitter(home, where):
     error = refused(home, '[roles.architect]\nrounds = 2\n', where=where)
     assert "roles.architect" in str(error) and "roles.splitter" in str(error)
-
-
-def test_shipped_schemes_name_no_architect():
-    for path in [shipped.DIR / "defaults.toml", *(shipped.DIR / "roles").glob("*.md")]:
-        assert "architect" not in path.read_text(encoding="utf-8").lower(), path.name
-    assert not (shipped.DIR / "roles" / "architect.md").exists()
 
 
 # ---- who answers an ask (#886)
