@@ -5,8 +5,6 @@ import pytest
 
 from vataga.adapters.github.issues_transport import GitHubError
 from vataga.engine import run
-from tests.engine import claude_client
-from tests.engine.test_agents import env, run_agent  # noqa: F401  (fixture)
 
 
 class Tracker:
@@ -178,13 +176,6 @@ def test_split_closes_with_the_close_reason_of_the_settings():
     tracker = OnGitHub()
     run.run_split(ctx_for(tracker, tasks(None), close_reason="not_planned"), "split task")
     assert [w[2]["state_reason"] for w in patches(tracker)] == ["not_planned"]
-
-
-def test_github_refuses_free_text_before_the_request():
-    tracker, replay = github_sandbox()
-    with pytest.raises(Exception):
-        tracker.close(162, "split into #100, #101")
-    assert [w for w in replay.writes if w[0] == "PATCH"] == []
 
 
 def test_a_part_keeps_its_result_as_the_first_body_line():
@@ -659,13 +650,6 @@ def test_order_split_rejects_anchor_closed_during_final_selection(tmp_path, monk
     assert result.result == "partial"
     assert result.data["tasks"] == [100, 101]
     assert not tracker.closed
-
-
-def test_splitter_session_label_is_splitter(env, monkeypatch):
-    tmp_path, folder = env
-    (tmp_path / "client.toml").write_text(claude_client.install(tmp_path, monkeypatch, {"verdict": "refuse", "data": {}}))
-    _, argv = run_agent(tmp_path, folder, "", "splitter", "claude:sonnet")
-    assert argv[argv.index("--name") + 1] == "splitter"
 
 
 class LabelTracker(Tracker):

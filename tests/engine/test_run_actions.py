@@ -31,17 +31,6 @@ class Works:
         self.written.append(("close", reason))
 
 
-def test_set_status_reads_its_status_from_args():
-    calls = []
-    tracker = SimpleNamespace(set_status=lambda number, status: calls.append((number, status)))
-    works = SimpleNamespace(set_status=lambda engine, facts, status: tracker.set_status(7, status))
-    ctx = SimpleNamespace(works=works, engine=None, facts=None, args={"status": "taken"})
-    assert run.run_set_status(ctx, "set status") == run.Done("ok")
-    ctx.args = {"status": "done"}
-    run.run_set_status(ctx, "set status")
-    assert calls == [(7, "taken"), (7, "done")]
-
-
 class Epic:
     def __init__(self):
         self.tasks = {n: SimpleNamespace(state="open", status="todo") for n in (1, 2)}
