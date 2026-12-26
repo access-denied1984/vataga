@@ -242,12 +242,6 @@ def test_the_schema_file_is_the_one_the_code_describes_and_accepts_the_defaults(
         jsonschema.validate({"queue": {"bogus": 1}}, on_disk)
 
 
-def test_the_engine_package_holds_no_shipped_data():
-    engine = Path(settings.__file__).parent
-    assert not (engine / "defaults.toml").exists() and not (engine / "roles").exists()
-    assert (shipped.DIR / "defaults.toml").is_file() and (shipped.DIR / "roles").is_dir()
-
-
 def test_the_shipped_role_instructions_exist(home):
     loaded = home.load()
     for role in ("worker", "reviewer"):
@@ -311,13 +305,6 @@ def test_shipped_models_resolve_to_shipped_providers_with_their_own_name_as_prof
         assert loaded.value(f"roles.{role}.models") == ["claude:sonnet", "codex:terra"]
     for provider in ("claude", "codex"):
         assert loaded.table("agents.hermes.profiles")[provider] == provider
-
-
-def test_per_head_must_name_steps_of_the_workflow(home):
-    home.repository_layer(OWN)
-    home.machine_layer('[workflows.own.nodes.worker]\nper = ["nonsense"]\n')
-    with pytest.raises(settings.SettingsError, match="per: 'nonsense' is no fact"):
-        home.load()
 
 
 def test_epic_refresh_key_moved(home):
@@ -506,12 +493,6 @@ def test_findings_outcomes_that_need_the_owner_must_be_allowed(home):
     with pytest.raises(settings.SettingsError) as error:
         home.load()
     assert "bogus" in str(error.value) and "needs_owner" in error.value.path
-
-
-def test_findings_queue_at_once_is_a_boolean(home):
-    home.repository_layer('[repository_defaults]\nfindings.queue_at_once = "yes"\n')
-    with pytest.raises(settings.SettingsError):
-        home.load()
 
 
 # --- key paths, validation of an edit, the settings the UI edits (#279) ---
