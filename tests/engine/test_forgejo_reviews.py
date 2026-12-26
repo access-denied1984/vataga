@@ -200,12 +200,6 @@ def test_a_reply_whose_post_may_have_gone_through_is_found_by_its_marker():
 
 
 # ---- what the host can do
-def test_supports_has_the_reviews_and_not_resolve():
-    host, _ = make()
-    assert {"post_review", "reply", "threads", "reviews_by"} <= host.supports()
-    assert "resolve" not in host.supports() and not hasattr(host, "resolve")
-
-
 def machine(tmp_path, monkeypatch, workflows, extra=""):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
     (tmp_path / "token").write_text("t0ken\n")

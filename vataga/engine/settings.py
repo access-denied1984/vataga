@@ -19,11 +19,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from ..accounts.governor import CREDITS
 from ..dispatch.application.problems import PLACES
 from ..plan.adapters import parser_named
+from ..plan.application import contract_names
 from . import machine_file, notify
 from . import scheme as schemes
 from .agents import NAMES
@@ -58,6 +61,13 @@ IPV6_PATTERN = "(?:" + "|".join(_IPV6) + ")"
 URL_PORT = r"0*(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])"
 HUB_URL_PATTERN = (r"^(?:|https://(?:[A-Za-z0-9._~-]+|\[" + IPV6_PATTERN + r"\])(?::" + URL_PORT
                    + r")?(?:[/?][^\s#]*)?|http://(?:localhost|127\.0\.0\.1):" + URL_PORT + r"(?:[/?][^\s#]*)?)$")
+
+
+class FilingRule(NamedTuple):
+    """A rule of the filing contract: `holds` is a condition a task has to meet, `says` the template of what it lacks when it does not."""
+    name: str
+    holds: str
+    says: str
 
 
 class SettingsError(Exception):
@@ -194,9 +204,17 @@ CARDS = Table({
     "size_labels": Leaf("table", description="`{key: label}`: the `size` a part carries (a key of this table) and the tracker label it is made with. The actions `split task` and `add tasks` turn a `size` into a label (`add tasks` beside its own `args.labels`; it takes only the sizes `s`, `m` and `l`). A label the repository lacks is not created: the card is made without it and a notice says so."),
 })
 
+# `….task_filing.contract.<rule>`: one thing a task has to hold (docs/engine-settings.md, "task_filing.contract").
+FILING_RULE = Table({
+    "holds": Leaf("str", description="A condition over the fields of the repository's parser and `labels`: false, the task breaks the rule."),
+    "says": Leaf("str", description="What is missing when the rule is broken; `{name}` is a field of the parser or `labels`."),
+    "disabled": Leaf("bool", description="true: the rule of a lower layer is not asked."),
+})
+
 # `repository_defaults.task_filing` and `repositories.<r>.task_filing`: how a task is filed (docs/engine-settings.md, "task_filing").
 TASK_FILING = Table({
     "parser": Leaf("str", empty=True, description="The parser that reads a task: `steps` (the plan is the section `## Steps`), `\"\"` (no plan, no fields), else an entry point of the group `vataga.plan.parsers`, which every machine that loads the settings has installed."),
+    "contract": Each(FILING_RULE),
 })
 
 # `repository_defaults.approvals` and `repositories.<r>.approvals`: whether each of these writes waits for the owner's yes.
@@ -344,6 +362,7 @@ NODE = Table({
     "approves": Leaf("str", enum=("head", "target")),
     "interruptible": Leaf("bool", description="A `wait` node an interrupt may leave."),
     "join": Table({"of": _words("The id of the `fork` this join collects.")}),
+    "notice": Leaf("bool", description="true: a `wait` node with `why` or `why_from` also opens a notice in the inbox while it holds."),
     "disabled": Leaf("bool", description="true: the node of a lower layer is removed."),
 })
 EDGE = Table({
@@ -1668,6 +1687,62 @@ class Settings:
                 own = f"repositories.{repository}.task_filing.parser"
                 self.fail(own if own in self.values else "repository_defaults.task_filing.parser", f"cannot be used: {error}", repository or None)
 
+    def filing_rule_paths(self, repository):
+        """`{rule: {key: path}}` of the filing contract `repository` asks, in the order of the settings: the rules of `repository_defaults`,
+        then its own, each key from its own where it is set. A disabled rule is not there."""
+        rules = {}
+        for head in (("repository_defaults",), ("repositories", repository)):
+            for path in self.values:
+                parts = self.segments[path]
+                if parts[:-2] == (*head, "task_filing", "contract"):
+                    rules.setdefault(parts[-2], {})[parts[-1]] = path
+        return {name: paths for name, paths in rules.items() if not ("disabled" in paths and self.value(paths["disabled"]))}
+
+    def filing_contract(self, repository):
+        """The `FilingRule`s `repository` asks of a task, in the order of the settings; () without a contract."""
+        return self.derived(("filing contract", repository), lambda: tuple(
+            FilingRule(name, self.value(paths["holds"]), self.value(paths["says"])) for name, paths in self.filing_rule_paths(repository).items()))
+
+    def check_filing_contract(self):
+        """Every rule a repository asks has `holds`, a condition, and `says`, a template, and both read only what its parser gives."""
+        repositories = self.names("repositories")
+        for repository in repositories:
+            self.check_filing_rules(repository)
+        # without a parser of their own, `repository_defaults` are only what the repositories build on, each checked above
+        if not repositories or self.value("repository_defaults.task_filing.parser"):
+            self.check_filing_rules("")
+
+    def check_filing_rules(self, repository):
+        from . import cel
+        rules = self.filing_rule_paths(repository)
+        if not rules:
+            return
+        parser = self.repository_value(repository, "task_filing.parser")
+        names = contract_names(parser_named(parser))
+        scope = SimpleNamespace(name=lambda parts: cel.Sig(names[".".join(parts)]) if ".".join(parts) in names else None,
+                                call=lambda name, args: None)
+        for paths in rules.values():
+            some = next(iter(paths.values()))
+            for key in ("holds", "says"):
+                if key not in paths:
+                    self.fail(some.rsplit(".", 1)[0], f"has no {key}", repository or None, self.layer(some))
+            holds, says = paths["holds"], paths["says"]
+            if not parser:
+                self.fail(holds, "cannot be used: the repository names no parser", repository or None)
+            try:
+                cel.check(cel.parse(self.value(holds)), scope)
+            except cel.CelError as error:
+                self.fail(holds, f"cannot be used: {error}", repository or None)
+            try:
+                read = [(name, spec or conversion) for _, name, spec, conversion in string.Formatter().parse(self.value(says)) if name is not None]
+            except ValueError as error:
+                self.fail(says, f"is not a valid template ({error})", repository or None)
+            for name, formatted in read:
+                if name not in names:
+                    self.fail(says, f"cannot be used: unknown name {name}", repository or None)
+                if formatted:
+                    self.fail(says, "cannot be used: a placeholder is only `{name}`", repository or None)
+
     def check_pauses(self):
         """`providers.<p>.paused_until` is `"always"` or an ISO 8601 time with an offset."""
         for path in self.values:
@@ -1697,6 +1772,7 @@ class Settings:
         self.check_look()
         self.check_languages()
         self.check_task_parsers()
+        self.check_filing_contract()
         self.check_ports()
         self.check_pauses()
         self.check_adapters()

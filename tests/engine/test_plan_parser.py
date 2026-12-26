@@ -65,6 +65,7 @@ def test_the_hub_counts_the_steps_of_the_parser(boxes, home, tmp_path):
 
 
 def test_the_settings_name_the_parser_of_a_repository(home):
+    home.machine_layer('[repository_defaults.task_filing]\nparser = "steps"\n')
     loaded = home.load()
     assert loaded.value("repository_defaults.task_filing.parser") == "steps"
     assert isinstance(plan_steps.parser_of(loaded, "o/r"), StepsParser)

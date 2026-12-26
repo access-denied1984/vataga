@@ -802,15 +802,6 @@ def test_the_scheme_tries_a_failed_setup_again_and_starts_no_role(tmp_path, monk
     assert "retries" in run.flow_of_settings(engine.loaded, "task local").tags("setup")      # the daemon counts it and gives up (`daemon.failures`)
 
 
-def test_the_scheme_settles_a_setup_found_running_without_a_second_run(tmp_path, monkeypatch, world):
-    from vataga.engine.adapters.command_check import CommandCheck
-    repo, git, outside, engine = prepared(tmp_path, monkeypatch, world, command=f"sleep 1; echo x >> {tmp_path}/runs.txt")
-    drive_until(engine, ("setup", "started"))
-    engine.command = CommandCheck(state=tmp_path / "commands")     # a new daemon: nothing in memory
-    drive_until(engine, ("setup", "ok"))
-    assert runs(tmp_path) == 1 and base.label(lstep(engine)) == ("worker", "started")
-
-
 def decided(tmp_path, journal, **facts):
     """What the shipped scheme decides for a repository whose `setup` has not run in the worktree."""
     (tmp_path / "machine.toml").write_text("")

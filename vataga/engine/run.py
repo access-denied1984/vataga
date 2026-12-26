@@ -85,6 +85,7 @@ from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
 from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushContentRefused, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
+from .fact_registry import FACTS
 from .works_on import WORKS_ON
 from ..intake.domain.budget import RateLimited, busy_text
 
@@ -684,6 +685,21 @@ def run_comment_task(ctx, node):
     text = with_tests(text, found.get("tasks"))
     comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
+
+
+def run_comment(ctx, node):
+    """Writes one comment on the task of the reference: `args.text`, then a line for each string of the fact `args.why_from`. It needs no
+    recover of its own: a step found started runs again, and the write gate answers for the write that was already made. The gate
+    knows this write by its place (`context.by_place`), so the step that runs again reads the reasons anew."""
+    if ctx.works is not WORKS_ON["task"]:
+        return Aborted("comment: the reference is no task")
+    given, name = ctx.args.get("text"), ctx.args.get("why_from")
+    reasons = FACTS[name].read(ctx.facts) if name else ()
+    text = "\n\n".join(part for part in (given, "\n".join(f"- {one}" for one in reasons)) if part)
+    if not text:        # the reasons of `why_from` may be gone: there is nothing to write
+        return Done("ok", {"skipped": True}) if name else Aborted("comment: the node's args give no `text` and no `why_from`")
+    with context.by_place():
+        return Done("ok", {"comment": ctx.tracker.comment(ctx.facts.task.number, text)})
 
 
 def note_filed(ctx, role, tasks, unless_asked):
@@ -2210,10 +2226,14 @@ def asked_per(ctx):
     return {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}
 
 
-def shown(ctx, step):
-    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), the parts of a split
-    or the replies to the threads."""
-    return preview(ctx, ctx.flow.consumes(step))
+def shown(ctx, step, reason=""):
+    """What the owner is shown with the question of `step`, under its text: the reasons of an ask node's `why_from`, then `reason` (why the
+    answering role left it to the owner) or else the draft it approves (its event, body and number of comments), the parts of a split or the
+    replies to the threads."""
+    said = ctx.flow.why_of(step, ctx.facts) if isinstance(ctx.flow, SchemeFlow) else []
+    under = reason or preview(ctx, ctx.flow.consumes(step)).get("shows")
+    text = "\n\n".join(part for part in ("\n".join(f"- {one}" for one in said), under) if part)
+    return {"shows": text} if text else {}
 
 
 def preview(ctx, field):
@@ -2237,7 +2257,9 @@ def ask_run(ctx, step, reason=""):
     more = {"text": node.text, "recommended": node.recommended} if node else {}
     if node and step in scheme_check.failure_asks(ctx.flow.scheme):
         more["holds"] = True      # the question holds the task until it is answered, also once the interrupt no longer holds
-    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
+    if node and node.why_from:      # recorded also when empty: a question whose reasons are gone is asked again without them
+        more["why_said"] = list(ctx.flow.why_of(step, ctx.facts))
+    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step, reason)})
     return Pending("waiting for the owner")
 
 
@@ -3608,6 +3630,7 @@ ACTIONS = {      # the actions a node's `do` names
     SETUP: action("command", setup_run, "ok", "failed", recover=setup_recover),
     "members": action("tracker", run_members, "ok", "partial"),
     "add tasks": action("tracker", run_add_tasks, "ok", "partial", "none"),
+    "comment": action("tracker", run_comment, "ok"),
     "comment on task": action("tracker", run_comment_task, "ok", "no task"),
     "close finding": action("tracker", run_close_finding, "ok"),
     "branch": action("git", git_branch, "ok", "no target"),
@@ -3899,6 +3922,39 @@ def waits_in_force(entries, what):
 def tracker_waits(entries):
     """The waits for the tracker in force: each begins a period of its own."""
     return waits_in_force(entries, "tracker_read")
+
+
+def reason_waits(entries):
+    """`{token: (index, entry)}` of the waits that say why they hold (`keep_reason_waits`) and that the journal does not show as left."""
+    found = {}
+    for index, item in enumerate(entries):
+        if item.get("action") == "stop" or "stopping" in item or "ended" in item:
+            found.clear()
+        elif "reasons" in item:
+            found[entries_module.token_of(item)] = (index, item)
+        elif item.get("gone") or "step" in item or "asked" in item or "aborted" in item or ("started" in item and item.get("handle")):
+            found.pop(entries_module.token_of(item), None)
+    return found
+
+
+def keep_reason_waits(ctx, decisions):
+    """The waiting entry of each branch that stands at a wait with reasons, once per change of them, and the end of one a branch has left."""
+    if not isinstance(ctx.flow, SchemeFlow):
+        return
+    standing = reason_waits(ctx.journal.read())
+    wanted = {}
+    for decision in decisions:
+        if isinstance(decision, Wait) and (said := ctx.flow.reasons_of(decision.step, ctx.facts)) is not None:
+            text, reasons, notice_too = said
+            wanted[decision.token] = {"waiting": decision.step, "reason": text, "reasons": reasons, **({"inbox": True} if notice_too else {}),
+                                      "source": "engine", **({"token": decision.token} if decision.token else {})}
+    for token, (_, entry) in standing.items():
+        if token not in wanted:
+            ctx.journal.append({"waiting": entry["waiting"], "gone": True, "source": "engine", **({"token": token} if token else {})})
+    for token, entry in wanted.items():
+        last = standing.get(token)
+        if last is None or any(last[1].get(key) != entry.get(key) for key in ("waiting", "reason", "reasons", "inbox")):
+            ctx.journal.append(entry)
 
 
 def journal_waiting(ctx, step, note, wait={}):
@@ -4474,6 +4530,7 @@ def advance_step(ctx):
         if refused is not None:
             return refused
     decisions = workflow.decisions(facts, entries)
+    keep_reason_waits(ctx, decisions)
     tokens = len(workflow.active_tokens(facts, entries))
     launchable = [d for d in decisions if isinstance(d, Step) and d.token not in busy_tokens]
     if engine.hold:
@@ -4574,6 +4631,9 @@ def idle(ctx, decision, record_only=False):
         return None
     if isinstance(decision, Wait) and ask_stands(ctx.engine.loaded, ctx.engine.repository, workflow, decision.step):
         return pass_owner_yes(ctx, decision.step)
+    if isinstance(decision, Wait) and isinstance(workflow, SchemeFlow) and (said := workflow.reasons_of(decision.step, facts)) is not None:
+        release_branch(ctx)     # the wait is journalled with its reasons (`keep_reason_waits`): no `notice` entry
+        return Outcome(decision, None, said[0])
     if isinstance(decision, Wait) and workflow.waits_on_fact(decision) and not workflow.waiting(decision):      # a holding gate has its row's note instead
         notice(ctx, decision.step)
         release_branch(ctx)

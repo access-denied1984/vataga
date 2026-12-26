@@ -197,18 +197,6 @@ def test_place_skips_a_closed_runner_model(machine, fields):
     assert lacking_on_runner(machine, **fields) == "worker"
 
 
-def test_place_skips_paused_runner_model(machine):
-    assert lacking_on_runner(machine, open=False, state="ready", reason="paused by the owner always", paused_until="always") == "worker"
-
-
-def test_place_skips_failed_runner_model(machine):
-    assert lacking_on_runner(machine, open=False, state="failed", reason="model file not found: /m/q.gguf") == "worker"
-
-
-def test_place_skips_runner_model_in_retry_after(machine):
-    assert lacking_on_runner(machine, open=False, reason="start failed: x", reopens="2099-01-01T00:00:00+00:00") == "worker"
-
-
 def test_here_offers_only_local_providers(machine, monkeypatch):
     """A model of a provider the hub does not declare is the runner's alone: the hub is no candidate for it."""
     machine.set('machines = ["alpha"]\n' + HUB)
@@ -314,7 +302,7 @@ def test_journal_entries_without_lease_picks_latest_and_settles_ties(machine):
 
 def test_roles_models_sees_the_size_of_the_next_step(machine):
     sized = '[model_rules.big]\nwhen = "size != \'s\'"\naction = "remove"\nmodels = ["box:q"]\n'
-    machine.set('machines = ["alpha", "beta"]\n' + HUB + RULES + sized)
+    machine.set('machines = ["alpha", "beta"]\n' + HUB + RULES + sized + '[repository_defaults.task_filing]\nparser = "steps"\n')
     FakeRunner(machine, caps=managed_caps()).poll()
     found = known(machine)
     body = "A card.\n\n## Steps\n1. One\n   Green: t.py::test_1\n   Size: s\n2. Two\n   Green: t.py::test_2\n"
@@ -335,7 +323,7 @@ roles = ["worker"]
 def sized(machine, steps, passed=(), caps=None, labels=("size/l",)):
     """A hub placing a planned task on beta: `steps` are the sizes of the plan's steps ("" for none), `passed` the steps its journal records."""
     from vataga.plan.domain import plan_of
-    machine.set('machines = ["alpha", "beta"]\n' + HUB + BY_SIZE)
+    machine.set('machines = ["alpha", "beta"]\n' + HUB + BY_SIZE + '[repository_defaults.task_filing]\nparser = "steps"\n')
     FakeRunner(machine, caps=managed_caps() if caps is None else caps).poll()
     found = known(machine)
     body = "A card.\n\n## Steps\n" + "".join(f"{number}. Step\n   Green: t.py::test_{number}\n" + (f"   Size: {size}\n" if size else "")

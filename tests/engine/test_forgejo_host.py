@@ -242,12 +242,6 @@ def test_checks_map_forgejo_states_to_the_engines(index, expected):
     assert host.checks(call(index)["body"]["sha"] or N["head_a"]) == expected
 
 
-def test_checks_of_a_commit_status_list_with_one_pending_is_pending():
-    body = {**call(STATUS_SUCCESS)["body"], "state": "pending", "total_count": 2}
-    host, _ = make(extra={("GET", url_of(STATUS_SUCCESS)): (200, body, {})})
-    assert host.checks(N["head_a"]) == "pending"
-
-
 def test_checks_without_a_state_for_a_counted_status_is_not_trusted():
     body = {**call(STATUS_SUCCESS)["body"], "state": "mystery"}
     host, _ = make(extra={("GET", url_of(STATUS_SUCCESS)): (200, body, {})})

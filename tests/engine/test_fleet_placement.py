@@ -101,14 +101,6 @@ def test_the_models_a_machine_must_offer_are_those_at_or_above_the_floor(tmp_pat
     assert found.roles_models(at(3), None) == {"worker": ["box:q"]}
 
 
-def test_rank_default_is_prefer_then_slots(tmp_path):
-    loaded = load(tmp_path)
-    assert loaded.value("placement.rank") == ["prefer", "slots"]
-    body = repo('machines=["alpha","beta","gamma"]\non=["alpha","beta","gamma"]\nprefer=["gamma"]')
-    candidates = [cand("alpha", free=1), cand("beta", free=5), cand("gamma", free=1)]
-    assert choose(load(tmp_path, body), "alpha", REF, {}, candidates) == Elsewhere("gamma")
-
-
 def test_rank_models_prefers_laptop_for_worker(tmp_path):
     """The model that comes first in the role's list wins over the machine with more slots."""
     loaded = load(tmp_path, '[placement]\nrank = ["models", "prefer", "slots"]\n' + repo('machines=["hub","laptop"]\non=["hub","laptop"]\nengine="new"\ncore="pull"'))

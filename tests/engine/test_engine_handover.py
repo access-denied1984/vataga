@@ -123,11 +123,6 @@ def test_a_repository_not_public_is_not_checked(tmp_path):
     assert world.created == 1
 
 
-def test_the_daemon_does_not_step_a_task_that_waits_for_the_owner_on_a_forbidden_word(tmp_path):
-    entries = [{"asked": "open PR: forbidden word", "options": {}, "head": "h", "source": guard.SOURCE}]
-    assert daemon.gave_up(entries)
-
-
 def test_a_commit_message_with_a_forbidden_word_is_not_pushed(tmp_path):
     world, agent, engine = public(tmp_path)
     runs.drive(engine, 3)

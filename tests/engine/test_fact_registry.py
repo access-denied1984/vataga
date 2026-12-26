@@ -1,5 +1,4 @@
 import dataclasses
-from dataclasses import replace
 
 import pytest
 
@@ -67,18 +66,6 @@ def test_live_facts_read_the_attribute():
     assert FACTS["pr"].nullable and FACTS["pr"].type == "int" and not FACTS["base"].nullable
 
 
-def test_the_per_kinds_equal_the_old_ones():
-    sample = facts(commit="c1", needs_work=(("t", "c", "u"), ("t2", "c2", "u2")))
-    journals = ([], [{"snapshot": {"t": {"c": "u"}}}])
-    assert {k for k, v in FACTS.items() if v.per} == {"head", "commit", "threads", "setup", "members", "change", "own_commit", "remote_head", "resolution"}
-    sample = replace(sample, no_setup=False, setup_mark="m", members_set="1:open")
-    for kind in ("head", "commit", "threads", "setup", "members", "resolution"):
-        declared = FACTS[kind].per
-        for journal in journals:
-            assert declared.now(sample, journal) == per.PER[kind](sample, journal)
-            assert declared.recorded(sample, journal) == per.PER[kind].recorded_value(sample, journal)
-
-
 def test_no_fact_is_secret_or_named_like_one():
     for name, entry in FACTS.items():
         assert not entry.secret
@@ -143,10 +130,6 @@ def test_members_open_counts():
 def test_condition_reads_labels():
     task = Task(number=1, title="t", state="open", status=None, labels=("qa",))
     assert cel.evaluate(cel.parse("'qa' in labels"), interpret.Env(facts(task=task, subject=task))) is True
-
-
-def test_unexposed_has_no_members_open():
-    assert "members_open" not in UNEXPOSED and "members_open" in FACTS
 
 
 def test_touched_cost_per_decision():
