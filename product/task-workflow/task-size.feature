@@ -45,3 +45,14 @@ Feature: The size of a task
       When the engine steps task 1 until it waits
       Then a task is filed for the remainder "show the export errors in the list" by "add tasks"
       And the worker of task 1 is run again with the answer
+
+    @target @task-1583
+    Scenario: The splitter is told what its task lacks before anything is filed
+      Given the orchestrator answers the questions of task 1
+      And cards are filed without asking
+      And the repository asks every task for a plan
+      And the worker of task 1 asks "the task holds two mechanisms"
+      And the orchestrator answers with the remainder "show the export errors in the list"
+      And task 1 has a plan of one step
+      When the engine steps task 1 until it waits
+      Then the splitter is told "the task has no plan", and nothing is filed for the remainder

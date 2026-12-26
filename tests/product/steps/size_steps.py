@@ -28,6 +28,12 @@ def _orchestrator_answers(scene):
     plan(scene)["extra"] += f'[repositories.{REPOSITORY}.questions]\nanswered_by = "orchestrator"\n'
 
 
+@given("the repository asks every task for a plan")
+def _asks_for_plan(scene):
+    plan(scene)["extra"] += (f'[repositories.{REPOSITORY}.task_filing]\nparser = "steps"\n'
+                             f'[repositories.{REPOSITORY}.task_filing.contract."a plan"]\nholds = "steps > 0"\nsays = "the task has no plan"\n')
+
+
 @given(parsers.parse('the worker of task 1 answers "{verdict}" with two parts'))
 def _worker_answers(scene, verdict):
     parts = [{"title": "Parse the file", "body": "Read it.", "result": "a file gives records"},
@@ -47,6 +53,11 @@ def _orchestrator_remainder(scene, text):
     gathered = plan(scene)["verdicts"]
     gathered[("orchestrator", 1)] = ("answer", answer)
     gathered[("splitter", None)] = ("remainder", {"tasks": [{"title": text, "body": "Show them.", "result": f"{text}."}]})
+
+
+@given("task 1 has a plan of one step")
+def _has_plan(scene):
+    running(scene).world.task_bodies[1] = "Show the export.\n\n## Steps\n1. The file is parsed\n   Green: tests/test_file.py::test_parsed\n"
 
 
 @when("the engine starts the worker of task 1")
@@ -84,6 +95,18 @@ def _no_edge(scene):
 @then(parsers.parse('it has no step "{name}"'))
 def _no_step(scene, name):
     assert name not in scene.scheme.nodes
+
+
+@then(parsers.parse('the splitter is told "{problem}", and nothing is filed for the remainder'))
+def _splitter_told(scene, problem):
+    engine = scene.ctx.engine
+    [name] = [name for repository, name in Journal.all(engine.state) if repository == REPOSITORY and name.startswith(REMAINDER_PREFIX)]
+    for _ in range(40):
+        if isinstance(run.step(engine, Ref(REPOSITORY, "remainder", name, "")).decision, (End, Ask)):
+            break
+    told = [prompt for handle, prompt in engine.agent.prompts_by_handle.items() if ("splitter", None, handle) in engine.agent.starts]
+    assert len(told) > 1 and problem in told[1]
+    assert scene.ctx.world.filed == {}
 
 
 @then(parsers.parse('a task is filed for the remainder "{text}" by "{action}"'))
