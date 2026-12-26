@@ -5,6 +5,8 @@ html {
 }
 .app {
   background: var(--page); color: var(--text); font: 400 var(--size-text)/1.45 var(--font);
-  font-variant-numeric: tabular-nums; min-height: 100vh; box-sizing: border-box; padding: var(--space-4);
+  font-variant-numeric: tabular-nums; min-height: 100vh; box-sizing: border-box;
+  isolation: isolate;   /* the scene lies under the content and over this background */
 }
+.app.loose { padding: var(--space-4); }
 .app *, .app *::before { box-sizing: border-box; }

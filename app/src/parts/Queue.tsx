@@ -1,5 +1,6 @@
 import { type PointerEvent, useRef, useState } from "react";
 import { Menu, MenuItem, Popover } from "react-aria-components";
+import { Icon } from "./Icon";
 import { type Task, TaskWords } from "./TaskRow";
 
 export type QueueWords = { list: string; move: string; first: string; higher: string; lower: string; remove: string };
@@ -69,12 +70,12 @@ export function Queue({ tasks, words, onOrder, onRemove }: Props) {
           const dragged = drag?.id === task.id;
           return (
             <li key={task.id} className="row" data-line={line(index)} data-dragging={dragged || undefined} style={dragged ? { transform: `translateY(${drag.dy}px)` } : undefined}>
-              <a className="open" href={`#/task/${task.id}`}><TaskWords task={task} /></a>
+              <a className="open" href={`#/task/${task.id}`}><TaskWords task={task} place={index + 1} /></a>
               <button
                 type="button" className="grip" aria-haspopup="menu" aria-expanded={menu === task.id} aria-label={`${words.move}: ${task.title}`}
                 onPointerDown={(event) => start(event, task.id, index)} onPointerMove={go} onPointerUp={end} onPointerCancel={stop}
                 onClick={(event) => { if (moved.current) { moved.current = false; return; } grip.current = event.currentTarget; setMenu(task.id); }}
-              >≡</button>
+              ><Icon name="grip" /></button>
             </li>
           );
         })}
