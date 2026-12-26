@@ -1,6 +1,7 @@
 /* The names a part may use. A theme gives the values; no part names a colour, a size or a font by itself. */
 html {
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --near: 10px; --between: 14px; --row-pad: 15px; --side: 18px; --card-pad: 20px; --card-side: 28px; --pill: 999px;
   --touch: 44px;
   --size-row: 17px; --size-note: 15px; --size-group: 16px; --size-head: 60px; --size-under: 18px; --size-problem: 26px; --size-sheet: 24px; --size-task: 34px;
   --size-logo: 25px; --size-tab: 13px; --size-badge: 12px; --row-line: calc(var(--size-row) * 1.35);

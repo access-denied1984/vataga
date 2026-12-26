@@ -38,21 +38,29 @@ export const QueueByMenu: StoryObj = {
 export const QueueByDragging: StoryObj = {
   render: () => <Live />,
   play: async ({ canvasElement }) => {
-    const from = grip(canvasElement, /Move: The list shows/);
-    const [a, z] = [from, grip(canvasElement, /Move: Update the README/)].map((one) => one.getBoundingClientRect());
-    from.setPointerCapture = () => {};   // a made up pointer cannot be captured
-    const send = (type: string, y: number) => from.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", button: 0, clientX: a.x + 5, clientY: y }));
-    send("pointerdown", a.y + 10);
-    for (const y of [a.y + 30, z.bottom + 6]) send("pointermove", y);   // at once, as a quick finger does
-    send("pointerup", z.bottom + 6);
-    await waitFor(() => expect(order(canvasElement)).toEqual(["#22", "#23", "#21"]));
+    const middle = (title: RegExp) => { const box = grip(canvasElement, title).closest("li")!.getBoundingClientRect(); return box.y + box.height / 2; };
+    const move = async (title: RegExp, to: number) => {
+      const from = grip(canvasElement, title);
+      from.setPointerCapture = () => {};   // a made up pointer cannot be captured
+      const send = (type: string, y: number) => from.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", button: 0, clientX: from.getBoundingClientRect().x + 5, clientY: y }));
+      const start = middle(title);
+      send("pointerdown", start);
+      for (const y of [start + (to - start) / 2, to]) send("pointermove", y);   // at once, as a quick finger does
+      send("pointerup", to);
+    };
+    await move(/Move: The list shows/, middle(/Move: A long title/) + 4);
+    await waitFor(() => expect(order(canvasElement)).toEqual(["#22", "#21", "#23"]));
+    await move(/Move: Update the README/, middle(/Move: A long title/) - 4);
+    await waitFor(() => expect(order(canvasElement)).toEqual(["#23", "#22", "#21"]));
+    await move(/Move: Update the README/, middle(/Move: The list shows/) + 4);
+    await waitFor(() => expect(order(canvasElement)).toEqual(["#22", "#21", "#23"]));
   },
 };
 
 const answered = fn();
 const Asked = () => {
   const [draft, onDraft] = useState<Draft>({ text: "" });
-  return <Question over="An agent asks" title="Should an empty list be exported?" text="The export fails when the list is empty. The task does not say what is expected." options={[{ id: "file", label: "Yes, an empty file", detail: "The same as the other formats do", advised: true }, { id: "say", label: "No, say that there is nothing to export" }]} words={{ answer: "Answer", own: "In my own words", ownPlaceholder: "What to do", choose: "Choose one", advised: "Advised" }} draft={draft} onDraft={onDraft} onAnswer={answered} />;
+  return <Question over="An agent asks" title="Should an empty list be exported?" text="The export fails when the list is empty. The task does not say what is expected." options={[{ id: "file", label: "Yes, an empty file", detail: "The same as the other formats do", advised: true }, { id: "say", label: "No, say that there is nothing to export" }]} words={{ answer: "Answer", own: "In my own words", ownPlaceholder: "What to do", choose: "Choose one", advised: "Advised", ask: "Ask the agent" }} draft={draft} onDraft={onDraft} onAnswer={answered} />;
 };
 export const AgentQuestion: StoryObj = {
   render: () => <Asked />,

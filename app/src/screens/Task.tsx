@@ -1,9 +1,12 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Button as Plain } from "react-aria-components";
+import { Button } from "../parts/Button";
 import { type Act, Lead } from "../parts/Lead";
 import { Line } from "../parts/Line";
 import { Merge, type MergeData } from "../parts/Merge";
 import { type Draft, Question, type QuestionData } from "../parts/Question";
 import { type Remark, Remarks } from "../parts/Remarks";
+import { Choice, Sheet } from "../parts/Sheet";
 import { type Step, Steps } from "../parts/Steps";
 import { Group } from "../parts/TaskRow";
 import { useWords } from "../words";
@@ -17,21 +20,39 @@ export type TaskData = {
 };
 export type TaskActions = {
   draft: Draft; onDraft: (draft: Draft) => void; onAnswer: (answer: { option?: string; text?: string }) => void; onMerge: () => void; onReturn: (remark: string) => void;
-  onAct: (id: string) => void; onRemark: (text: string) => void; onOffer: (id: string, yes: boolean) => void; onStop: () => void; onPause: () => void; onAdd: () => void;
+  /** an act of `now`; `restart` is asked about here and comes as `onRestart` */ onAct: (id: string) => void; onRestart: (keepBranch: boolean) => void; onRemark: (text: string) => void; onOffer: (id: string, yes: boolean) => void; onStop: () => void; onPause: () => void; onAdd: () => void;
 };
 type Props = { data: TaskData; waiting: number; notices: number } & TaskActions;
 
 export function Task({ data, waiting, notices, ...on }: Props) {
   const words = useWords();
   const { now } = data;
+  const [asks, ask] = useState<"stop" | "restart" | null>(null);
+  const place = useRef<HTMLDivElement>(null);
+  const acted = useRef(false);
+  const title = now.kind === "ask" ? now.question.title : now.kind === "merge" ? words.merge.title(now.merge.branch) : now.title;
+  const [said, say] = useState("");
+
+  // the owner pressed a button and the card is another one: the focus goes to its first action, else to its title, and the title is read out
+  useEffect(() => {
+    if (!acted.current) return;
+    acted.current = false;
+    say(title);
+    const next = place.current?.querySelector<HTMLElement>(".acts .button:not([data-disabled])") ?? place.current?.querySelector<HTMLElement>("h2");
+    const wait = setTimeout(() => next?.focus());
+    return () => clearTimeout(wait);
+  }, [now.kind, title]);
+  const act = <T extends unknown[]>(what: (...given: T) => void) => (...given: T) => { acted.current = true; what(...given); };
+  const close = (what: () => void) => { ask(null); act(what)(); };
   const first: Record<Now["kind"], () => ReactNode> = {
-    ask: () => now.kind === "ask" && <Question {...now.question} words={words.question} draft={on.draft} onDraft={on.onDraft} onAnswer={on.onAnswer} />,
-    merge: () => now.kind === "merge" && <Merge data={now.merge} words={words.merge} onMerge={on.onMerge} onReturn={on.onReturn} />,
-    state: () => now.kind === "state" && <Lead {...now} onAct={on.onAct} />,
+    ask: () => now.kind === "ask" && <Question {...now.question} words={words.question} draft={on.draft} onDraft={on.onDraft} onAnswer={act(on.onAnswer)} />,
+    merge: () => now.kind === "merge" && <Merge data={now.merge} words={words.merge} onMerge={act(on.onMerge)} onReturn={act(on.onReturn)} />,
+    state: () => now.kind === "state" && <Lead {...now} onAct={(id) => (id === "restart" ? ask("restart") : act(on.onAct)(id))} />,
   };
   return (
     <Frame section="tasks" title={data.title} text={data.where} waiting={waiting} notices={notices} paused={false} back={{ label: words.nav.tasks, href: "#/" }} onPause={on.onPause} onAdd={on.onAdd}>
-      {first[now.kind]()}
+      <div ref={place}>{first[now.kind]()}</div>
+      <p className="unseen" role="status">{said}</p>
       {data.agents.length > 0 && <Group title={words.task.agents} count={data.agents.length}>{data.agents.map((one) => <Line key={one.id} label={one.name} detail={one.note} live={one.live} value={words.task.write} href={`#/agent/${one.id}`} />)}</Group>}
       <Remarks remarks={data.remarks} words={{ ...words.remarks, placeholder: data.idle ? words.remarks.idlePlaceholder : words.remarks.placeholder }} hint={data.idle ? words.remarks.idleHint : undefined} onAdd={on.onRemark} onOffer={on.onOffer} />
       {data.what && <Group title={words.task.what}><p className="what">{data.what}</p></Group>}
@@ -40,8 +61,16 @@ export function Task({ data, waiting, notices, ...on }: Props) {
         {data.journal && <Line label={words.task.journal} detail={words.task.journalText} href={data.journal} />}
         {data.changes && <Line label={words.merge.changes} detail={data.changes.text} href={data.changes.href} outside />}
         <Line label={words.task.open(data.tracker.name)} href={data.tracker.href} outside />
-        {data.canStop && <Line label={words.task.stop} detail={words.task.stopText} danger onPress={on.onStop} />}
+        {data.canStop && <Line label={words.task.stop} detail={words.task.stopText} danger onPress={() => ask("stop")} />}
       </Group>
+      <Sheet title={words.task.stopSure} text={words.task.stopText} isOpen={asks === "stop"} onClose={() => ask(null)}>
+        <div className="acts sheet-acts"><Button kind="danger" onPress={() => close(on.onStop)}>{words.task.stopYes}</Button><Button kind="quiet" onPress={() => ask(null)}>{words.task.keep}</Button></div>
+      </Sheet>
+      <Sheet title={words.task.restart} text={words.task.restartText} isOpen={asks === "restart"} onClose={() => ask(null)}>
+        <Choice label={words.task.old} detail={words.task.oldText} onPress={() => close(() => on.onRestart(true))} />
+        <Choice label={words.task.fresh} detail={words.task.freshText} onPress={() => close(() => on.onRestart(false))} />
+        <Plain className="plain-button" onPress={() => ask(null)}>{words.task.cancel}</Plain>
+      </Sheet>
     </Frame>
   );
 }

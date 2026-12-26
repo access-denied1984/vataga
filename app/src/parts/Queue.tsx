@@ -49,7 +49,7 @@ export function Queue({ tasks, shown = tasks.length, words, onOrder, onRemove }:
     held.current = { id, from, y: event.clientY, boxes };
   };
   const placeOf = (event: PointerEvent, { from, boxes }: Start) => {
-    const y = event.clientY - list.current!.getBoundingClientRect().top + list.current!.offsetTop;
+    const y = event.clientY - list.current!.getBoundingClientRect().top;   // the boxes are measured from the top of the list too
     return boxes.filter((box, at) => at !== from && y > box.top + box.height / 2).length;
   };
   const go = (event: PointerEvent) => {

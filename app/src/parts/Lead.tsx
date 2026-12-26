@@ -9,7 +9,7 @@ export const Lead = ({ over, live, title, text, acts = [], onAct, children }: Pr
   const buttons = acts.length > 0 && <div className="acts">{acts.map((one) => <Button key={one.id} kind={one.kind} onPress={() => onAct?.(one.id)}>{one.label}</Button>)}</div>;
   return (
     <section className="lead" data-tall={children ? true : undefined}>
-      <div><span className="over" data-live={live || undefined}>{over}</span><h2>{title}</h2>{text && <p>{text}</p>}</div>
+      <div><span className="over" data-live={live || undefined}>{over}</span><h2 tabIndex={-1}>{title}</h2>{text && <p>{text}</p>}</div>
       {children}{buttons}
     </section>
   );
