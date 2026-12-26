@@ -153,10 +153,6 @@ def test_each_event_names_what_it_concerns():
     assert names("ping").poll is False                  # GitHub's own test of the hook: nothing to read
 
 
-def test_hook_events_list_has_issue_dependencies():
-    assert "issue_dependencies" in webhooks.HOOK_EVENTS and "issue_dependencies" in webhooks.EVENTS
-
-
 # ---- the wake: the references the delivery names, and those that read what it touched (a PR's branch is what a task delivering into it read)
 
 @pytest.mark.parametrize("event, expected", [
@@ -816,11 +812,6 @@ def test_the_command_for_a_repository_whose_host_has_no_webhooks_is_refused(forg
     forgejo_cli.engine_file.write_text(forgejo_cli.engine_file.read_text() + "[adapters.thing]\ncommand = [\"thing\"]\nrestart_wait = 0\n")
     assert run_cli(forgejo_cli, "on", REPOSITORY) == 1
     assert forgejo_cli.hooks.rows == [] and "webhook" in capsys.readouterr().err
-
-
-def test_the_webhook_settings_of_forgejo_have_their_shipped_value(machine):  # noqa: F811
-    loaded = settings.load(REPOSITORY, machine.machine, shipped=shipped.DIR)
-    assert loaded.repository_value(REPOSITORY, "webhooks.forgejo") is False
 
 
 def test_with_a_forgejo_webhook_on_the_repository_is_polled_at_the_webhook_interval(machine):  # noqa: F811

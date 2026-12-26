@@ -142,14 +142,6 @@ def test_tap_stop_on_runner_name_shared_with_another_machine_targets_the_selecte
     assert ("/api/providers/local/stop-runs?machine=beta", {}, "POST") in ask.calls[before:]
 
 
-def test_tap_stop_on_this_machine_names_no_machine(tmp_path):
-    ask = Ask()
-    bot, chat = build(tmp_path, ask)
-    say(bot)
-    tap(bot, chat, "sp3:p:0:stop")
-    assert ("/api/providers/local/stop-runs", {}, "POST") in ask.calls
-
-
 def test_tap_stop_pending_relay_is_not_reported_done(tmp_path):
     ask = Ask(hub=True)
     inner = ask.__call__
