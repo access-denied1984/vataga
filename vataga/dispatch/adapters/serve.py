@@ -27,6 +27,7 @@ from vataga import shipped
 from vataga.dispatch.adapters.store import HELD_SLOTS, NO_GENERATION, Store
 from vataga.dispatch.adapters import facts, front, hub, jobs, notices, remote as hub_link, runs
 from vataga.dispatch.adapters.door import Door
+from vataga.dispatch.adapters.listened import Listened
 from vataga.dispatch.application import ready as events
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.application.leases import inherit_leases, renew_leases, return_expired, take_ready
@@ -179,6 +180,7 @@ class Core:
         self.unloaded = {}       # the repositories whose settings did not load at the last try
         self.connected = {}      # repository -> its last engine: the runs of a repository that stops meanwhile are watched through it
         self.failed_pass = set()        # the repositories whose last pass failed: an event does not bring the next one forward
+        self.listened = {}              # repository -> what its tracker answered in its last pass, or the one under way (`Listened`)
         self.busy_until = {}            # by repository, when the source that ended its last pass may be asked: no pass starts before
         self.passing, self.next_pass, self.versions = {}, {}, {}      # the discovery pass in flight by repository, when each is next due, the version last found
         self.seen, self.next_look, self.next_renew, self.next_watch = daemon.settings_signature(self.machine_file, self.loaded), 0.0, 0.0, 0.0
@@ -590,6 +592,7 @@ class Core:
             except Exception as error:      # a tracker may fail in any way: the others are still read
                 self.log(f"core: {repository}: the pass failed: {error}")
                 self.waits_for_sources(repository, now, error)
+                self.note_pass(repository, now, error)
                 self.note_token(repository, error)
                 self.failed_pass.add(repository)
                 continue
@@ -597,9 +600,11 @@ class Core:
                 self.next_pass[repository] = self.busy_until[repository] = until       # a busy source: the pass comes again then
             self.waits_for_sources(repository, now)
             if items is None:
+                self.note_pass(repository, now)
                 self.ready_after_read(repository, readied, now)
                 continue
             self.failed_pass.discard(repository)
+            self.note_pass(repository, now)
             self.job_due.pop(("close newer", repository), None)        # after each pass
             self.ready_after_read(repository, readied, now)
             changed = [(ref.text(), ref.workflow, self.versions.get(ref.text(), version) != version) for ref, version in items]
@@ -643,6 +648,9 @@ class Core:
     def discover(self, engine):
         """What the sources of the repository find, `([(Ref, version)], {reference: title}, [(reference, "changed" | "read")])` (a thread of the pool): the pass reads its
         lists whole, the discovery reads from what they answered, then the stale facts a task waits for are read, and the git remote is fetched once."""
+        listened = self.listened[engine.repository] = Listened(engine.tracker)
+        engine = replace(engine, tracker=listened)
+
         def find(through):
             self.repair_order[through.repository] = findings.repair_tasks(through)
             queue = read_queue(through, self.clock())
@@ -771,6 +779,19 @@ class Core:
                 problems.busy_source(engine, self.intake, source, reference, moment)
             elif getattr(failed, "source", "github") == source:
                 problems.failed_call(engine, failed, reference, moment)
+
+    def note_pass(self, repository, now, error=None):
+        """What a pass says of the tracker. No answer from it is a problem also when no task waits for it. It ends with a pass in which the
+        tracker answered, however the pass itself ended."""
+        moment, listened = datetime.fromtimestamp(now, timezone.utc), self.listened.get(repository)
+        try:
+            failed = None if error is None or listened is None else run.service_error(error)
+            if failed is not None and failed is run.service_error(listened.failed) and (engine := self.engine(repository)) is not None:
+                problems.unanswered_pass(engine, failed, moment)
+            elif listened is not None and listened.answered:
+                problems.heard(self.state, repository, moment)
+        except OSError as unkept:      # a problem that cannot be written must not stop the passes
+            self.log(f"core: {repository}: the problem of the tracker was not kept: {unkept}")
 
     def give_unread(self, now):
         """A read a task waits for failed: the failure is the task's, written to its journal, and the task is stepped again."""

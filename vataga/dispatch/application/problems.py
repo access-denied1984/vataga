@@ -4,7 +4,7 @@ from typing import ContextManager, Protocol
 from vataga.dispatch.domain import problems as rules
 from vataga.dispatch.domain.problems import ENGINE, LOGIN, PLACES, Problem, held_providers, may_ask, reason_of, waited_for
 
-__all__ = ["ENGINE", "LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "drop", "held", "held_providers", "leave", "may_ask", "open_problems", "passed", "reason_of", "repairs_held", "reported", "seen", "show", "visible", "wait", "waited_for"]
+__all__ = ["ENGINE", "LOGIN", "PLACES", "Problem", "Store", "answered", "counts_from", "drop", "heard", "held", "held_providers", "leave", "may_ask", "missed", "open_problems", "passed", "reason_of", "repairs_held", "reported", "seen", "show", "visible", "wait", "waited_for"]
 
 
 class Store(Protocol):
@@ -21,6 +21,19 @@ def wait(store: Store, key, kind, name, reason, ref, now, settle) -> Problem:
     with store.changing() as found:
         found[key] = rules.met(found.get(key), key, kind, name, reason, ref, now, settle)
         return found[key]
+
+
+def missed(store: Store, key, name, reason, repository, now, settle):
+    """A discovery pass of `repository` got no answer from the service `key`."""
+    with store.changing() as found:
+        found[key] = rules.missed(found.get(key), key, name, reason, repository, now, settle)
+
+
+def heard(store: Store, repository, now):
+    """A discovery pass of `repository` is answered, or none is made any more."""
+    with store.changing() as found:
+        for key, problem in found.items():
+            found[key] = rules.heard(problem, repository, now)
 
 
 def leave(store: Store, ref, now):

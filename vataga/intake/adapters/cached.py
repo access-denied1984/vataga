@@ -21,7 +21,6 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 PORTS = {"tracker": ports.Tracker, "host": ports.CodeHost, "git": ports.Git}
 # `find_marked` is the dedupe check before a create: a cached answer would let a re-run create a duplicate, so it always reads the source.
 NOT_READS = {"tracker": {"closing_reference", "find_marked"}, "host": {"supports"}, "git": set()}
-PURE = {"closing_reference", "supports"}      # answered from what the adapter holds: no request, so a busy account does not matter
 FETCHING = ("branches", "sync_branch", "worktree", "prepare", "checkout_detached", "base_ahead", "merge_base", "contains", "checkout_commit")
 
 
@@ -62,7 +61,7 @@ class Cached:
             return lambda *args, **kwargs: self._write(name, found, args, kwargs)
         if self._kind == "git":
             return self._git(name, found)
-        if name in PURE or not hasattr(PORTS[self._kind], name) and name not in NOT_READS[self._kind]:
+        if name in ports.PURE or not hasattr(PORTS[self._kind], name) and name not in NOT_READS[self._kind]:
             return found
         if name in NOT_READS[self._kind]:        # the dedupe check: it reads the source
             return lambda *args, **kwargs: self._reach(found, args, kwargs, "read")

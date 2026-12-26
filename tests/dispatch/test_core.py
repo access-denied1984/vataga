@@ -1,17 +1,24 @@
 """The core's own rules over the fake world of `tests/product/update_world.py`: a step that raises, a slot, the order."""
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from tests.dispatch.unstarted_core import INTERVAL, core_of
 from tests.engine.older_scheme import pin_older
+from tests.product import core_driver
 from tests.product.update_world import UpdateWorld
+from vataga.dispatch.adapters.listened import Listened
+from vataga.dispatch.application import problems as cases
 from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
-from vataga.engine import inbox, refs
+from vataga.dispatch.domain import problems as rules
+from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.run import Outcome
+from vataga.intake.domain.budget import RateLimited
 
 
 class Broken(Exception):
@@ -310,3 +317,159 @@ def test_a_task_with_an_open_question_is_not_stepped_and_waits_ready_for_no_slot
     settle_turns(found, 2)
     assert found.core_steps("alpha") == []
     assert found.core.store.ready() == [], "an answer is an event that makes it ready again"
+
+
+class Silent(Exception):
+    reason, write, source = "transient", False, "fake"
+
+
+AT = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+
+
+def pass_core(tmp_path):
+    core = core_of(tmp_path)
+    core.cache["alpha"].state = core.state      # the state folder a real engine writes its problems in
+    return core
+
+
+def silent_core(tmp_path, monkeypatch):
+    """A core never started whose tracker answers no read of its queue until `down` is emptied."""
+    core, down = pass_core(tmp_path), [True]
+    core.pool = core_driver.Inline()      # it keeps what a pass raised for the turn that records it
+    tracker = core.cache["alpha"].tracker
+
+    def queue(answered=tracker.queue):
+        if down:
+            raise Silent("no route to the tracker")
+        return answered()
+    monkeypatch.setattr(tracker, "queue", queue)
+    for source in (tracker, core.cache["alpha"].host):      # what a pass that gets through asks beside the queue
+        source.me, source.queue_candidates, source.mentions = lambda: "me", list, lambda me, since: []
+    return core, down
+
+
+def one_pass(core):
+    """The next discovery pass: begun on the first turn, recorded on the second (the pool of `core` runs it in `submit`)."""
+    core.now[0] += INTERVAL
+    core.run_passes(core.now[0])
+    core.run_passes(core.now[0])
+
+
+def inbox_rows(core):
+    core.show_problems(core.now[0])
+    return [item.title for item in inbox.problem_items(core.state, "inbox")]
+
+
+def test_a_tracker_that_does_not_answer_is_told_when_no_task_waits(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    [problem] = problems.open_problems(core.state)
+    assert problem.reason == "does not answer: no route to the tracker" and problem.tasks == ()
+    assert inbox_rows(core) == [], "`sources.<service>.show` delays the inbox"
+    core.now[0] += core.loaded_of("alpha").source_value("fake", "show")["inbox"]
+    assert inbox_rows(core) == ["fake"]
+    down.clear()
+    one_pass(core)
+    assert problems.open_problems(core.state) == [] and inbox_rows(core) == []
+
+
+def raising(error):
+    def call(*args):
+        raise error
+    return call
+
+
+@pytest.mark.parametrize("later", ["the queue is not kept", "the facts are not kept", "the host does not answer"])
+def test_a_tracker_that_answered_closes_its_problem_though_the_pass_fails_later(tmp_path, monkeypatch, later):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    if later == "the host does not answer":      # its error names the same service as the tracker's
+        monkeypatch.setattr(core.cache["alpha"].host, "open_prs", raising(Silent("the host is away")))
+    else:
+        step = "keep_queue" if later == "the queue is not kept" else "record_facts"
+        monkeypatch.setattr(core, step, raising(RuntimeError(later)))
+    one_pass(core)
+    assert problems.open_problems(core.state), "nothing answered"
+    down.clear()
+    one_pass(core)
+    assert "alpha" in core.failed_pass
+    assert problems.open_problems(core.state) == []
+
+
+def test_a_tracker_that_stops_answering_during_a_pass_is_told(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    down.clear()
+    monkeypatch.setattr(core.cache["alpha"].tracker, "mentions", raising(Silent("no route any more")))
+    one_pass(core)
+    [problem] = problems.open_problems(core.state)
+    assert problem.reason == "does not answer: no route any more"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("a bug"), Silent("the host is away")])
+def test_a_pass_that_fails_before_the_tracker_is_asked_says_nothing_of_it(tmp_path, monkeypatch, error):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    [before] = problems.open_problems(core.state)
+    monkeypatch.setattr(core, "discover", raising(error))
+    core.listened.clear()
+    one_pass(core)
+    assert problems.open_problems(core.state) == [before]
+
+
+def test_a_step_that_gets_through_does_not_answer_the_passes_without_an_answer():
+    problem = rules.missed(None, "k", "fake", "down", "alpha", AT, 0)
+    problem = rules.missed(problem, "k", "fake", "down", "beta", AT, 0)
+    shared = rules.met(problem, "k", "service", "fake", "down", "alpha#1", AT, 0)
+    assert shared.since == AT and shared.waiting == ("alpha#1",), "one problem for the passes and the task"
+    for over in (rules.passed(shared, "alpha#1", AT), rules.left(shared, "alpha#1", AT)):
+        assert over.open and over.waiting == () and over.unread == ("alpha", "beta")
+    half = rules.heard(rules.passed(shared, "alpha#1", AT), "alpha", AT)
+    assert half.open and half.unread == ("beta",)
+    assert not rules.heard(half, "beta", AT).open
+
+
+@pytest.mark.parametrize("place, seconds", [("queue", 10), ("inbox", 20), ("telegram", 30)])
+def test_the_problem_of_a_pass_is_shown_where_and_when_its_table_says(place, seconds):
+    table = {"queue": 10, "inbox": 20, "telegram": 30}
+    problem = rules.missed(None, "k", "fake", "down", "alpha", AT, 0)
+    assert not rules.visible(rules.due(problem, table, AT + timedelta(seconds=seconds - 1)), place)
+    shown = rules.due(problem, table, AT + timedelta(seconds=seconds))
+    assert [p for p in rules.PLACES if rules.visible(shown, p)] == [p for p in rules.PLACES if table[p] <= seconds]
+
+
+def test_the_problem_of_a_pass_goes_with_its_repository(tmp_path):
+    cases.missed(problems.File(tmp_path), "k", "fake", "down", "alpha", AT, 0)
+    problems.keep_served(tmp_path, {"alpha"}, AT)
+    assert problems.open_problems(tmp_path)
+    problems.keep_served(tmp_path, set(), AT)
+    assert problems.open_problems(tmp_path) == []
+
+
+def test_a_tracker_that_answered_closes_its_problem_though_a_limit_ends_the_pass(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    down.clear()
+    monkeypatch.setattr(core.cache["alpha"].host, "open_prs", raising(RateLimited("host", AT.timestamp())))
+    one_pass(core)
+    assert "alpha" in core.busy_until, "the limit ended the pass with no discovery"
+    assert problems.open_problems(core.state) == []
+
+
+def test_a_pass_that_does_not_ask_the_tracker_leaves_its_problem_open(tmp_path):
+    core = pass_core(tmp_path)
+    cases.missed(problems.File(core.state), "k", "fake", "down", "alpha", AT, 0)
+    core.listened["alpha"] = Listened(core.cache["alpha"].tracker)
+    core.note_pass("alpha", AT.timestamp())
+    assert [problem.key for problem in problems.open_problems(core.state)] == ["k"]
+
+
+def test_a_list_method_the_tracker_names_is_listened_to():
+    error = Silent("no route")
+    tracker = SimpleNamespace(lists=lambda: [("board", ())], board=raising(error), own=lambda: 1)
+    listened = Listened(tracker)
+    assert listened.own() == 1 and not listened.answered, "a method of the adapter's own is no request"
+    with pytest.raises(Silent):
+        listened.board()
+    assert listened.failed is error
+    tracker.board = lambda: []
+    assert listened.board() == [] and listened.answered
