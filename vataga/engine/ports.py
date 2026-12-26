@@ -10,6 +10,7 @@ from typing import Callable, Protocol
 from ..ports.tracker import TrackerError
 
 CHECKS = ("passed", "failed", "pending", "none")
+PURE = {"closing_reference", "supports"}      # port methods answered from what the adapter holds: no request, so a busy account does not matter
 
 
 class MissingLabels(TrackerError):

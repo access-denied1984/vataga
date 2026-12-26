@@ -600,6 +600,7 @@ class Core:
                 self.next_pass[repository] = self.busy_until[repository] = until       # a busy source: the pass comes again then
             self.waits_for_sources(repository, now)
             if items is None:
+                self.note_pass(repository, now)
                 self.ready_after_read(repository, readied, now)
                 continue
             self.failed_pass.discard(repository)
@@ -780,14 +781,14 @@ class Core:
                 problems.failed_call(engine, failed, reference, moment)
 
     def note_pass(self, repository, now, error=None):
-        """What a pass says of the tracker. No answer from it is a problem also when no task waits for it. It ends with a pass that got
-        through, or that failed for another reason once the tracker had answered."""
+        """What a pass says of the tracker. No answer from it is a problem also when no task waits for it. It ends with a pass in which the
+        tracker answered, however the pass itself ended."""
         moment, listened = datetime.fromtimestamp(now, timezone.utc), self.listened.get(repository)
         try:
             failed = None if error is None or listened is None else run.service_error(error)
             if failed is not None and failed is run.service_error(listened.failed) and (engine := self.engine(repository)) is not None:
                 problems.unanswered_pass(engine, failed, moment)
-            elif error is None or listened is not None and listened.answered:
+            elif listened is not None and listened.answered:
                 problems.heard(self.state, repository, moment)
         except OSError as unkept:      # a problem that cannot be written must not stop the passes
             self.log(f"core: {repository}: the problem of the tracker was not kept: {unkept}")

@@ -1,6 +1,5 @@
 """A tracker port as a discovery pass calls it, keeping what the tracker itself answered."""
 from vataga.engine import ports
-from vataga.intake.adapters.cached import PURE
 
 
 class Listened:
@@ -11,7 +10,7 @@ class Listened:
 
     def __getattr__(self, name):
         found = getattr(self._port, name)
-        if not callable(found) or name in PURE or not hasattr(ports.Tracker, name):      # the rest is the adapter's own: no request
+        if not callable(found) or name in ports.PURE or not (hasattr(ports.Tracker, name) or name in self._listed()):      # the rest is the adapter's own: no request
             return found
 
         def asked(*args, **kwargs):
@@ -23,3 +22,8 @@ class Listened:
             self.answered = True
             return value
         return asked
+
+    def _listed(self) -> set[str]:
+        """The list methods the tracker names beside those of `ports.Tracker` (`Answers.lists`)."""
+        lists = getattr(self._port, "lists", None)
+        return {method for method, _ in lists()} if lists is not None else set()

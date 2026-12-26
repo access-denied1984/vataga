@@ -9,6 +9,7 @@ from tests.dispatch.unstarted_core import INTERVAL, core_of
 from tests.engine.older_scheme import pin_older
 from tests.product import core_driver
 from tests.product.update_world import UpdateWorld
+from vataga.dispatch.adapters.listened import Listened
 from vataga.dispatch.application import problems as cases
 from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
 from vataga.dispatch.domain import problems as rules
@@ -17,6 +18,7 @@ from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
 from vataga.engine.journal import Journal
 from vataga.engine.run import Outcome
+from vataga.intake.domain.budget import RateLimited
 
 
 class Broken(Exception):
@@ -441,3 +443,33 @@ def test_the_problem_of_a_pass_goes_with_its_repository(tmp_path):
     assert problems.open_problems(tmp_path)
     problems.keep_served(tmp_path, set(), AT)
     assert problems.open_problems(tmp_path) == []
+
+
+def test_a_tracker_that_answered_closes_its_problem_though_a_limit_ends_the_pass(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    down.clear()
+    monkeypatch.setattr(core.cache["alpha"].host, "open_prs", raising(RateLimited("host", AT.timestamp())))
+    one_pass(core)
+    assert "alpha" in core.busy_until, "the limit ended the pass with no discovery"
+    assert problems.open_problems(core.state) == []
+
+
+def test_a_pass_that_does_not_ask_the_tracker_leaves_its_problem_open(tmp_path):
+    core = pass_core(tmp_path)
+    cases.missed(problems.File(core.state), "k", "fake", "down", "alpha", AT, 0)
+    core.listened["alpha"] = Listened(core.cache["alpha"].tracker)
+    core.note_pass("alpha", AT.timestamp())
+    assert [problem.key for problem in problems.open_problems(core.state)] == ["k"]
+
+
+def test_a_list_method_the_tracker_names_is_listened_to():
+    error = Silent("no route")
+    tracker = SimpleNamespace(lists=lambda: [("board", ())], board=raising(error), own=lambda: 1)
+    listened = Listened(tracker)
+    assert listened.own() == 1 and not listened.answered, "a method of the adapter's own is no request"
+    with pytest.raises(Silent):
+        listened.board()
+    assert listened.failed is error
+    tracker.board = lambda: []
+    assert listened.board() == [] and listened.answered
