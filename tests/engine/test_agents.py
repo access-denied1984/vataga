@@ -687,10 +687,10 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
     agent = runner("agent")
     env = {k: v for k, v in os.environ.items() if k != processes.TOKEN_ENV}
     survivor = runner.tmp / "survivor"
-    leader = subprocess.Popen(["sh", "-c", f"sleep 0.8 & setsid sh -c 'echo $$ > {survivor}; exec sleep 60' & wait"], env=env, start_new_session=True)
+    leader = subprocess.Popen(["sh", "-c", f"setsid sh -c 'echo $$ > {survivor}; exec sleep 60' & exec sleep infinity"], env=env, start_new_session=True)
     old_handle(agent, "o", leader.pid)
-    time.sleep(0.3)
-    stray = subprocess.Popen(["sleep", "60"], env=env, start_new_session=True)       # an old child in another session
+    until(lambda: survivor.exists() and survivor.read_text().strip())
+    stray = subprocess.Popen(["sleep", "infinity"], env=env, start_new_session=True) # an old child in another session
     cgroup = fake_cgroup(runner.tmp, monkeypatch, [leader.pid, stray.pid])
     try:
         assert agent.stop("o") == "signalled" and leader.poll() is None and stray.poll() is None       # drained, nothing signalled
