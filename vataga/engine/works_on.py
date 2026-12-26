@@ -8,9 +8,10 @@ The engine knows no workflow by name: a workflow's settings pick one of each.
 """
 import subprocess
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import Callable, NamedTuple
 
-from . import branches, epics, findings, plan_steps, queue_tree, remainders, targets
+from . import branches, cel, epics, findings, plan_steps, queue_tree, remainders, targets
 from .flow import tagged
 from .journal import Journal, state_root
 from .ports import Facts, IncompleteRead, read_facts
@@ -154,6 +155,8 @@ def task_facts(engine, ref, entries):
     if delivered_to and flow.reads("checkout_busy"):
         checkout = (epics.checkout_of(engine, found.wanted) or "") if found.in_epic_branch else engine.git.main_checkout()
         found = replace(found, checkout_busy=bool(checkout) and engine.git.checkout_busy(delivered_to, checkout))
+    if any(flow.reads(name) for name in FILING_FACTS):
+        found = replace(found, filing_problems=filing_problems(loaded, repository, task.body, task.labels))
     found = with_changed_paths(engine, flow, found, delivered_to or found.base, base_from)
     if any(flow.reads(name) for name in STEP_FACTS):
         found = with_steps(engine, flow, found, entries)
@@ -165,6 +168,20 @@ def task_facts(engine, ref, entries):
 
 
 STEP_FACTS = ("steps_left", "step_tries", "steps_bound", "steps_tries")
+
+
+FILING_FACTS = ("filing_kept", "filing_problems")
+
+
+def filing_problems(loaded, repository, body, labels):
+    """The `says` of each rule of the filing contract that a task with this `body` and `labels` breaks, in the order of the settings;
+    () without a contract. A rule is kept only when its `holds` is true."""
+    rules = loaded.filing_contract(repository)
+    if not rules:
+        return ()
+    values = {**plan_steps.filed_of(loaded, repository, body, labels).fields, "labels": list(labels)}
+    env = SimpleNamespace(name=lambda parts: values.get(".".join(parts)), call=lambda name, args: None)
+    return tuple(rule.says.format_map(values) for rule in rules if cel.evaluate(cel.parse(rule.holds), env) is not True)
 
 
 def with_steps(engine, flow, found, entries):

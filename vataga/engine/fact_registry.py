@@ -128,6 +128,8 @@ _live("steps_bound", "bool", ports=("git.contains",), cost=Cost(1, _POLL))
 _live("steps_tries", "int")                                                                                      # a setting, no request
 _live("labels", "list<string>", lambda facts: list(facts.subject.labels) if facts.subject is not None else [])      # the subject's labels: no request
 _live("sections", "list<string>", lambda facts: _sections(facts.subject.body if facts.subject is not None else ""))
+_live("filing_problems", "list<string>", lambda facts: list(facts.filing_problems))   # works_on.filing_problems: the task's text and labels, no request
+_live("filing_kept", "bool", lambda facts: not facts.filing_problems)
 _live("scenario_tags", "list<string>", lambda facts: list(facts.scenario_tags))   # filled only while surfaces are chosen; empty elsewhere
 _live("members_open", "int", lambda facts: len(facts.members_open))
 _live("members", "string", lambda facts: facts.members_set,

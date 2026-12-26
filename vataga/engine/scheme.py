@@ -15,7 +15,7 @@ STRINGS = ("role", "do", "text", "recommended", "shows", "auto_yes", "why", "why
            "next", "on_limit", "until", "done_when")
 LISTS = ("run", "env", "options", "resets", "passes", "per", "tags")
 INTS = ("timeout", "max_visits", "recheck")
-NODE_KEYS = ("kind", "args", "repeat", "approves", "interruptible", "join", "disabled") + STRINGS + LISTS + INTS
+NODE_KEYS = ("kind", "args", "repeat", "approves", "interruptible", "notice", "join", "disabled") + STRINGS + LISTS + INTS
 EDGE_KEYS = ("from", "to", "when", "via", "limit_of", "order", "return", "counts", "disabled")
 INTERRUPT_KEYS = ("phase", "when", "to", "via", "after_abort", "order", "return", "reset_on", "disabled")
 RESET_KEYS = ("node", "result", "clean")
@@ -50,6 +50,7 @@ class Node:
     why: str = ""
     why_from: str = ""
     interruptible: bool = False
+    notice: bool = False            # a wait with `why` or `why_from`: its reasons open a notice in the inbox too
     join_of: str = ""
     passes: tuple | None = None
     per: tuple = ()
@@ -194,6 +195,10 @@ def _node(id, raw, name):
         raise SchemeError("approves is 'head' or 'target'", path, "approves")
     if "interruptible" in raw:
         kw["interruptible"] = _check(raw["interruptible"], "bool", path, "interruptible")
+    if "notice" in raw:
+        if kind != "wait":
+            raise SchemeError("only a wait has a notice", path, "notice")
+        kw["notice"] = _check(raw["notice"], "bool", path, "notice")
     if "args" in raw:
         kw["args"] = _check(raw["args"], "table", path, "args")
     if "join" in raw:
@@ -323,7 +328,7 @@ def _plain(obj, skip=("id",)):
             v = list(v)
         elif isinstance(v, ResetOn):
             v = _plain(v, ())
-        if (f.name != "requires" or v) and (f.name != "counts" or not v) and (f.name != "recheck" or v):       # absent when empty or true: a pin made before the key stays equal to its scheme
+        if (f.name != "requires" or v) and (f.name != "counts" or not v) and (f.name != "recheck" or v) and (f.name != "notice" or v):       # absent when empty or true: a pin made before the key stays equal to its scheme
             out[f.name] = v
     return out
 

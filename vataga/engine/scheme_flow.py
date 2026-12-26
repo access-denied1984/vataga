@@ -111,6 +111,16 @@ class SchemeFlow:
         found = self._wait(decision)
         return found is not None and not found.interruptible
 
+    def reasons_of(self, node, facts):
+        """`(text, reasons, notice)` of the wait `node` that says why it holds (`why`, `why_from`); None for any other node."""
+        found = self.scheme.nodes.get(node)
+        if found is None or found.kind != "wait" or not (found.why or found.why_from):
+            return None
+        value = FACTS[found.why_from].read(facts) if found.why_from else ()
+        reasons = [str(one) for one in ([value] if isinstance(value, str) else value or ()) if one]
+        text = ": ".join(part for part in (found.why, "; ".join(reasons)) if part)
+        return text, reasons, found.notice
+
     def waits_on_fact(self, decision):
         found = self._wait(decision)
         if found is None or not found.until:
