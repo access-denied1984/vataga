@@ -43,7 +43,6 @@ class World:
     commits: dict = field(default_factory=dict)     # {branch: commits its roles made so far}
     titles: dict = field(default_factory=dict)      # {number or epic id: the title the tracker shows}; renamed by setting it; "task <number>" when absent
     worktrees: dict = field(default_factory=dict)   # {folder: the branch the worktree was made for}
-    removed: list = field(default_factory=list)     # (branch, folder) of each `remove`
     started_from: dict = field(default_factory=dict)  # {branch: what its worktree was made from: the remote branch of its name when there is one, else the base}
     asked: list = field(default_factory=list)       # (number, event) of every status the tracker was asked for
     filed: dict = field(default_factory=dict)       # {number: (title, body)} of the tasks `add tasks` created
@@ -241,7 +240,6 @@ class Git:
     def exists(self, branch): return branch in self.w.remote
     def conflict(self, branch): return branch in self.w.unresolved and self.w.unresolved[branch] == self.commit(branch)     # open until a commit ends it
     def remove(self, branch, folder):
-        self.w.removed.append((branch, folder))
         self.w.worktrees.pop(str(folder), None)
         if branch is None:      # a detached worktree is gone with its folder
             shutil.rmtree(folder, ignore_errors=True)

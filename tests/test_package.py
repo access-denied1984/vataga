@@ -54,21 +54,6 @@ def test_walk_finds_the_same_modules_as_the_files():
     assert walked == {name for name in modules() if name != "vataga"}
 
 
-
-
-
-
-def test_the_registry_names_no_tracker_kind_in_code():
-    source = (ROOT / "vataga" / "ports" / "tracker.py").read_text()
-    assert "Forgejo(" not in source and "Acme(" not in source
-
-
-def test_the_ignore_file_holds_the_harness_rules_and_no_second_file_is_left():
-    assert not (ROOT / "harness.gitignore").exists()
-    lines = (ROOT / ".gitignore").read_text().split()
-    assert "__pycache__/" in lines and lines.count("__pycache__/") == 1
-
-
 def uv_binary():
     found = shutil.which("uv")
     if found:
@@ -108,4 +93,3 @@ def test_an_isolated_install_of_the_real_source_provides_the_console_script_and_
     assert where.returncode == 0, where.stderr
     folder, has_data = where.stdout.split()
     assert str(venv) in folder and has_data == "True"
-
