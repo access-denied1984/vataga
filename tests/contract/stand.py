@@ -4,14 +4,19 @@ The real core makes its own turns over its own cache, store and journals. Only w
 the agents and the clock. A step may change the outside, let time pass, and look at what the owner or the outside can see. It never calls the
 engine to make something happen: `test_steps.py` beside this file reads the steps for that.
 """
+import hashlib
+import io
+import json
 import re
+import socket
 import sys
 from concurrent.futures import Future
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 
-from vataga import shipped
+from vataga import cli, shipped
 from vataga.dispatch.adapters.serve import Core
-from vataga.engine import api, daemon, settings
+from vataga.engine import api, daemon, events, settings
 from tests.contract.outside import REPOSITORY, Agent, build
 
 TURN = 15       # seconds the clock moves between two turns of the core
@@ -117,6 +122,7 @@ from vataga.plan.domain import Filed, Plan, Step
 
 class Checklist:
     fields = {"boxes": "int"}
+    form = "- [ ] What is to be done"
 
     def read(self, body, labels, size_labels):
         boxes = re.findall(r"^- \\[ \\] (.+)$", body, re.M)
@@ -163,6 +169,7 @@ class Outside:
         (folder / "machine.toml").write_text("")
         (folder / "engine.toml").write_text(SETTINGS)
         self.folder, self.time = folder, 1_800_000_000.0
+        self.said = (None, "")      # the last answer somebody was given: whether it is yes, and its text
         self.refusal, self.added, self.unmended = "", [], {}       # why the last settings were refused; the packages a step added; {task: its starts before it was mended}
         loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
         self.world, self.engine = build(folder, loaded=loaded)
@@ -233,6 +240,88 @@ class Outside:
         """The tests of a step pass whenever the engine runs them."""
         self.world.command_run = lambda folder, command: (0, "".join(f"PASSED {test}\n" for test in command.removeprefix(RERUN).split()) if command.startswith(RERUN) else "")
 
+    def loads(self):
+        """The settings as the file has them now, as a core that serves reads them again."""
+        self.engine.loaded = settings.load(None, machine_file=self.folder / "machine.toml", shipped=shipped.DIR)
+
+    def taken_by(self, what):
+        self.sets(f'[queue]\ntake = "{what}"\norder = []\n')
+
+    def stands_outside(self, number, steps, tested, sizes):
+        """A task as `files` leaves it, that nobody put into the queue."""
+        self.files(number, steps, tested, sizes)
+        self.world.queued.remove(number)
+        self.world.apart.add(number)
+        self.world.labels[number] = "backlog"
+
+    def stands_in_queue(self, number):
+        """The task was put into the queue before anybody asked for a plan."""
+        if self.engine.loaded.value("queue.take") != "order":
+            self.world.labels[number] = "queue"
+            return
+        file = self.folder / "engine.toml"
+        order = [*self.engine.loaded.value("queue.order"), f"{REPOSITORY}#{number}"]
+        file.write_text(re.sub(r"(?m)^order = .*$", f"order = {json.dumps(order)}", file.read_text()))
+        self.loads()
+
+    def holds(self, epic, members):
+        self.world.states[epic], self.world.labels[epic], self.world.members[epic] = "open", "backlog", members
+        self.world.parents.update({member: epic for member in members})
+
+    def only_tells(self):
+        """An older engine refuses settings with a key it does not know: they stay as they were, as for `sets`."""
+        file = self.folder / "engine.toml"
+        text = file.read_text()
+        file.write_text(text.replace(FILING, FILING + 'queue = "tell"\n'))
+        try:
+            self.loads()
+        except settings.SettingsError:
+            file.write_text(text)
+
+    def answered(self, yes, text):
+        self.said = (yes, text)
+
+    def said_yes(self):
+        """Whether the last answer somebody was given is yes."""
+        return self.said[0]
+
+    def answer(self):
+        """The text of that answer."""
+        return self.said[1]
+
+    def order(self):
+        """The numbers of the owner's order, as the settings hold it."""
+        return [int(name.rpartition("#")[2]) for name in self.engine.loaded.value("queue.order")]
+
+    def in_queue(self, number):
+        """Whether the agents take the task: the order names it, or the tracker shows it queued, by what the repository goes by."""
+        if self.engine.loaded.value("queue.take") == "order":
+            return number in self.order()
+        return self.world.labels.get(number) == "queue"
+
+    def runs_command(self, *words):
+        """Somebody runs `vataga engine <words>`: the exit code 0 is yes."""
+        said = io.StringIO()
+        with redirect_stdout(said), redirect_stderr(said):
+            try:
+                code = cli.main(["--config", str(self.folder / "machine.toml"), "engine", *words])
+            except SystemExit as error:
+                code = error.code
+        self.answered(code == 0, said.getvalue())
+        return said.getvalue()
+
+    def checks_text(self, steps, tested, size):
+        self.written(1, steps, tested, [size])
+        (self.folder / "draft.md").write_text(self.world.task_bodies[1])
+        self.runs_command("task", "check", REPOSITORY, "--text", str(self.folder / "draft.md"), "--size", size)
+
+    def checks_shown_text(self):
+        """The text `engine task form` shows between its marks is checked as it stands."""
+        shown = self.runs_command("task", "form", REPOSITORY)
+        text = re.search(r"(?ms)^```markdown\n(.*?)^```$", shown)
+        (self.folder / "draft.md").write_text(text[1] if text else "")
+        self.runs_command("task", "check", REPOSITORY, "--text", str(self.folder / "draft.md"), "--size", "m")
+
     def checkboxes(self, number, count):
         self.steps_pass()
         self.world.task_bodies[number] = "The list is wrong.\n" + "".join(f"- [ ] Box {n}\n" for n in range(1, count + 1))
@@ -278,13 +367,26 @@ class Outside:
                        **({"test": {"path": BUG_TEST, "text": BUG_TEXT}} if with_test else {})}]})
         self.agents.verdicts[("worker", 1)] = ("done", {"noticed": [
             {"location": "cart.py:3", "seen": "the total of an empty basket fails", "why": "an empty basket is valid"}]})
-        self.task(1)
+        self.files(1, 1, True, ["s"])       # its own task keeps a filing contract
+
+    def form_shown(self, role, task):
+        """What the second run of the role was told of how a task is written: the text after that line, for the instructions of a role may name `## Steps` too."""
+        told = self.told(role, task)
+        return told[1].partition("How a task is written:")[2] if len(told) > 1 else ""
+
+    def triage_mends(self):
+        """Triage answers with a plan from its second run on."""
+        verdict, data = self.agents.verdicts[("triage", "finding")]
+        [task] = data["tasks"]
+        planned = {**task, "body": f"{task['body']}\n\n## Steps\n1. An empty basket costs nothing\n   Green: {BUG_TEST}::test_an_empty_basket_costs_nothing\n"}
+        self.agents.verdicts[("triage", "finding")] = [(verdict, data), (verdict, {**data, "tasks": [planned]})]
 
     def test_on_target(self, outcome):
         """What the test of the bug does when it is run on the code as it is: `fails`, `passes` or `does not run`."""
         shown = {"fails": "FAILED {} - boom\n", "passes": "PASSED {}\n", "does not run": ""}[outcome]
+        others = self.world.command_run
         self.world.command_run = lambda folder, command: (int(outcome != "passes"), shown.format(f"{BUG_TEST}::test_an_empty_basket_costs_nothing")) \
-            if command.startswith(RERUN) else (0, "")
+            if command.startswith(RERUN) and BUG_TEST in command else others(folder, command)
 
     def filed(self):
         """The texts of the tasks the engine filed."""
@@ -398,6 +500,45 @@ class Engine:
     def inbox(self):
         """What the owner's inbox holds."""
         return self._shown("/api/inbox")
+
+    def _asked(self, method, path, body):
+        """Somebody asks the API: what it says is the answer. The core reads its settings again, as it does when their file changes."""
+        server = SimpleNamespace(daemon=self._front, loaded=self._front.loaded, events=events.Log(self.outside.folder / "state", 100))
+        try:
+            status, found = api.ROUTES[(method, path)](server, {}, {}, json.dumps(body).encode())
+        except Exception as error:
+            status, found = 500, {"error": repr(error)}
+        self.outside.loads()
+        shown = found if status != 200 else {key: value for key, value in found.items() if key == "problems"}
+        self.outside.answered(status == 200, json.dumps(shown, ensure_ascii=False).replace("\\n", "\n"))
+
+    def puts(self, numbers):
+        """Somebody puts the tasks into the queue."""
+        self._asked("POST", "/api/queue/tasks", {"refs": [f"{REPOSITORY}#{number}" for number in numbers]})
+
+    def saves_order(self, numbers):
+        """Somebody saves the settings with an order of these tasks, as the page of the settings does."""
+        text = (self.outside.folder / "engine.toml").read_bytes()
+        self._asked("PUT", "/api/settings", {"version": hashlib.sha256(text).hexdigest(), "set": {"queue.order": [f"{REPOSITORY}#{number}" for number in numbers]}})
+
+    def command_puts(self, numbers):
+        """Somebody runs `vataga engine queue add` against this engine, over its local listener."""
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        self.outside.sets(f'[api]\nport = {port}\ntoken_file = "{self.outside.folder / "token"}"\n')
+        self._front.reload()
+        server = api.Server(self._front, self._front.loaded, ports=(port, 0), log=events.Log(self.outside.folder / "state", 100))
+        server.start()
+        try:
+            self.outside.runs_command("queue", "add", *(f"{REPOSITORY}#{number}" for number in numbers))
+        finally:
+            server.stop()
+        self.outside.loads()
+
+    def orders(self, numbers):
+        """The owner's order is to be these tasks."""
+        self._asked("PUT", "/api/queue", {"order": [f"{REPOSITORY}#{number}" for number in numbers]})
 
     def close(self):
         self._core.shutdown()

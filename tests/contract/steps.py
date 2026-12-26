@@ -318,3 +318,128 @@ def _boxes(outside, number):
 @then(parsers.parse('the settings are refused, and the refusal says "{text}"'))
 def _refused(outside, text):
     assert text in outside.refused(), f"the refusal is {outside.refused()!r}"
+
+
+# ---- the filing contract at the door of the queue
+
+@given(parsers.re(r"the agents take tasks by (?P<what>the owner's order|the tracker's status)"))
+def _taken_by(outside, what):
+    outside.taken_by("order" if what == "the owner's order" else "status")
+
+
+@given(parsers.re(r'task (?P<number>\d+) stands outside of the queue with (?P<steps>\d+) steps?, (?P<tests>the second without a test|a test for each|a test for it), and the size "(?P<size>\w)"'))
+def _outside_of_the_queue(outside, number, steps, tests, size):
+    outside.stands_outside(int(number), int(steps), tests != "the second without a test", [size])
+
+
+@given(parsers.parse("task {number:d} stands outside of the queue without a plan"))
+def _outside_without(outside, number):
+    outside.stands_outside(number, 0, True, ["s"])
+
+
+@given(parsers.parse("task {number:d} stands in the queue without a plan"))
+def _stands_in_queue(outside, number):
+    outside.stands_outside(number, 0, True, ["s"])
+    outside.stands_in_queue(number)
+
+
+@given(parsers.parse("epic {epic:d} holds task {number:d}, which has no plan"))
+def _epic_holds(outside, epic, number):
+    outside.stands_outside(number, 0, True, ["s"])
+    outside.holds(epic, [number])
+
+
+@given("the repository only tells of a broken filing contract")
+def _only_tells(outside):
+    outside.only_tells()
+
+
+@when(parsers.re(r"somebody puts (task|epic) (?P<number>\d+) into the queue"))
+def _puts(serving, number):
+    serving().puts([number])
+
+
+@when(parsers.parse("somebody puts tasks {one} and {other} into the queue"))
+def _puts_both(serving, one, other):
+    serving().puts([one, other])
+
+
+@when(parsers.re(r"the owner's order becomes task (?P<first>\d+)(, then task (?P<second>\d+))?"))
+def _new_order(serving, first, second):
+    serving().orders([first, second] if second else [first])
+
+
+@when(parsers.parse('somebody has a text checked that has 2 steps, the second without a test, and the size "{size}"'))
+def _checked(outside, size):
+    outside.checks_text(2, False, size)
+
+
+@when("somebody has the text checked that the parser shows")
+def _shown_checked(outside):
+    outside.checks_shown_text()
+
+
+@when(parsers.parse("somebody saves settings whose order names task {number}"))
+def _saves_order(serving, number):
+    serving().saves_order([number])
+
+
+@when(parsers.parse("a chat runs the command that puts task {number} into the queue"))
+def _command_puts(serving, number):
+    serving().command_puts([number])
+
+
+@then("triage was shown how a task is written")
+def _triage_shown(outside):
+    shown = outside.form_shown("triage", "finding")
+    assert "## Steps" in shown and "Green:" in shown, "triage was not shown the form"
+
+
+@then("the answer is yes")
+def _yes(outside):
+    assert outside.said_yes(), f"the answer is {outside.answer()}"
+
+
+@then(parsers.parse('the answer is yes, and it says "{text}"'))
+def _yes_says(outside, text):
+    assert outside.said_yes() and text in outside.answer(), f"the answer is {outside.answer()}"
+
+
+@then(parsers.parse('the answer is no, and it says "{text}"'))
+def _no_says(outside, text):
+    assert not outside.said_yes() and text in outside.answer(), f"the answer is {outside.answer()}"
+
+
+@then("the answer shows how a task is written")
+def _shows_form(outside):
+    assert "## Steps" in outside.answer() and "Green:" in outside.answer(), f"the answer is {outside.answer()}"
+
+
+@then(parsers.re(r"(task|epic) (?P<number>\d+) is not in the queue"))
+def _not_in_queue(outside, number):
+    assert not outside.in_queue(int(number))
+
+
+@then(parsers.parse("task {number:d} is in the queue"))
+def _in_queue(outside, number):
+    assert outside.in_queue(number)
+
+
+@then(parsers.parse("the owner's order is task {first:d}, then task {second:d}"))
+def _order_is(outside, first, second):
+    assert outside.order() == [first, second]
+
+
+@then("no task is filed")
+def _none_filed(outside):
+    assert outside.filed() == []
+
+
+@given("triage gives its task a plan once it is told")
+def _triage_mends(outside):
+    outside.triage_mends()
+
+
+@then("one task is filed for the finding, and its text holds a plan")
+def _filed_with_plan(outside):
+    assert len(outside.filed()) == 1 and "## Steps" in outside.filed()[0], f"filed: {outside.filed()}"

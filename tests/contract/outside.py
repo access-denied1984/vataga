@@ -76,6 +76,7 @@ class World:
     created: list = field(default_factory=list)
     ahead: dict = field(default_factory=dict)
     queued: list | None = None      # the plain queue; None: the epic 9 alone
+    apart: set = field(default_factory=set)         # the tasks nobody put into `queued`: the status the tracker shows says whether they are in the queue
     unreadable: str = ""            # the blockers cannot be read: why
     checks_result: str = "passed"
     labels: dict = field(default_factory=dict)      # {number: the status the tracker shows}; "queue" when absent
@@ -136,7 +137,7 @@ class Tracker(Numbered):
                     labels=tuple(self.w.task_labels.get(number, ())))
 
     def queue_candidates(self):
-        parts = [self.task(n) for n in self.w.states if n >= 100
+        parts = [self.task(n) for n in self.w.states if (n >= 100 or n in self.w.apart)
                  and self.w.states[n] == "open" and self.w.labels.get(n) == "queue"]
         if self.w.queued is not None:
             return [self.task(n) for n in self.w.queued if self.w.states[n] == "open"] + parts
