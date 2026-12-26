@@ -10,13 +10,15 @@ import { Group } from "./TaskRow";
 
 type Base = { id: string; label: string; detail?: string; /** shown, but not changed from here: why */ locked?: string };
 export type Row = Base & (
-  | { kind: "pick"; options: PickOption[] } | { kind: "switch" } | { kind: "number"; min?: number; max?: number; unit?: string } | { kind: "text"; hint?: string }
+  | { kind: "pick"; options: PickOption[] } | { kind: "switch" } | { kind: "number"; min?: number; max?: number; unit?: string } | { kind: "text"; hint?: string; /** what may be saved, and what is said of the rest */ allowed?: { pattern: RegExp; wrong: string } } | { kind: "hours"; from: string; to: string }
   | { kind: "several"; options: PickOption[] } | { kind: "link"; href: string; value?: string } | { kind: "act"; danger?: boolean; /** asked before it is done */ sure?: string; yes?: string } | { kind: "fact"; value: string }
 );
 export type Section = { title: string; hint?: string; rows: Row[] };
 export type Value = string | number | boolean | string[];
-export type FormWords = { done: string; save: string; close: string; less: string; more: string; none: string; keep: string };
-type Props = { sections: Section[]; values: Record<string, Value>; words: FormWords; onChange: (id: string, value: Value) => void; onAct: (id: string) => void };
+export type FormWords = { done: string; save: string; close: string; less: string; more: string; none: string; keep: string; busy: string; saved: string; putBack: string };
+/** What came of an act; it stands in the row. */
+export type Outcome = { text: string; bad?: boolean };
+type Props = { sections: Section[]; values: Record<string, Value>; words: FormWords; onChange: (id: string, value: Value) => void; /** an answer is shown in the row that was pressed */ onAct: (id: string) => void | Promise<Outcome> };
 
 /** Settings as rows: each is changed where it stands or in a sheet. What a row is comes from the data, so a new setting needs no new part. */
 export const Form = ({ sections, ...rest }: Props) => <>{sections.map((one) => {
@@ -27,12 +29,15 @@ export const Form = ({ sections, ...rest }: Props) => <>{sections.map((one) => {
 function FormRow({ row, values, words, onChange, onAct }: { row: Row } & Omit<Props, "sections">) {
   const [open, setOpen] = useState(false);
   const [text, write] = useState("");
+  const [till, writeTill] = useState("");
+  const [came, setCame] = useState<Outcome | "busy">();
+  const act = () => { const answer = onAct(row.id); if (answer) { setCame("busy"); answer.then(setCame); } };
   const value = values[row.id];
   const { label, detail } = row;
   const shut = () => setOpen(false);
   const named = (options: PickOption[]) => options.filter((one) => (Array.isArray(value) ? value.includes(one.id) : value === one.id)).map((one) => one.label).join(", ");
   if (row.locked) {
-    const shown = row.kind === "pick" || row.kind === "several" ? named(row.options) : row.kind === "switch" ? undefined : String(value ?? "");
+    const shown = row.kind === "pick" || row.kind === "several" ? named(row.options) : row.kind === "switch" || row.kind === "act" ? undefined : `${value ?? ""}${row.kind === "number" && row.unit ? ` ${row.unit}` : ""}`;
     if (row.kind === "switch") return <div className="form-switch"><Switch label={label} hint={detail} isSelected={!!value} isDisabled /></div>;
     return <div className="line fact"><span className="line-words">{label}{row.kind === "several" && <span className="small">{shown}</span>}</span>{row.kind !== "several" && <span className="line-pick">{shown}</span>}</div>;
   }
@@ -42,15 +47,31 @@ function FormRow({ row, values, words, onChange, onAct }: { row: Row } & Omit<Pr
     case "number": return <Stepper label={label} detail={detail ?? ""} unit={row.unit} less={words.less} more={words.more} min={row.min} max={row.max} value={Number(value)} onChange={(next) => onChange(row.id, next)} />;
     case "link": return <Line label={label} detail={detail} href={row.href} value={row.value && <span className="line-pick">{row.value}</span>} />;
     case "fact": return <div className="line fact"><span className="line-words">{label}{detail && <span className="small">{detail}</span>}</span><span className="line-pick">{row.value}</span></div>;
-    case "text": return (
-      <>
-        <Line label={label} detail={detail} opens value={<span className="line-pick">{String(value)}</span>} onPress={() => { write(String(value)); setOpen(true); }} />
-        <Sheet title={label} text={row.hint} isOpen={open} onClose={shut}>
-          <div className="sheet-field"><Field label={label} value={text} onChange={write} /></div>
-          <div className="acts sheet-acts"><Button isDisabled={!text.trim()} onPress={() => { onChange(row.id, text.trim()); shut(); }}>{words.save}</Button></div><SheetEnd label={words.close} onPress={shut} />
-        </Sheet>
-      </>
-    );
+    case "text": {
+      const wrong = text.trim() && row.allowed && !row.allowed.pattern.test(text.trim()) ? row.allowed.wrong : undefined;
+      const save = () => { if (text.trim() && !wrong) { onChange(row.id, text.trim()); shut(); } };
+      return (
+        <>
+          <Line label={label} detail={detail} opens value={<span className="line-pick">{String(value)}</span>} onPress={() => { write(String(value)); setOpen(true); }} />
+          <Sheet title={label} text={row.hint} isOpen={open} onClose={shut}>
+            <div className="sheet-field"><Field label={label} value={text} onChange={write} error={wrong} onEnter={save} /></div>
+            <div className="acts sheet-acts"><Button isDisabled={!text.trim() || !!wrong} onPress={save}>{words.save}</Button></div><SheetEnd label={words.close} onPress={shut} />
+          </Sheet>
+        </>
+      );
+    }
+    case "hours": {
+      const save = () => { if (text && till) { onChange(row.id, `${text} – ${till}`); shut(); } };
+      return (
+        <>
+          <Line label={label} detail={detail} opens value={<span className="line-pick">{String(value)}</span>} onPress={() => { const [from, to] = String(value).split(" – "); write(from); writeTill(to); setOpen(true); }} />
+          <Sheet title={label} isOpen={open} onClose={shut}>
+            <div className="sheet-field two"><Field label={row.from} type="time" value={text} onChange={write} onEnter={save} /><Field label={row.to} type="time" value={till} onChange={writeTill} onEnter={save} /></div>
+            <div className="acts sheet-acts"><Button isDisabled={!text || !till} onPress={save}>{words.save}</Button></div><SheetEnd label={words.close} onPress={shut} />
+          </Sheet>
+        </>
+      );
+    }
     case "several": return (
       <>
         <Line label={label} detail={named(row.options) || words.none} opens onPress={() => setOpen(true)} />
@@ -61,8 +82,8 @@ function FormRow({ row, values, words, onChange, onAct }: { row: Row } & Omit<Pr
     );
     case "act": return (
       <>
-        <Line label={label} detail={detail} danger={row.danger} onPress={() => (row.sure ? setOpen(true) : onAct(row.id))} />
-        {row.sure && <Sheet title={row.sure} text={detail} isOpen={open} onClose={shut}><div className="acts sheet-acts"><Button kind="danger" onPress={() => { shut(); onAct(row.id); }}>{row.yes ?? label}</Button><Button kind="quiet" onPress={shut}>{words.keep}</Button></div></Sheet>}
+        <Line label={label} detail={came ? <span role="status" className="came" data-bad={(came !== "busy" && came.bad) || undefined}>{came === "busy" ? words.busy : came.text}</span> : detail} danger={row.danger} onPress={() => (row.sure ? setOpen(true) : act())} />
+        {row.sure && <Sheet title={row.sure} text={detail} isOpen={open} onClose={shut}><div className="acts sheet-acts"><Button kind="danger" onPress={() => { shut(); act(); }}>{row.yes ?? label}</Button><Button kind="quiet" onPress={shut}>{words.keep}</Button></div></Sheet>}
       </>
     );
   }

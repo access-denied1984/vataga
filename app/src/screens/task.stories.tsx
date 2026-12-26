@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Draft } from "../parts/Question";
 import type { Language } from "../words";
 import { Task } from "./Task";
-import { goesOn, type TaskState, taskOf } from "./task.data";
+import { cameOf, goesOn, type TaskState, taskOf } from "./task.data";
 
 const did = { answer: fn(), merge: fn(), back: fn(), act: fn(), offer: fn(), stop: fn(), restart: fn() };
 
@@ -13,7 +13,7 @@ function Live({ state, language }: { state: TaskState; language: Language }) {
   const [draft, onDraft] = useState<Draft>({ text: "" });
   const sent = language === "ru" ? "Отправлено" : "Sent";
   return <Task data={data} waiting={2} notices={2} draft={draft} onDraft={onDraft} 
-    onAnswer={(answer) => { did.answer(answer); set(goesOn(data, answer.text ?? (data.now.kind === "ask" ? data.now.question.options.find((one) => one.id === answer.option)!.label : ""), language)); }} onMerge={() => { did.merge(); set(taskOf("merging", language)); }} onReturn={(remark) => { did.back(remark); set(goesOn(data, remark, language)); }} onAct={(id) => { did.act(id); if (id === "cancel") set(taskOf(state, language)); }} 
+    onAnswer={(answer) => { did.answer(answer); set(goesOn(data, answer.text ?? (data.now.kind === "ask" ? data.now.question.options.find((one) => one.id === answer.option)!.label : ""), language)); }} onMerge={() => { did.merge(); set(taskOf("merging", language)); }} onReturn={(remark) => { did.back(remark); set(goesOn(data, remark, language)); }} onAct={(id) => { did.act(id); set(id === "cancel" ? taskOf(state, language) : cameOf(data, id, language)); }} onNewSteps={() => set(cameOf(data, "steps", language))} 
     onOffer={(id, yes) => { did.offer(id, yes); const next = { ...data, remarks: data.remarks!.map((one) => (one.id === id && one.answer ? { ...one, answer: { ...one.answer, offer: false } } : one)) }; set(yes ? goesOn(next, "", language) : next); }}
     onStop={() => { did.stop(); set(taskOf("stopped", language)); }} onRestart={(keep) => { did.restart(keep); set(goesOn(data, "", language)); }} onPause={fn()} onAdd={fn()}
     onRemark={(text) => set({ ...data, remarks: [...data.remarks!, { id: String(data.remarks!.length + 1), text, state: sent }] })} />;
@@ -89,10 +89,10 @@ export const Done = story("done", async (canvas) => {
 });
 export const AsksBeforeAChange = story("offered", async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Да, браться" })); expect(did.offer).toHaveBeenCalledWith("1", true); await waitFor(() => expect(canvas.queryByRole("button", { name: "Да, браться" })).toBeNull()); });
 export const AttemptsAreUsedUp = story("tries", async (canvas) => { await userEvent.click(canvas.getByRole("radio", { name: /Дать ещё одну/ })); await userEvent.click(canvas.getByRole("button", { name: "Отправить" })); expect(did.answer).toHaveBeenCalledWith({ option: "more" }); });
-export const ReviewToPublish = story("review", async (canvas) => { expect(canvas.getByText(/проверь пустой список/)).toBeVisible(); await userEvent.click(canvas.getByRole("button", { name: "Опубликовать" })); expect(did.act).toHaveBeenCalledWith("publish"); });
+export const ReviewToPublish = story("review", async (canvas) => { expect(canvas.getByText(/проверь пустой список/)).toBeVisible(); await userEvent.click(canvas.getByRole("button", { name: "Опубликовать" })); expect(did.act).toHaveBeenCalledWith("publish"); await waitFor(() => expect(canvas.getByRole("heading", { name: "Ревью опубликовано" })).toHaveFocus()); expect(canvas.queryByRole("button", { name: "Опубликовать" })).toBeNull(); });
 export const Mentioned = story("mention", async (canvas) => { expect(canvas.getByRole("link", { name: /Открыть в Forgejo/ })).toBeVisible(); expect(canvas.queryByRole("textbox")).toBeNull(); await userEvent.click(canvas.getByRole("button", { name: "Прочитано" })); expect(did.act).toHaveBeenCalledWith("read"); });
 export const Finding = story("finding", async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Завести задачу" })); expect(did.act).toHaveBeenCalledWith("file"); });
-export const Epic = story("epic", async (canvas) => { expect(canvas.getByRole("link", { name: /Лендинг/ })).toHaveAttribute("href", "#/task/1522"); await userEvent.click(canvas.getByRole("button", { name: "Поставить весь эпик" })); expect(did.act).toHaveBeenCalledWith("queue"); });
+export const Epic = story("epic", async (canvas) => { expect(canvas.getByRole("link", { name: /Лендинг/ })).toHaveAttribute("href", "#/task/1522"); await userEvent.click(canvas.getByRole("button", { name: "Поставить весь эпик" })); expect(did.act).toHaveBeenCalledWith("queue"); expect(await canvas.findByRole("heading", { name: "Эпик в очереди" })).toBeVisible(); });
 export const OnAPhone: StoryObj = { ...story("ask", async (canvas) => {
   // the answer is in sight before anything is scrolled, above the bar of the sections
   const box = canvas.getByRole("button", { name: "Выбери ответ" }).getBoundingClientRect();

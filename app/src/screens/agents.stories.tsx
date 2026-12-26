@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Language } from "../words";
+import { visible } from "./stories";
 import { Agent, Agents, type Around, Model, Models, Role, type RoleData, type RoleModel, Roles } from "./Agents";
 import { agentOf, agentsOf, roleOf, rolesOf, settled, sourceOf, sourcesOf } from "./agents.data";
 
@@ -111,7 +112,7 @@ export const OneSubscription = story((language) => <LiveModel language={language
   expect(await canvas.findByRole("button", { name: /До завтра/ })).toBeVisible();
   await closed();
   await userEvent.click(canvas.getByRole("button", { name: "Отключить" }));
-  expect(await page().findByText(/Она уйдёт из 6 ролей/)).toBeVisible();
+  await visible(await page().findByText(/Она уйдёт из 6 ролей/));
   await userEvent.click(page().getByRole("button", { name: "Оставить" }));
   expect(did.leave).not.toHaveBeenCalled();
 });

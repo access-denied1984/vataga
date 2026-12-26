@@ -2,10 +2,9 @@ import { useState } from "react";
 import { Button, Link, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { Icon } from "../parts/Icon";
 import { Lead } from "../parts/Lead";
-import { Queue } from "../parts/Queue";
+import { Queue, QueueFoot } from "../parts/Queue";
 import { Choice, Sheet } from "../parts/Sheet";
 import type { TaskStatus } from "../parts/Status";
-import { Stepper } from "../parts/Stepper";
 import { Group, TaskRow } from "../parts/TaskRow";
 import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
@@ -25,7 +24,6 @@ export type HomeActions = {
 };
 
 const SHOWN = 3;
-const MOST_AGENTS = 20;
 
 /** The one thing the owner has to know first, from the most to the least pressing. */
 function heading(data: HomeData, words: Words["head"]): [string, string] {
@@ -79,10 +77,7 @@ export function Home({ data, ...on }: { data: HomeData } & HomeActions) {
       {group("held", "queue")}
       <Group
         title={words.groups.queue} count={data.queue.length} href="#/all/queue" more={more(data.queue)}
-        foot={!data.offlineSince && <>{data.lost > 0 && <Link href="#/all/lost" className="more"><span>{words.queue.lost(data.lost)}<span className="small">{words.queue.lostText}</span></span><Icon name="right" /></Link>}<div className="queue-foot">
-          <Button className="plain-button" onPress={on.onAdd}><Icon name="plus" />{words.queue.add}</Button>
-          <Stepper label={words.queue.agents} less={words.queue.fewer} more={words.queue.more} value={data.agents} max={MOST_AGENTS} onChange={on.onAgents} />
-        </div></>}
+        foot={!data.offlineSince && <>{data.lost > 0 && <Link href="#/all/lost" className="more"><span>{words.queue.lost(data.lost)}<span className="small">{words.queue.lostText}</span></span><Icon name="right" /></Link>}<QueueFoot words={words.queue} agents={data.agents} onAdd={on.onAdd} onAgents={on.onAgents} /></>}
       >
         {data.offlineSince ? tasks(data.queue.slice(0, SHOWN), "queue").map((task) => <TaskRow key={task.id} task={task} />) : data.queue.length ? <Queue tasks={tasks(data.queue, "queue")} shown={SHOWN} words={words.queue} onOrder={on.onOrder} onRemove={remove} /> : <p className="empty">{words.groups.queueEmpty}</p>}
       </Group>

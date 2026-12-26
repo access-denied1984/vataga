@@ -1,19 +1,29 @@
 import { type ReactNode, useState } from "react";
-import { SearchField, Input, Button as Plain } from "react-aria-components";
-import { Form, type Section, type Value } from "../parts/Form";
+import { Button as Plain, Input, Link, SearchField } from "react-aria-components";
+import { Form, type Outcome, type Section, type Value } from "../parts/Form";
 import { Icon } from "../parts/Icon";
+import { Lead } from "../parts/Lead";
 import { Line } from "../parts/Line";
 import { Group } from "../parts/TaskRow";
+import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
 import type { Around } from "./Agents";
 import { Frame, type Section as Tab } from "./Frame";
 
 type Place = { tab?: Tab; title: string; text?: string; back?: { label: string; href: string }; around: Around };
-type Props = Place & { sections: Section[]; values: Record<string, Value>; onChange: (id: string, value: Value) => void; onAct: (id: string) => void; children?: ReactNode };
+type Props = Place & { sections: Section[]; values: Record<string, Value>; onChange: (id: string, value: Value) => void; onAct: (id: string) => void | Promise<Outcome>; children?: ReactNode };
 
 /** A screen of settings: of a project, of the app or of the engine. Its rows are data. */
 export function Settings({ tab, title, text, back, around, children, ...form }: Props) {
-  return <Frame section={tab} low title={title} text={text} back={back} {...around}><Form {...form} words={useWords().form} />{children}</Frame>;
+  const words = useWords().form;
+  const [changed, setChanged] = useState<{ id: string; was: Value; turn: number } | null>(null);
+  const change = (id: string, value: Value) => { setChanged({ id, was: changed?.id === id ? changed.was : form.values[id], turn: (changed?.turn ?? 0) + 1 }); form.onChange(id, value); };
+  return (
+    <Frame section={tab} low title={title} text={text} back={back} {...around}>
+      <Form {...form} onChange={change} words={words} />{children}
+      {changed && <Undo key={changed.turn} text={words.saved} action={words.putBack} onUndo={() => { form.onChange(changed.id, changed.was); setChanged(null); }} onGone={() => setChanged(null)} />}
+    </Frame>
+  );
 }
 
 /** The projects; each leads to its settings. */
@@ -47,7 +57,7 @@ export function FindSetting({ all, back, around }: { all: Found[]; back: Place["
   const parts = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const found = all.filter((one) => parts.every((part) => `${one.label} ${one.place} ${one.also ?? ""}`.toLowerCase().includes(part)));
   return (
-    <Frame low title={words.title} back={back} {...around}>
+    <Frame low reads title={words.title} back={back} {...around}>
       <SearchField className="search" aria-label={words.title} value={query} onChange={ask}><Icon name="find" /><Input placeholder={words.placeholder} /><Plain aria-label={words.clear}>×</Plain></SearchField>
       <p className="unseen" role="status">{query && words.count(found.length)}</p>
       <section className="group">{found.length ? found.map((one) => <Line key={one.id} label={one.label} detail={one.place} href={one.href} />) : <p className="empty above">{words.nothing}</p>}</section>
@@ -66,5 +76,19 @@ export function Notices({ waits, told, to, around }: { waits: Notice[]; told: No
       <Group title={words.notices.today}>{told.length ? <div className="rows">{rows(told)}</div> : <p className="empty">{words.notices.nothing}</p>}</Group>
       <section className="group"><Line label={words.notices.what} detail={to} href="#/settings/notices" /></section>
     </Frame>
+  );
+}
+
+/** On a phone, before anything else: the owner is known by his Telegram. */
+export function SignIn({ failed, bot, onTry }: { failed?: string; /** the link to the owner's own bot */ bot: string; onTry: () => void }) {
+  const words = useWords().signIn;
+  return (
+    <main className="wide sign-in">
+      <p className="logo">kochet<i /></p>
+      <Lead over="Kochet" title={words.title} text={words.text}>
+        {failed && <p className="wrong" role="alert">{failed}</p>}
+        <div className="acts"><Link className="button" href={bot}>{words.open}</Link><Plain className="button" data-kind="quiet" onPress={onTry}>{words.again}</Plain></div>
+      </Lead>
+    </main>
   );
 }

@@ -17,7 +17,7 @@ import { useWords } from "../words";
 import { Frame } from "./Frame";
 
 /** What the frame of every screen needs to know of the rest of the app. */
-export type Around = { waiting: number; notices: number; paused: boolean; onPause: () => void; onAdd: () => void };
+export type Around = { waiting: number; notices: number; paused: boolean; /** the engine does not answer: what is shown is of that time */ offlineSince?: string; onPause: () => void; onAdd: () => void };
 
 export type AgentsData = { working: { id: string; task: string; now: string }[]; parallel: number; note?: { text: string; bad?: boolean } };
 export function Agents({ data, around, onParallel }: { data: AgentsData; around: Around; onParallel: (count: number) => void }) {
@@ -104,7 +104,8 @@ export function Role({ data, around, ...on }: { data: RoleData; around: Around }
   const [replaces, setReplaces] = useState<string | null>(null);
   const [removed, setRemoved] = useState<{ model: RoleModel; at: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const shut = () => { setOpen(null); setModel(null); setOffer(undefined); setReplaces(null); };
+  const goTo = (at: number) => setTimeout(() => { const rows = list.current?.querySelectorAll<HTMLElement>("[data-model] .line, .open"); if (rows && (!document.activeElement || document.activeElement === document.body)) rows[Math.min(at, rows.length - 1)]?.focus(); }, 80);   // after the sheet is gone
+  const shut = () => { if (model) goTo(data.models.findIndex((one) => one.id === model)); setOpen(null); setModel(null); setOffer(undefined); setReplaces(null); };
   // a new model is shown at once: when it is taken is the next thing to say
   const add = () => { if (replaces) on.onReplaceModel(replaces, offer!); else on.onAddModel(offer!); shut(); setModel(offer!); };
   const remove = (id: string) => {
@@ -112,7 +113,7 @@ export function Role({ data, around, ...on }: { data: RoleData; around: Around }
     setRemoved({ model: data.models[at], at });
     on.onRemoveModel(id);
     shut();
-    setTimeout(() => { const rows = list.current?.querySelectorAll<HTMLElement>("[data-model] .line, .open"); rows?.[Math.min(at, rows.length - 1)]?.focus(); }, 60);   // after the sheet is gone
+    goTo(at);
   };
   const shown = data.models.find((one) => one.id === model);
   const about = (one: RoleModel) => <>{one.from}, {one.left}<span className="strong">{data.conditions.find((when) => when.id === one.when)?.label}{one.next && <>. <span data-status="run">{words.next}</span></>}</span></>;
@@ -138,7 +139,7 @@ export function Role({ data, around, ...on }: { data: RoleData; around: Around }
         <Stepper label={words.tries} detail={words.triesText} less={words.fewer} more={words.more} value={data.tries} max={20} onChange={on.onTries} />
       </Group>
 
-      {removed && <Undo key={removed.model.id} text={words.removed} action={words.putBack} onUndo={() => { on.onReturnModel(removed.model, removed.at); setRemoved(null); }} onGone={() => setRemoved(null)} />}
+      {removed && <Undo key={removed.model.id} text={words.removed} action={words.putBack} onUndo={() => { on.onReturnModel(removed.model, removed.at); setRemoved(null); goTo(removed.at); }} onGone={() => setRemoved(null)} />}
       <Sheet title={words.own} text={data.onlyRead ? words.onComputer : words.ownHint} isOpen={open === "own"} onClose={shut}>
         {data.onlyRead ? <p className="mine">{data.own}</p> : <><TextField className="field sheet-field" aria-label={words.own} value={own} onChange={write}><TextArea rows={6} placeholder={words.ownExample} /></TextField><div className="acts sheet-acts"><Button onPress={() => { on.onOwn(own.trim()); shut(); }}>{words.save}</Button></div></>}
         <SheetEnd label={words.close} onPress={shut} />
@@ -175,8 +176,8 @@ export function Models({ sources, around, onConnect }: { sources: Source[]; arou
   );
 }
 
-export type SourceData = Source & { kind: string; resets?: string; spare?: { hours: number; week: number }; pause: string; pauses: PickOption[]; roles: { id: string; name: string; models: string }[]; offers: string[]; canSignIn: boolean };
-type SourceActions = { onSpare: (spare: { hours: number; week: number }) => void; onPause: (pause: string) => void; onSignIn: () => void; onWithout: () => void; onDisconnect: () => void; onOffer: (name: string) => void };
+export type SourceData = Source & { kind: string; resets?: string; spare?: { hours: number; week: number }; pause: string; pauses: PickOption[]; roles: { id: string; name: string; models: string }[]; offers: string[]; canSignIn: boolean; /** closed after a refusal of the service */ held?: string; /** agents that work on a local model now */ runs?: number };
+type SourceActions = { onSpare: (spare: { hours: number; week: number }) => void; onPause: (pause: string) => void; onSignIn: () => void; onWithout: () => void; onDisconnect: () => void; onOffer: (name: string) => void; onRelease?: () => void; onStopRuns?: () => void };
 export function Model({ data, around, ...on }: { data: SourceData; around: Around } & SourceActions) {
   const words = useWords().models;
   const [leaves, setLeaves] = useState(false);
@@ -186,6 +187,7 @@ export function Model({ data, around, ...on }: { data: SourceData; around: Aroun
   return (
     <Frame section="agents" low title={data.name} text={data.kind} back={{ label: words.title, href: "#/agents/models" }} {...around}>
       {data.bad && <Lead over={data.note} title={words.unread} text={words.unreadText} acts={[{ id: "in", label: words.signIn }, { id: "without", label: words.without, kind: "quiet" }]} onAct={(id) => (id === "in" ? on.onSignIn() : on.onWithout())} />}
+      {data.held && !data.bad && <Lead over={words.held} title={data.held} acts={[{ id: "open", label: words.release }]} onAct={() => on.onRelease?.()} />}
       {data.limits.length > 0 && <Group title={words.left}><div className="what"><Limits limits={data.limits} /><p className="small">{data.resets}</p></div></Group>}
       {spare && <Group title={words.spare}>
         <Stepper label={words.spareHours} unit="%" step={5} min={0} max={90} less={words.less} more={words.more} value={spare.hours} onChange={(hours) => on.onSpare({ ...spare, hours })} />
@@ -199,6 +201,7 @@ export function Model({ data, around, ...on }: { data: SourceData; around: Aroun
       </Group>
       <Group title={words.actions}>
         {data.canSignIn && !data.bad && <Line label={words.signIn} detail={words.signInText} onPress={on.onSignIn} />}
+        {!!data.runs && <Line label={words.stopRuns} detail={words.stopRunsText(data.runs)} danger onPress={on.onStopRuns} />}
         <Line label={words.disconnect} danger onPress={() => setLeaves(true)} />
       </Group>
       <Sheet title={words.addOffer} text={words.addOfferText} isOpen={adds} onClose={() => setAdds(false)}>

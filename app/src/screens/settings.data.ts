@@ -5,7 +5,7 @@ import type { Language } from "../words";
 import type { Bar, Period, ReportData } from "./Report";
 import type { Found, Notice } from "./Settings";
 
-export type Page = "project" | "work" | "code" | "tracker" | "languages" | "settings" | "look" | "notices" | "machines" | "access" | "engine";
+export type Page = "project" | "work" | "code" | "tracker" | "languages" | "settings" | "look" | "notices" | "machines" | "access" | "engine" | "machine" | "writes" | "rare";
 const pick = (language: Language) => (en: string, ru: string) => (language === "ru" ? ru : en);
 
 export const valuesOf = (language: Language): Record<string, Value> => ({
@@ -13,7 +13,7 @@ export const valuesOf = (language: Language): Record<string, Value> => ({
   queue: true, others: true, remarks: true, left: false, mentions: true, findings: "look",
   base: "main", how: "merge", epic: "one", fresh: true, where: "both", command: "npm test", live: true, statuses: "ready, working, done", hook: true, mirror: false, tasks: language, prs: "en", owner: language,
   theme: "kochet", light: "clock", size: "usual", dense: "airy", font: "onest", language, firstPhone: "tasks", firstComputer: "tasks",
-  telegram: true, what: ["questions", "merges", "tries", "stands"], quiet: "23:00 – 08:00", digest: "09:00", internet: false, update: true,
+  telegram: true, what: ["questions", "merges", "tries", "stands"], quiet: "23:00 – 08:00", digest: "09:00", internet: false, who: "me", update: true, "takes.vataga": true, "takes.site": false, poll: 60, wait: 10, disk: "512", naming: "feat/sp-{id}/{slug}", history: 7,
 });
 
 export function pageOf(page: Page, values: Record<string, Value>, seen: Seen & { telegram?: boolean }): { title: string; text?: string; back?: { label: string; href: string }; tab?: "projects"; sections: Section[] } {
@@ -36,8 +36,11 @@ export function pageOf(page: Page, values: Record<string, Value>, seen: Seen & {
     look: () => ({ ...inSettings, title: say("Look", "Вид"), sections: fields.look() }),
     notices: () => ({ ...inSettings, title: say("Notifications", "Уведомления"), sections: fields.notices(telegram) }),
     machines: () => ({ ...inSettings, title: say("Machines", "Машины"), sections: fields.machines([{ id: "this", name: say("This server", "Этот сервер"), text: say("The main one, 2 agents", "Главная, агентов: 2") }]) }),
-    access: () => ({ ...inSettings, title: say("Access", "Доступ"), sections: fields.access() }),
-    engine: () => ({ ...inSettings, title: say("Engine", "Движок"), text: say("Works", "Работает"), sections: fields.engine(say("25 December", "25 декабря"), say("None", "Нет")) }),
+    access: () => ({ ...inSettings, title: say("Access", "Доступ"), sections: fields.access(!!values.internet) }),
+    engine: () => ({ ...inSettings, title: say("Engine", "Движок"), text: say("Works", "Работает"), sections: fields.engine(say("25 December", "25 декабря"), say("2, the last at 15:31", "2, последняя в 15:31")) }),
+    writes: () => ({ back: { label: say("Engine", "Движок"), href: "#/settings/engine" }, title: say("Writes without an answer", "Незаконченные записи"), sections: fields.writes([{ id: "w1", text: say("A comment on #1527", "Комментарий к #1527"), at: "15:31" }, { id: "w2", text: say("The merge of PR #1539", "Слияние PR #1539"), at: "13:15" }]) }),
+    machine: () => ({ back: { label: say("Machines", "Машины"), href: "#/settings/machines" }, title: say("Laptop", "Ноутбук"), text: say("Two agents work on it", "На ней работают 2 агента"), sections: fields.machine({ version: say("20 December", "20 декабря"), main: false, old: true, projects: [{ id: "vataga", name: "vataga" }, { id: "site", name }] }) }),
+    rare: () => ({ back: { label: say("Settings", "Настройки"), href: "#/settings" }, title: say("Rare settings", "Редкие настройки"), sections: fields.rare() }),
   };
   return pages[page]();
 }
@@ -57,12 +60,25 @@ export const flowOf = (language: Language): { title: string; text?: string }[] =
   ];
 };
 
+/** Other words a setting is looked for by, in both languages at once. */
+const ALSO: Record<string, string> = {
+  mode: "schedule pause расписание режим", hours: "schedule расписание", parallel: "how many limit сколько количество", merge: "approve pull request слияние мерж согласие", questions: "helper помощник", base: "develop main master", command: "tests ci pytest тесты", live: "qa browser браузер", epic: "epic branch",
+  hook: "webhook github вебхук", statuses: "labels метки", mirror: "comments комментарии", quiet: "night sleep ночь не беспокоить", digest: "summary дайджест утро", telegram: "bot messenger бот телеграм", light: "dark theme тёмная светлая тема", size: "font bigger шрифт крупнее", language: "english russian английский русский",
+  internet: "phone remote funnel телефон", update: "version upgrade обновление версия", poll: "interval интервал", disk: "space диск", naming: "branch feat ветка",
+};
 /** Every row of every page, with where it stands: a new setting is found without a word more. */
 export function allSettings(language: Language): Found[] {
-  const seen = { language, phone: false }, values = { ...valuesOf(language), mode: "hours" }, say = pick(language);
-  const pages: [Page, string][] = [["project", "#/projects/site"], ["work", "#/projects/site/work"], ["code", "#/projects/site/code"], ["tracker", "#/projects/site/tracker"], ["languages", "#/projects/site/languages"], ["look", "#/settings/look"], ["notices", "#/settings/notices"], ["machines", "#/settings/machines"], ["access", "#/settings/access"], ["engine", "#/settings/engine"]];
-  const ofPages = pages.flatMap(([page, href]) => { const { title, sections } = pageOf(page, values, seen); return sections.flatMap((section) => section.rows.filter((row) => row.kind !== "link").map((row) => ({ id: `${page}.${row.id}`, label: row.label, place: page === "project" || section.title === title ? title : `${title}, ${section.title}`, href, also: row.detail }))); });
-  return [...ofPages, { id: "parallel", label: say("Agents at once", "Агентов сразу"), place: say("Agents", "Агенты"), href: "#/agents" }, { id: "spare", label: say("Spare of a subscription", "Запас подписки"), place: say("Subscriptions and limits", "Подписки и лимиты"), href: "#/agents/models", also: say("limit", "лимит") }];
+  const seen = { language, phone: false }, values = { ...valuesOf(language), mode: "hours", internet: true }, say = pick(language);
+  const pages: [Page, string][] = [["project", "#/projects/site"], ["work", "#/projects/site/work"], ["code", "#/projects/site/code"], ["tracker", "#/projects/site/tracker"], ["languages", "#/projects/site/languages"], ["look", "#/settings/look"], ["notices", "#/settings/notices"], ["machines", "#/settings/machines"], ["access", "#/settings/access"], ["engine", "#/settings/engine"], ["rare", "#/settings/rare"]];
+  const ofPages = pages.flatMap(([page, href]) => { const { title, sections } = pageOf(page, values, seen); return sections.flatMap((section) => section.rows.filter((row) => row.kind !== "link" || row.id === "writes").map((row) => ({ id: `${page}.${row.id}`, label: row.label, place: page === "project" || section.title === title ? title : `${title}, ${section.title}`, href, also: `${row.detail ?? ""} ${ALSO[row.id] ?? ""}` }))); });
+  const role = say("Roles, Author", "Роли, Автор"), models = say("Subscriptions and limits", "Подписки и лимиты");
+  const others: [string, string, string, string][] = [
+    [say("Agents at once", "Агентов сразу"), say("Agents", "Агенты"), "#/agents", "parallel параллельно сколько"], [say("Add your own", "Добавить от себя"), role, "#/agents/role/author", "instruction prompt инструкция промпт правило"], [say("Shipped instruction", "Исходная инструкция"), role, "#/agents/role/author", "prompt промпт текст"],
+    [say("Skills", "Навыки"), role, "#/agents/role/author", "skills"], [say("Which models do it", "Какие модели это делают"), role, "#/agents/role/author", "condition when order условие когда порядок"], [say("Which is taken first", "Кого брать первым"), role, "#/agents/role/author", "order порядок"], [say("How much to think", "Сколько думать"), role, "#/agents/role/author", "effort усилие"],
+    [say("Attempts", "Попыток"), role, "#/agents/role/author", "tries rounds retry попытки раунд повтор"], [say("Connect a model", "Подключить модель"), models, "#/agents/models", "api key subscription claude codex local ключ api подписка локальная"], [say("Spare", "Запас"), models, "#/agents/model/codex", "limit reserve лимит порог остаток"], [say("Pause of a subscription", "Пауза подписки"), models, "#/agents/model/codex", "stop остановить"],
+    [say("Sign in again", "Войти заново"), models, "#/agents/model/codex", "login password вход пароль"], [say("Connect a project", "Подключить проект"), say("Projects", "Проекты"), "#/projects", "repository github репозиторий"], [say("Pause", "Пауза"), say("On every screen", "На любом экране"), "#/", "stop everything остановить всё"],
+  ];
+  return [...ofPages, ...others.map(([label, place, href, also]) => ({ id: `${href} ${label}`, label, place, href, also }))];
 }
 
 export function reportOf(period: Period, language: Language): ReportData {

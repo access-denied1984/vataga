@@ -22,7 +22,7 @@ export function Report({ data, around, onPeriod, onMove }: { data: ReportData; a
   const words = useWords().report;
   const most = Math.max(1, ...data.days.map((one) => one.merged));
   return (
-    <Frame section="report" low title={data.title} text={data.text} {...around}>
+    <Frame section="report" low reads title={data.title} text={data.text} {...around}>
       <div className="periods">
         <ToggleButtonGroup aria-label={words.period} selectionMode="single" disallowEmptySelection selectedKeys={[data.period]} onSelectionChange={(keys) => onPeriod([...keys][0] as Period)}>
           {(["day", "week", "month"] as const).map((one) => <ToggleButton key={one} id={one}>{words[one]}</ToggleButton>)}

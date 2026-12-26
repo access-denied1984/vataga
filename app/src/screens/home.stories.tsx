@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Language } from "../words";
+import { visible } from "./stories";
 import { Home } from "./Home";
 import { homeOf, type State } from "./home.data";
 
@@ -47,7 +48,7 @@ export const OnAPhone: StoryObj = { ...story("many", async (canvas, root) => {
 }), globals: { viewport: { value: "phone" } } };
 export const PauseAsks = story("run", async (canvas) => {
   await userEvent.click(canvas.getByRole("button", { name: "Пауза" }));
-  expect(await page().findByText("Сейчас работают 2 агента.")).toBeVisible();
+  await visible(await page().findByText("Сейчас работают 2 агента."));
   await userEvent.click(page().getByRole("button", { name: /Прервать сейчас/ }));
   await waitFor(() => expect(title(canvas)).toBe("Пауза"));
   expect(canvas.getByRole("link", { name: /Прервано/ })).toBeVisible();

@@ -24,7 +24,7 @@ The numbers in brackets are the items of #1555.
 | Try a failed step again at once | `engine answer` with `retry` | the task | in part (6) |
 | Add a remark every agent of the task takes into account | none | the task, "Remarks" | no (9) |
 | Read the journal of a task | `GET /api/task` | the task, "Journal" | yes |
-| Move a task to the workflow the settings hold now | `POST /api/repin`, `engine repin` | not drawn, see below | yes |
+| Move a task to the workflow the settings hold now | `POST /api/repin`, `engine repin` | the task, "Go on by the new steps" | yes |
 | Pause everything: let the agents end, or interrupt them | `PUT /api/queue` (`mode`), `engine stop --all` | "Pause" | in part (4) |
 | Publish the review of somebody else's pull request | `POST /api/answer` | the task | yes |
 | See where the owner was mentioned | `GET /api/inbox` | Tasks, "You were mentioned" | yes |
@@ -43,8 +43,8 @@ The numbers in brackets are the items of #1555.
 | Limits of the subscriptions | `GET /api/providers`, `engine providers` | Agents, "Subscriptions and limits" | yes |
 | What to leave of a limit | `PUT /api/settings` | the subscription | yes |
 | Pause a subscription | `PUT /api/settings`, local models only | the subscription | in part (5) |
-| Stop the runs on a local model | `POST /api/providers/{p}/stop-runs` | not drawn, see below | yes |
-| Open a model again that was held after a refusal | `engine providers release` | the subscription, not drawn | no |
+| Stop the runs on a local model | `POST /api/providers/{p}/stop-runs` | the local model, "Stop the agents on it" | yes |
+| Open a model again that was held after a refusal | `engine providers release` | the subscription, "Open again" | no |
 | Which subscription is taken first | `model_rules` in the settings file | the role | in part (3) |
 | Connect a subscription, a key or a local model | the settings file | "Connect a model" | no (7, 11) |
 | Sign in again | a terminal on the server | the subscription | no (11) |
@@ -80,24 +80,16 @@ The numbers in brackets are the items of #1555.
 | Connect Telegram, send a trial message | the settings file | Settings, "Notifications" | no |
 | Search the settings | the settings page | Settings | yes |
 | Machines: list, add, update, remove, their projects | `/api/machines...`, `machine ...` | Settings, "Machines" | yes |
-| The settings of another machine | `/api/machines/{m}/settings` | not drawn, see below | yes |
+| The settings of another machine | `/api/machines/{m}/settings` | the machine, "Settings of this machine" | yes |
 | Make a machine the hub | `POST /api/hub/promote`, `hub promote` | command line | yes |
 | Open the app from the internet | `engine funnel` | Settings, "Access" | no |
-| Sign in from a phone | `POST /api/session` | Telegram signs the owner in | yes |
+| Sign in from a phone | `POST /api/session` | "Sign in with your Telegram" | yes |
 | Version, update now, restart | `vataga update`, `GET /health` | Settings, "Engine" | in part |
 | Check the engine | `GET /health` | Settings, "Engine" | in part |
-| Writes to the tracker that have no answer yet | `GET /api/writes`, `engine writes` | Settings, "Engine" | yes |
+| Writes to the tracker that have no answer yet | `GET /api/writes`, `engine writes` | Settings, "Engine", "Writes without an answer" | yes |
+| Ask again what came of those writes | `POST /api/writes/recheck` | the same screen, "Look again" | yes |
 
-## Not drawn
-
-The engine can do these, and the mockup has no place for them. None is dropped: each gets its place in the design of the part it
-belongs to.
-
-- moving a task to the workflow the settings hold now;
-- the recheck of the open write operations (`POST /api/writes/recheck`);
-- opening a held model again;
-- stopping the runs on a local model;
-- the settings of another machine.
+## Only on the command line
 
 These stay on the command line only, because they are for setting up or for finding a fault in the engine: `engine core`, `install`,
 `setup`, `endpoint`, `step`, `facts`, `tracker`, `role-probe`, `adapter`, `tools`, `isolation`, `scheme check`, `finding add`, `settings show`, `open`, `hub status`, `run-until`, `hook`,

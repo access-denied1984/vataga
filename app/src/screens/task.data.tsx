@@ -22,6 +22,15 @@ export function goesOn(data: TaskData, said: string, language: Language): TaskDa
     steps: data.steps.map((one) => (one.status === "need" ? { ...one, status: "run", note: ru ? "Агент пишет код" : "An agent writes the code" } : one)) };
 }
 
+/** What the card says after an act of the owner. */
+export function cameOf(data: TaskData, id: string, language: Language): TaskData {
+  const said: Record<string, [string, string]> = { publish: ["The review is published", "Ревью опубликовано"], drop: ["Dropped", "Убрано"], read: ["Read, it is not shown any more", "Прочитано, больше не покажется"], file: ["Filed as #1545, it is not in the queue yet", "Заведена как #1545, в очереди её пока нет"], queue: ["The epic is in the queue", "Эпик в очереди"], first: ["It is the first in the queue now", "Теперь первая в очереди"], remove: ["Taken out of the queue", "Убрана из очереди"], retry: ["Tries again", "Пробует снова"], steps: ["It goes on by the new steps", "Продолжится по новым шагам"] };
+  const text = said[id];
+  if (!text) return data;
+  const next = id === "queue" ? { tasks: data.tasks?.map((one) => ({ ...one, note: language === "ru" ? "В очереди" : "In the queue", statusLabel: language === "ru" ? "В очереди" : "In the queue" })) } : {};
+  return { ...data, ...next, oldSteps: id === "steps" ? false : data.oldSteps, now: { kind: "state", over: language === "ru" ? "Готово" : "Done", title: text[language === "ru" ? 1 : 0] } };
+}
+
 export function taskOf(state: TaskState, language: Language): TaskData {
   const ru = language === "ru";
   const say = (en: string, russian: string) => (ru ? russian : en);
@@ -68,7 +77,7 @@ export function taskOf(state: TaskState, language: Language): TaskData {
       proof: say("There is nothing to show on a screen: only a test was removed. The other 32 tests of the file pass.", "Показать на экране нечего: удалён только тест. Остальные 32 теста этого файла прошли."), changesUrl: "https://github.com/access-denied1984/vataga/pull/1539", changes: say("1 file, 109 lines removed", "1 файл, 109 строк удалено"),
     } } }),
     merging: () => ({ ...cart, canStop: false, now: state_(say("Merging", "Сливаю"), say("It begins in a few seconds", "Слияние начнётся через несколько секунд"), undefined, [{ id: "cancel", label: say("Cancel", "Отменить") }]) }),
-    queued: () => ({ ...finding, agents: [], canStop: false, journal: undefined, steps: finding.steps.map((one) => ({ ...one, status: "queue" as const, note: later })), now: state_(say("Third in the queue", "В очереди 3-я"), say("Waits for a free agent", "Ждёт свободного агента"), undefined, [{ id: "first", label: say("Make it the first", "Поставить первой") }, { id: "remove", label: say("Take out of the queue", "Убрать из очереди"), kind: "quiet" }]) }),
+    queued: () => ({ ...finding, oldSteps: true, agents: [], canStop: false, journal: undefined, steps: finding.steps.map((one) => ({ ...one, status: "queue" as const, note: later })), now: state_(say("Third in the queue", "В очереди 3-я"), say("Waits for a free agent", "Ждёт свободного агента"), undefined, [{ id: "first", label: say("Make it the first", "Поставить первой") }, { id: "remove", label: say("Take out of the queue", "Убрать из очереди"), kind: "quiet" }]) }),
     failed: () => ({ ...finding, steps: still, agents: [wrote(1527, "15:12 – 15:31")], now: state_(say("Did not work", "Не получилось"), say("The branch is not pushed", "Не отправляется ветка"), say("GitHub refused it five times. It is tried again by itself in 20 minutes.", "GitHub пять раз отказал в приёме. Сама попробует снова через 20 минут."), [{ id: "retry", label: say("Try now", "Попробовать сейчас") }]) }),
     stopped: () => ({ ...finding, steps: still, agents: [wrote(1527, "15:12 – 15:31")], idle: true, canStop: false, now: state_(say("Stopped by you", "Остановлена тобой"), say("No agent works on it", "Агенты над ней не работают"), undefined, [{ id: "restart", label: say("Start again", "Запустить снова") }]) }),
     offered: () => ({ ...merged, remarks: [{ id: "1", text: say("Show the discount in the letter to the buyer too", "Покажи скидку и в письме покупателю"), state: say("Read by Claude, 15:02", "Прочитал Claude, 15:02"), answer: { by: "Claude", text: say("The letter is made in another place, about an hour of work. Shall I take it on?", "Письмо собирается в другом месте, нужна отдельная правка. Взяться за это?"), offer: true } }] }),

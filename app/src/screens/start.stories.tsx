@@ -2,10 +2,11 @@ import { type ReactNode, useRef, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Language } from "../words";
+import { visible } from "./stories";
 import { AddMachine, AddTasks, type Answer, ConnectModel, ConnectProject, ConnectTelegram, FirstTask, NewTask } from "./Connect";
 import { FirstStart, type StartStep } from "./FirstStart";
 
-const did = { start: fn(), create: fn(), done: fn(), put: fn(), model: fn() };
+const did = { start: fn(), create: fn(), done: fn(), put: fn(), model: fn(), tune: fn() };
 type Canvas = ReturnType<typeof within>;
 const page = () => within(document.body);
 const press = async (name: string | RegExp) => userEvent.click(await page().findByRole("button", { name }));
@@ -33,7 +34,7 @@ function Start({ language, signIn, phone }: { language: Language } & Outcome) {
   return (
     <>
       <FirstStart project={project} models={models.map((one) => one.name)} checked={checked} onStep={setOpen} />
-      <ConnectProject isOpen={open === "project"} onClose={() => setOpen(null)} replaces={!!project} phone={phone} check={(address) => check(address)} signIn={() => { signed.current = true; return soon({ ok: true, facts: [] }); }} onFolder={fn()} next={checked ? say("Next: the first task", "Дальше: первая задача") : say("Next: a model", "Дальше: модель")} onNext={() => setOpen(checked ? "task" : "model")} />
+      <ConnectProject isOpen={open === "project"} onClose={() => setOpen(null)} replaces={!!project} phone={phone} check={(address) => check(address)} signIn={() => { signed.current = true; return soon({ ok: true, facts: [] }); }} onFolder={fn()} onTune={did.tune} next={checked ? say("Next: the first task", "Дальше: первая задача") : say("Next: a model", "Дальше: модель")} onNext={() => setOpen(checked ? "task" : "model")} />
       <ConnectModel first isOpen={open === "model"} onClose={() => setOpen(null)} phone={phone} found={models.length ? undefined : "Claude"} services={[{ id: "claude", name: "Claude" }, { id: "codex", name: "Codex" }]} roles={[{ id: "author", name: say("Author", "Автор"), text: "", local: true }, { id: "reviewer", name: say("Reviewer", "Ревьюер"), text: "" }]}
         signIn={() => { setTries(tries + 1); return soon(signIn && !tries ? { ok: false, text: signIn === "stopped" ? say("The sign-in was not finished. Try again.", "Вход не завершён. Попробуй снова.") : say("This account has no subscription that fits. Sign in to another one or choose another way.", "На этом аккаунте нет подходящей подписки. Войди в другой или выбери другой способ.") } : { ok: true, facts: [] }); }}
         connect={(choice) => {
@@ -54,7 +55,8 @@ const story = (outcome: Outcome, play: (canvas: Canvas) => Promise<void> = async
 });
 export default { title: "3 Screens/First start and connecting", parameters: { screen: true } } satisfies Meta;
 
-const chooseProject = async () => { await press(/Выбери проект/); await userEvent.type(await field("Папка или ссылка на репозиторий"), "github.com/anna/shelf"); await press("Проверить"); await press("Дальше: модель"); };
+const focused = (name: string) => waitFor(() => expect(page().getByRole("button", { name })).toHaveFocus());
+const chooseProject = async () => { await press(/Выбери проект/); await userEvent.type(await field("Папка или ссылка на репозиторий"), "github.com/anna/shelf"); await press("Проверить"); await focused("Дальше: модель"); await press("Дальше: модель"); };
 export const FirstScreen = story({}, async (canvas) => { expect(canvas.getByRole("button", { name: /Подключи модель/ })).toBeDisabled(); expect(canvas.queryByRole("button", { name: "Пауза" })).toBeNull(); });
 export const FirstScreenOnAPhone = story({ phone: true }, undefined, { viewport: { value: "phone" } });
 export const AllTheWay = story({}, async (canvas) => {
@@ -63,8 +65,8 @@ export const AllTheWay = story({}, async (canvas) => {
   await press("Проверить и подключить");
   await press("Дальше: первая задача");
   await press(/Форма входа/);
-  expect(page().getByText("прежде чем слить код в main")).toBeVisible();
-  expect(page().getByText(/это будет видно здесь, в приложении/)).toBeVisible();
+  await visible(page().getByText("прежде чем слить код в main"));
+  await visible(page().getByText(/это будет видно здесь, в приложении/));
   await press("Начать работу");
   expect(did.start).toHaveBeenCalledWith({ id: "12" });
   await closed();
@@ -75,12 +77,14 @@ export const ProjectCannotBeOpened = story({}, async () => {
   const address = await field("Папка или ссылка на репозиторий");
   await userEvent.type(address, "shelf");
   await press("Проверить");
-  expect(await page().findByText(/Это не папка и не ссылка/)).toBeVisible();
+  await visible(await page().findByText(/Это не папка и не ссылка/));
   await userEvent.clear(address);
   await userEvent.type(address, "github.com/anna/private");
   await press("Проверить");
   await press("Войти");
-  expect(await page().findByText("Код и задачи: GitHub")).toBeVisible();
+  await visible(await page().findByText("Код и задачи: GitHub"));
+  await press("Изменить ветку или проверку");
+  expect(did.tune).toHaveBeenCalledTimes(1);
 });
 export const SignInWasNotFinished = story({ signIn: "stopped" }, async () => {
   await chooseProject();
@@ -88,25 +92,30 @@ export const SignInWasNotFinished = story({ signIn: "stopped" }, async () => {
   await press("Codex");
   await press("Войти через браузер");
   expect(await page().findByRole("alert")).toHaveTextContent("Вход не завершён");
+  await focused("Войти снова");
   await press("Войти снова");
   await press("Проверить и подключить");
-  expect(await page().findByText("Лимиты читаются")).toBeVisible();
+  await visible(await page().findByText("Лимиты читаются"));
 });
 export const KeyWasRefused = story({}, async () => {
   await chooseProject();
   await press(/Ключ API/);
-  await userEvent.type(await field("Ключ"), "short");
-  await press("Проверить и подключить");
-  expect(await page().findByText(/Ключ не подошёл/)).toBeVisible();
+  await userEvent.type(await field("Ключ"), "short{Enter}");
+  await visible(await page().findByText(/Ключ не подошёл/));
+  await waitFor(async () => expect(await field("Ключ")).toHaveFocus());
   await press("Выбрать другой способ");
-  expect(await page().findByRole("button", { name: /Локальная модель/ })).toBeVisible();
+  await visible(await page().findByRole("button", { name: /Локальная модель/ }));
 });
 export const LocalModelIsNotEnough = story({}, async (canvas) => {
   await chooseProject();
   await press(/Локальная модель/);
   await userEvent.type(await field("Адрес модели"), "http://127.0.0.1:8080/v1");
   await press("Проверить и подключить");
-  await press("Добавить модель для проверки");
+  await page().findByText("Модель отвечает");
+  await userEvent.keyboard("{Escape}");
+  await closed();
+  await press(/Подключи модель/);
+  await visible(await page().findByRole("button", { name: /Ключ API/ }));   // the ways to connect again, not what came of the last one
   await press("Закрыть");
   await closed();
   expect(canvas.getByRole("button", { name: /Qwen4 35B. Нужна ещё одна/ })).toBeEnabled();
@@ -148,11 +157,11 @@ export const AddToTheQueue = only((language) => <Adding language={language} />, 
 export const Telegram = only((language) => { const say = pick(language); return <ConnectTelegram isOpen onClose={fn()} useKey={(key) => soon(key.includes(":") ? { ok: true, facts: [] } : { ok: false, text: say("Telegram does not know this key. Copy it from @BotFather once more.", "Telegram не знает такого ключа. Скопируй его у @BotFather ещё раз.") })} meet={() => soon({ ok: true, facts: [] })} onDone={did.done} />; }, async () => {
   await userEvent.type(await field("Ключ бота"), "abc");
   await press("Дальше");
-  expect(await page().findByText(/Telegram не знает такого ключа/)).toBeVisible();
+  await visible(await page().findByText(/Telegram не знает такого ключа/));
   await userEvent.type(await field("Ключ бота"), ":def");
   await press("Дальше");
   await press("Готово, написал");
   await waitFor(() => expect(did.done).toHaveBeenCalledTimes(1));
 });
-export const AnotherMachine = only(() => <AddMachine isOpen onClose={fn()} code="K7M2 9QXD" minutes={10} />, async () => { expect(await page().findByText("Код действует 10 минут.")).toBeVisible(); });
+export const AnotherMachine = only(() => <AddMachine isOpen onClose={fn()} code="K7M2 9QXD" minutes={10} />, async () => { await visible(await page().findByText("Код действует 10 минут.")); });
 export const English: StoryObj = { ...story({}), globals: { language: "en" }, play: async ({ canvasElement }) => expect(canvasElement.textContent).not.toMatch(/[а-яё]/i) };

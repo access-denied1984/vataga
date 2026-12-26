@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Language } from "../words";
 import type { Around } from "./Agents";
 import { type Period, Report } from "./Report";
-import { FindSetting, Flow, Notices, Projects, Settings } from "./Settings";
+import { FindSetting, Flow, Notices, Projects, Settings, SignIn } from "./Settings";
 import { allSettings, flowOf, noticesOf, type Page, pageOf, projectsOf, reportOf, valuesOf } from "./settings.data";
 
 const acted = fn(), connected = fn();
@@ -18,9 +18,12 @@ const story = (show: (language: Language) => ReactNode, play: (canvas: Canvas, r
 });
 export default { title: "3 Screens/Projects, report, settings", parameters: { screen: true } } satisfies Meta;
 
-const Live = ({ show, language, phone = false, telegram }: { show: Page; language: Language; phone?: boolean; telegram?: boolean }) => {
+const answers = (language: Language): Record<string, string> => language === "ru"
+  ? { test: "Отправлено, проверь Telegram", look: "Это последняя версия", check: "Всё в порядке: доступы, инструменты, место на диске", restart: "Перезапущен, агенты работают", recheck: "Обе записи дошли до GitHub", updateMachine: "Обновится, когда закончит начатое" }
+  : { test: "Sent, look into Telegram", look: "This is the newest version", check: "All is well: access, tools, room on the disk", restart: "Restarted, the agents work", recheck: "Both came to GitHub", updateMachine: "It is updated when the work under way ends" };
+const Live = ({ show, language, phone = false, telegram, offlineSince }: { show: Page; language: Language; phone?: boolean; telegram?: boolean; offlineSince?: string }) => {
   const [values, set] = useState(() => valuesOf(language));
-  return <Settings {...pageOf(show, values, { language, phone, telegram })} values={values} around={around} onChange={(id, value) => set({ ...values, [id]: value })} onAct={acted} />;
+  return <Settings {...pageOf(show, values, { language, phone, telegram })} values={values} around={{ ...around, offlineSince }} onChange={(id, value) => set((all) => ({ ...all, [id]: value }))} onAct={(id) => { acted(id); const text = answers(language)[id]; return text ? new Promise((done) => setTimeout(() => done({ text }), 60)) : undefined; }} />;
 };
 const LiveReport = ({ language }: { language: Language }) => { const [period, set] = useState<Period>("week"); return <Report data={reportOf(period, language)} around={around} onPeriod={set} onMove={acted} />; };
 const back = (language: Language) => ({ label: language === "ru" ? "Настройки" : "Settings", href: "#/settings" });
@@ -37,10 +40,12 @@ export const OneProject = story((language) => <Live show="project" language={lan
   await userEvent.click(page().getByRole("button", { name: "Готово" }));
   await closed();
   await userEvent.click(canvas.getByRole("button", { name: /^Часы/ }));
-  const field = await page().findByRole("textbox", { name: "Часы" });
-  await userEvent.clear(field);
-  await userEvent.type(field, "10:00 – 19:00");
-  await userEvent.click(page().getByRole("button", { name: "Сохранить" }));
+  const from = await page().findByLabelText("С"), to = page().getByLabelText("До");
+  await userEvent.clear(from);
+  expect(page().getByRole("button", { name: "Сохранить" })).toBeDisabled();
+  await userEvent.type(from, "10:00");
+  await userEvent.clear(to);
+  await userEvent.type(to, "19:00{Enter}");
   expect(await canvas.findByText("Работает 10:00 – 19:00")).toBeVisible();
   await closed();
   await userEvent.click(canvas.getByRole("button", { name: /Всегда спрашивать меня про/ }));
@@ -57,9 +62,41 @@ export const OneProject = story((language) => <Live show="project" language={lan
   expect(acted).toHaveBeenCalledWith("disconnect");
 });
 export const ProjectOnAPhone = story((language) => <Live show="project" language={language} phone />, async (canvas) => {
-  expect(canvas.queryByRole("button", { name: /Слить готовый код/ })).toBeNull();   // what gives the agents more rights is changed on the computer
+  for (const name of [/Слить готовый код/, /Вопросы агентов/, /Всегда спрашивать меня про/]) expect(canvas.queryByRole("button", { name })).toBeNull();   // what gives the agents more rights is changed on the computer
   expect(canvas.getByRole("button", { name: /Завести новую задачу/ })).toBeVisible();
 }, { viewport: { value: "phone" } });
+export const SavedAndPutBack = story((language) => <Live show="project" language={language} />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: /Слить готовый код/ }));
+  await userEvent.click(await page().findByRole("radio", { name: /^Сами/ }));
+  await userEvent.click(page().getByRole("button", { name: "Готово" }));
+  await closed();
+  expect(canvas.getByRole("button", { name: /Слить готовый код/ })).toHaveTextContent("Сами");
+  await userEvent.click(canvas.getByRole("button", { name: "Вернуть" }));
+  expect(canvas.getByRole("button", { name: /Слить готовый код/ })).toHaveTextContent("Спросить меня");
+});
+export const NoConnection = story((language) => <Live show="project" language={language} offlineSince="15:54" />, async (canvas) => {
+  expect(canvas.getByText(/Нет связи с движком/)).toBeVisible();
+  expect(canvas.getByRole("button", { name: /Когда работать/ })).toBeDisabled();
+  expect(canvas.getByRole("link", { name: /Ветка и проверки/ })).toBeVisible();
+});
+export const WhatAgentsTakeOnAPhone = story((language) => <Live show="work" language={language} phone />, async (canvas) => { expect(canvas.getByRole("switch", { name: /Задачи из очереди/ })).toBeDisabled(); expect(canvas.getByRole("switch", { name: /Показывать мне/ })).toBeEnabled(); }, { viewport: { value: "phone" } });
+export const LanguagesOfAProject = story((language) => <Live show="languages" language={language} />);
+export const OneMachine = story((language) => <Live show="machine" language={language} />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("switch", { name: "Мой сайт" }));
+  expect(canvas.getByRole("switch", { name: "Мой сайт" })).toBeChecked();
+  await userEvent.click(canvas.getByRole("button", { name: "Обновить Сначала закончит то, что начала" }));
+  expect(await canvas.findByText("Обновится, когда закончит начатое")).toBeVisible();
+});
+export const WritesWithoutAnAnswer = story((language) => <Live show="writes" language={language} />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: /Проверить ещё раз/ })); expect(await canvas.findByText("Обе записи дошли до GitHub")).toBeVisible(); });
+export const RareSettings = story((language) => <Live show="rare" language={language} />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: /Имя новой ветки/ }));
+  const field = await page().findByRole("textbox", { name: "Имя новой ветки" });
+  await userEvent.type(field, " x");
+  expect(page().getByText("Git не допускает такое имя ветки")).toBeInTheDocument();
+  expect(page().getByRole("button", { name: "Сохранить" })).toBeDisabled();
+  await userEvent.click(page().getByRole("button", { name: "Закрыть" }));
+});
+export const SigningInFromAPhone = story((language) => <SignIn bot="https://t.me/example_bot" onTry={acted} failed={language === "ru" ? "Telegram не подтвердил, что это ты. Открой приложение кнопкой в своём боте." : "Telegram did not confirm that it is you. Open the app by the button in your bot."} />, undefined, { viewport: { value: "phone" } });
 export const WhatAgentsTake = story((language) => <Live show="work" language={language} />, async (canvas) => { const put = canvas.getByRole("switch", { name: /Отложенное/ }); await userEvent.click(put); expect(put).toBeChecked(); });
 export const BranchAndChecks = story((language) => <Live show="code" language={language} />, async (canvas) => {
   await userEvent.click(canvas.getByRole("button", { name: /Где идут проверки/ }));
@@ -80,7 +117,7 @@ export const TheReport = story((language) => <LiveReport language={language} />,
 });
 export const AllSettings = story((language) => <Live show="settings" language={language} />);
 export const Look = story((language) => <Live show="look" language={language} />);
-export const Notifying = story((language) => <Live show="notices" language={language} />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Отправить пробное" })); expect(acted).toHaveBeenCalledWith("test"); });
+export const Notifying = story((language) => <Live show="notices" language={language} />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Отправить пробное" })); expect(acted).toHaveBeenCalledWith("test"); expect(await canvas.findByText("Отправлено, проверь Telegram")).toBeVisible(); });
 export const TelegramIsNotConnected = story((language) => <Live show="notices" language={language} telegram={false} />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: /Подключить Telegram/ })); expect(acted).toHaveBeenCalledWith("connect"); });
 export const NotifyingOnAPhone = story((language) => <Live show="notices" language={language} phone />, undefined, { viewport: { value: "phone" } });
 export const Machines = story((language) => <Live show="machines" language={language} />);
@@ -95,6 +132,7 @@ export const FindASetting = story((language) => <FindSetting all={allSettings(la
   await userEvent.type(canvas.getByRole("searchbox"), "тихие");
   expect(canvas.getByRole("link", { name: /Тихие часы.*Уведомления/ })).toHaveAttribute("href", "#/settings/notices");
   expect(canvas.getByRole("status")).toHaveTextContent("Нашлось: 1");
+  for (const word of ["попытки", "api key", "webhook", "промпт", "интервал"]) { await userEvent.clear(canvas.getByRole("searchbox")); await userEvent.type(canvas.getByRole("searchbox"), word); expect(canvas.queryByText(/Ничего не нашлось/)).toBeNull(); }
   await userEvent.clear(canvas.getByRole("searchbox"));
   await userEvent.type(canvas.getByRole("searchbox"), "ыыы");
   expect(canvas.getByText(/Ничего не нашлось/)).toBeVisible();

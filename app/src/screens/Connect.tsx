@@ -17,29 +17,31 @@ function useTry() {
   const [state, set] = useState<"idle" | "busy" | Answer>("idle");
   const last = useRef(0);
   const reset = () => { last.current++; set("idle"); };
-  /** `then`: this was a step on the way, what comes next is not its facts */ const ask = (answer: Promise<Answer>, then?: () => void) => { const mine = ++last.current; set("busy"); answer.then((one) => { if (mine !== last.current) return; if (one.ok && then) { set("idle"); then(); } else set(one); }); };
-  return { busy: state === "busy", facts: typeof state === "object" && state.ok ? state.facts : undefined, failed: typeof state === "object" && !state.ok ? state : undefined, ask, reset };
+  // `then`: this was a step on the way, what comes next is not its facts
+  const ask = (answer: Promise<Answer>, then?: () => void) => { const mine = ++last.current; set("busy"); answer.then((one) => { if (mine !== last.current) return; if (one.ok && then) { set("idle"); then(); } else set(one); }); };
+  return { busy: state === "busy", facts: typeof state === "object" && state.ok ? state.facts : undefined, failed: typeof state === "object" && !state.ok ? state : undefined, step: typeof state === "string" ? state : JSON.stringify(state), ask, reset };
 }
 const Facts = ({ facts }: { facts: string[] }) => <ul className="checks facts" role="status">{facts.map((one) => <li key={one}><Icon name="ok" />{one}</li>)}</ul>;
 const Busy = ({ children }: { children: ReactNode }) => <p className="busy" role="status">{children}</p>;
 
-type ProjectProps = Window & { /** on the first start a wrong one can be put right */ replaces?: boolean; phone?: boolean; check: (address: string) => Promise<Answer>; signIn: () => Promise<Answer>; onFolder?: () => void; next: string; onNext: () => void };
+type ProjectProps = Window & { /** on the first start a wrong one can be put right */ replaces?: boolean; phone?: boolean; check: (address: string) => Promise<Answer>; signIn: () => Promise<Answer>; onFolder?: () => void; /** to change the branch or the check that was found */ onTune: () => void; next: string; onNext: () => void };
 /** A folder or an address becomes a project: the branch, the tasks and the check are found by the engine. */
-export function ConnectProject({ isOpen, onClose, replaces, phone, check, signIn, onFolder, next, onNext }: ProjectProps) {
+export function ConnectProject({ isOpen, onClose, replaces, phone, check, signIn, onFolder, onTune, next, onNext }: ProjectProps) {
   const words = useWords().connect;
   const [address, write] = useState("");
-  const { busy, facts, failed, ask, reset } = useTry();
-  const go = () => ask(check(address.trim()));
+  const { busy, facts, failed, step, ask, reset } = useTry();
+  const go = () => { if (address.trim() && !busy) ask(check(address.trim())); };
+  const end = (what: () => void) => { if (facts) { reset(); write(""); } what(); };   // what is connected is not shown again the next time
   return (
-    <Sheet title={facts ? words.connected : replaces ? words.otherProject : words.project} text={facts ? undefined : words.projectText} isOpen={isOpen} onClose={onClose}>
-      {facts ? <><Facts facts={facts} /><div className="acts sheet-acts"><Button onPress={() => { reset(); write(""); onNext(); }}>{next}</Button><Button kind="quiet" onPress={reset}>{words.otherProject}</Button></div></> : <>
-        <form className="sheet-field" onSubmit={(event) => { event.preventDefault(); if (address.trim() && !busy) go(); }}>
-          <Field label={words.address} placeholder={words.addressExample} value={address} onChange={(text) => { write(text); reset(); }} error={failed?.text} autoComplete="off" />
-        </form>
+    <Sheet title={facts ? words.connected : replaces ? words.otherProject : words.project} text={facts ? undefined : words.projectText} isOpen={isOpen} onClose={() => end(onClose)} step={step}>
+      {facts ? <><Facts facts={facts} /><div className="acts sheet-acts"><Button onPress={() => end(onNext)}>{next}</Button><Button kind="quiet" onPress={() => end(onTune)}>{words.tune}</Button></div></> : <>
+        <div className="sheet-field">
+          <Field label={words.address} placeholder={words.addressExample} value={address} onChange={(text) => { write(text); reset(); }} error={failed?.text} autoComplete="off" onEnter={go} />
+        </div>
         {busy && <Busy>{words.checking}</Busy>}
         <div className="acts sheet-acts">{failed?.signIn && <Button onPress={() => ask(signIn(), go)}>{words.signInTracker}</Button>}<Button kind={failed?.signIn ? "quiet" : undefined} isDisabled={!address.trim() || busy} onPress={go}>{words.check}</Button>{!phone && onFolder && <Button kind="quiet" onPress={onFolder}>{words.folder}</Button>}</div>
       </>}
-      <SheetEnd label={words.close} onPress={onClose} />
+      <SheetEnd label={words.close} onPress={() => end(onClose)} />
     </Sheet>
   );
 }
@@ -58,24 +60,25 @@ export function ConnectModel({ isOpen, onClose, first, phone, found, services, r
   const [signed, setSigned] = useState(false);
   const [secret, write] = useState("");
   const [off, setOff] = useState<string[]>([]);
-  const { busy, facts, failed, ask, reset } = useTry();
+  const { busy, facts, failed, step, ask, reset } = useTry();
   const other = () => { setKind(undefined); setService(undefined); setSigned(false); write(""); setOff([]); reset(); };
   const usable = roles.filter((one) => kind !== "local" || one.local);
   const name = services.find((one) => one.id === service)?.name;
-  const go = () => ask(connect({ kind: kind!, service, secret: secret.trim() || undefined, roles: (first ? usable : usable.filter((one) => !off.includes(one.id))).map((one) => one.id) }));
+  const ready = kind === "found" || (kind === "subscription" ? signed : !!secret.trim());
+  const end = (what: () => void) => { if (facts) other(); what(); };
+  const go = () => ready && !busy && ask(connect({ kind: kind!, service, secret: secret.trim() || undefined, roles: (first ? usable : usable.filter((one) => !off.includes(one.id))).map((one) => one.id) }));
   const enter = () => ask(signIn(service!), () => setSigned(true));
   const kinds: [ModelKind, string, string | undefined][] = [...(found ? [["found", found, words.found] as [ModelKind, string, string]] : []), ["subscription", found ? words.otherSubscription : words.subscription, words.subscriptionText], ["key", words.key, words.keyText], ["local", words.local, phone ? words.localPhone : words.localText]];
   const title = !kind ? words.model : kind === "subscription" && !service ? words.whose : kind === "found" ? found! : kind === "subscription" ? words.subscriptionOf(name!) : kind === "key" ? words.key : words.local;
-  const ready = kind === "found" || (kind === "subscription" ? signed : !!secret.trim());
   return (
-    <Sheet title={facts ? words.connected : title} isOpen={isOpen} onClose={onClose}>
-      {facts ? <><Facts facts={facts} /><div className="acts sheet-acts"><Button onPress={() => { other(); onNext(); }}>{next}</Button></div></>
+    <Sheet title={facts ? words.connected : title} isOpen={isOpen} onClose={() => end(onClose)} step={[kind, service, signed, step].join()}>
+      {facts ? <><Facts facts={facts} /><div className="acts sheet-acts"><Button onPress={() => end(onNext)}>{next}</Button></div></>
         : !kind ? <div className="choices">{kinds.map(([id, label, detail]) => (id === "local" && phone ? <div key={id} className="choice off"><b>{label}</b><span className="small">{detail}</span></div> : <Choice key={id} label={label} detail={detail} onPress={() => setKind(id)} />))}</div>
         : kind === "subscription" && !service ? <div className="choices">{services.map((one) => <Choice key={one.id} label={one.name} onPress={() => setService(one.id)} />)}</div>
         : <>
           {kind === "subscription" && !signed && <><p>{words.signInText}</p>{failed && <p className="wrong" role="alert">{failed.text}</p>}<div className="acts sheet-acts"><Button isDisabled={busy} onPress={enter}>{failed ? words.signInAgain : words.signIn}</Button></div></>}
           {kind === "subscription" && signed && <Facts facts={[words.signed]} />}
-          {(kind === "key" || kind === "local") && <div className="sheet-field"><Field label={kind === "key" ? words.keyLabel : words.localLabel} type={kind === "key" ? "password" : "text"} hint={kind === "key" ? words.keyHint : undefined} placeholder={kind === "local" ? "http://127.0.0.1:8080/v1" : undefined} value={secret} onChange={(text) => { write(text); reset(); }} error={failed?.text} autoComplete="off" /></div>}
+          {(kind === "key" || kind === "local") && <div className="sheet-field"><Field label={kind === "key" ? words.keyLabel : words.localLabel} type={kind === "key" ? "password" : "text"} hint={kind === "key" ? words.keyHint : undefined} placeholder={kind === "local" ? "http://127.0.0.1:8080/v1" : undefined} value={secret} onChange={(text) => { write(text); reset(); }} error={failed?.text} autoComplete="off" onEnter={go} /></div>}
           {(kind !== "subscription" || signed) && <>
             {first ? <p>{kind === "local" ? words.firstLocal : words.firstRoles}</p> : <><h3 className="sheet-part">{words.roles}</h3><div className="sheet-list">{usable.map((one) => <Switch key={one.id} label={one.name} hint={one.text} isSelected={!off.includes(one.id)} onChange={(on) => setOff(on ? off.filter((id) => id !== one.id) : [...off, one.id])} />)}</div>{kind === "local" && <p>{words.weak}</p>}</>}
             {(kind === "subscription" || kind === "found") && failed && <p className="wrong" role="alert">{failed.text}</p>}
@@ -84,7 +87,7 @@ export function ConnectModel({ isOpen, onClose, first, phone, found, services, r
           {busy && <Busy>{words.checking}</Busy>}
           <SheetEnd label={words.other} onPress={other} />
         </>}
-      <SheetEnd label={words.close} onPress={onClose} />
+      <SheetEnd label={words.close} onPress={() => end(onClose)} />
     </Sheet>
   );
 }
@@ -100,7 +103,7 @@ export function FirstTask({ isOpen, onClose, tasks, tracker, deal, onStart }: Fi
   const isNew = chosen === "new";
   const task = tasks.find((one) => one.id === chosen);
   return (
-    <Sheet title={isNew ? words.newTask : task?.label ?? words.firstTask} text={chosen ? undefined : tasks.length ? words.openTasks(tracker) : words.noTasks(tracker)} isOpen={isOpen} onClose={onClose}>
+    <Sheet title={isNew ? words.newTask : task?.label ?? words.firstTask} text={chosen ? undefined : tasks.length ? words.openTasks(tracker) : words.noTasks(tracker)} isOpen={isOpen} onClose={onClose} step={chosen}>
       {!chosen ? <div className="choices">{tasks.map((one) => <Choice key={one.id} label={one.label} detail={one.detail} onPress={() => choose(one.id)} />)}<Choice label={words.writeNew} onPress={() => choose("new")} /></div> : <>
         {isNew && <TextField className="field sheet-field" aria-label={words.what} value={text} onChange={write} autoFocus><TextArea rows={4} placeholder={words.what} /></TextField>}
         <div className="deal">
@@ -158,12 +161,13 @@ export function ConnectTelegram({ isOpen, onClose, phone, useKey, meet, onDone }
   const words = useWords().connect;
   const [key, write] = useState("");
   const [known, setKnown] = useState(false);
-  const { busy, failed, ask, reset } = useTry();
+  const { busy, failed, step, ask, reset } = useTry();
+  const send = () => { if (key.trim() && !busy) ask(useKey(key.trim()), () => { write(""); setKnown(true); }); };
   return (
-    <Sheet title={known ? words.writeToBot : words.telegram} text={phone ? words.onComputer : known ? words.writeToBotText : words.telegramText} isOpen={isOpen} onClose={onClose}>
+    <Sheet title={known ? words.writeToBot : words.telegram} text={phone ? words.onComputer : known ? words.writeToBotText : words.telegramText} isOpen={isOpen} onClose={onClose} step={`${known},${step}`}>
       {!phone && (known
         ? <>{failed && <p className="wrong" role="alert">{failed.text}</p>}<div className="acts sheet-acts"><Button isDisabled={busy} onPress={() => ask(meet(), onDone)}>{words.wrote}</Button></div></>
-        : <><div className="sheet-field"><Field label={words.botKey} type="password" value={key} onChange={(text) => { write(text); reset(); }} error={failed?.text} autoComplete="off" /></div><div className="acts sheet-acts"><Button isDisabled={!key.trim() || busy} onPress={() => ask(useKey(key.trim()), () => { write(""); setKnown(true); })}>{words.further}</Button></div></>)}
+        : <><div className="sheet-field"><Field label={words.botKey} type="password" value={key} onChange={(text) => { write(text); reset(); }} error={failed?.text} autoComplete="off" onEnter={send} /></div><div className="acts sheet-acts"><Button isDisabled={!key.trim() || busy} onPress={send}>{words.further}</Button></div></>)}
       {busy && <Busy>{words.checking}</Busy>}
       <SheetEnd label={words.close} onPress={onClose} />
     </Sheet>

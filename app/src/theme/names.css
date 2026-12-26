@@ -18,3 +18,4 @@ html {
 @media (max-width: 760px) {
   html { --size-head: 42px; --size-task: 25px; --size-low: 30px; --size-under: 16px; --size-problem: 22px; --size-group: 17px; --top: 300px; --overlap: 40px; scroll-padding-bottom: 90px; }
 }
+[data-light="night"] { color-scheme: dark; } [data-light="day"] { color-scheme: light; }   /* what the browser draws itself: the picker of a time, the scroll bar */

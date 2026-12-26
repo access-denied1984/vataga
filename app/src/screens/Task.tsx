@@ -16,15 +16,15 @@ import { Frame } from "./Frame";
 export type Now = { kind: "ask"; question: QuestionData } | { kind: "merge"; merge: MergeData } | { kind: "state"; over: string; live?: boolean; title: string; text?: string; /** what an agent wrote for the owner to publish */ quotes?: string[]; acts?: Act[] };
 export type TaskData = {
   title: string; where: string; now: Now; agents: { id: string; name: string; note: string; live?: boolean }[]; /** none: nothing can be added to it, as to a mention */ remarks?: Remark[]; idle: boolean; /** the tasks of an epic */ tasks?: Row[];
-  what?: string; steps: Step[]; journal?: string; changes?: { href: string; text: string }; tracker?: { name: string; href: string }; canStop: boolean;
+  what?: string; steps: Step[]; journal?: string; changes?: { href: string; text: string }; tracker?: { name: string; href: string }; canStop: boolean; /** it goes by the steps the project had when it began */ oldSteps?: boolean;
 };
 export type TaskActions = {
   draft: Draft; onDraft: (draft: Draft) => void; onAnswer: (answer: { option?: string; text?: string }) => void; onMerge: () => void; onReturn: (remark: string) => void;
-  /** an act of `now`; `restart` is asked about here and comes as `onRestart` */ onAct: (id: string) => void; onRestart: (keepBranch: boolean) => void; onRemark: (text: string) => void; onOffer: (id: string, yes: boolean) => void; onStop: () => void; onPause: () => void; onAdd: () => void;
+  /** an act of `now`; `restart` is asked about here and comes as `onRestart` */ onAct: (id: string) => void; onRestart: (keepBranch: boolean) => void; onRemark: (text: string) => void; onOffer: (id: string, yes: boolean) => void; onStop: () => void; onNewSteps?: () => void; onPause: () => void; onAdd: () => void;
 };
-type Props = { data: TaskData; waiting: number; notices: number } & TaskActions;
+type Props = { data: TaskData; waiting: number; notices: number; offlineSince?: string } & TaskActions;
 
-export function Task({ data, waiting, notices, ...on }: Props) {
+export function Task({ data, waiting, notices, offlineSince, ...on }: Props) {
   const words = useWords();
   const { now } = data;
   const [asks, ask] = useState<"stop" | "restart" | null>(null);
@@ -50,7 +50,7 @@ export function Task({ data, waiting, notices, ...on }: Props) {
     state: () => now.kind === "state" && <Lead {...now} onAct={(id) => (id === "restart" ? ask("restart") : act(on.onAct)(id))}>{now.quotes && <div className="quotes">{now.quotes.map((one) => <p key={one}>{one}</p>)}</div>}</Lead>,
   };
   return (
-    <Frame section="tasks" title={data.title} text={data.where} waiting={waiting} notices={notices} paused={false} back={{ label: words.nav.tasks, href: "#/" }} onPause={on.onPause} onAdd={on.onAdd}>
+    <Frame section="tasks" title={data.title} text={data.where} waiting={waiting} notices={notices} offlineSince={offlineSince} paused={false} back={{ label: words.nav.tasks, href: "#/" }} onPause={on.onPause} onAdd={on.onAdd}>
       <div ref={place}>{first[now.kind]()}</div>
       <p className="unseen" role="status">{said}</p>
       {data.agents.length > 0 && <Group title={words.task.agents} count={data.agents.length}>{data.agents.map((one) => <Line key={one.id} label={one.name} detail={one.note} live={one.live} value={words.task.write} href={`#/agent/${one.id}`} />)}</Group>}
@@ -58,10 +58,11 @@ export function Task({ data, waiting, notices, ...on }: Props) {
       {data.remarks && <Remarks remarks={data.remarks} words={{ ...words.remarks, placeholder: data.idle ? words.remarks.idlePlaceholder : words.remarks.placeholder }} hint={data.idle ? words.remarks.idleHint : undefined} onAdd={on.onRemark} onOffer={(id, yes) => (yes ? act(on.onOffer)(id, yes) : on.onOffer(id, yes))} />}
       {data.what && <Group title={words.task.what}><p className="what">{data.what}</p></Group>}
       {data.steps.length > 0 && <Group title={words.task.plan}><Steps steps={data.steps} /></Group>}
-      {(data.journal || data.changes || data.tracker || data.canStop) && <Group title={words.task.actions}>
+      {(data.journal || data.changes || data.tracker || data.canStop || data.oldSteps) && <Group title={words.task.actions}>
         {data.journal && <Line label={words.task.journal} detail={words.task.journalText} href={data.journal} />}
         {data.changes && <Line label={words.merge.changes} detail={data.changes.text} href={data.changes.href} outside />}
         {data.tracker && <Line label={words.task.open(data.tracker.name)} href={data.tracker.href} outside />}
+        {data.oldSteps && <Line label={words.task.newSteps} detail={words.task.newStepsText} onPress={on.onNewSteps} />}
         {data.canStop && <Line label={words.task.stop} detail={words.task.stopText} danger onPress={() => ask("stop")} />}
       </Group>}
       <Sheet title={words.task.stopSure} text={words.task.stopText} isOpen={asks === "stop"} onClose={() => ask(null)}>
