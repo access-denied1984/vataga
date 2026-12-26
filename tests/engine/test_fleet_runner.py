@@ -329,20 +329,32 @@ def test_a_long_hub_wait_does_not_cut_the_runner_off(world, hub, ticking, monkey
 
 
 def test_silent_poll_times_out_and_retries(world, hub, monkeypatch):
+    # Takes over 2 s: the shortest `hub.request_timeout` and `hub.retry_wait` the settings take are 1 s each.
     daemon = world.daemon()
     fleet = daemon.fleet
     original = fleet.loaded.value
     monkeypatch.setattr(fleet.loaded, "value", lambda path: 1 if path == "hub.request_timeout" else original(path))
     hub.delay = 4
     hub.delay_all = True
+    real = runner_.urllib.request.urlopen
+    asked, given_up = [], []      # read where the runner asks: when the hub receives a request says nothing about when it was sent
+
+    def watched(*args, **kwargs):
+        asked.append(time.monotonic())
+        try:
+            return real(*args, **kwargs)
+        except TimeoutError:
+            given_up.append(time.monotonic())
+            raise
+
+    monkeypatch.setattr(runner_.urllib.request, "urlopen", watched)
     fleet.start(daemon)
-    end = time.monotonic() + 3.5
-    while len(hub.polls) < 2 and time.monotonic() < end:
-        time.sleep(0.02)
-    assert len(hub.polls) >= 2
-    assert hub.times[1] - hub.times[0] >= 2
+    until(daemon, lambda: len(asked) >= 2, seconds=30)
+    assert given_up, "the silent poll was answered, not given up"
+    assert given_up[0] - asked[0] >= 1          # `hub.request_timeout`; a slow machine only makes either wait longer
+    assert asked[1] - given_up[0] >= 1          # `hub.retry_wait`
     hub.delay = 0
-    until(daemon, lambda: fleet.sent is not None)
+    until(daemon, lambda: fleet.sent is not None, seconds=30)
 
 
 def test_exchange_sends_journal_and_persists_ack(world, hub, monkeypatch):
