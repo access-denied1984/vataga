@@ -1,6 +1,8 @@
 """The plugin of the test levels (`tests/levels.py`): the cases the examples of `product/architecture/test-levels.feature` do not show."""
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -55,18 +57,18 @@ def test_what_an_event_reaches_for(event, args, thing):
     assert levels.thing_of(event, args) == thing
 
 
-def run(project, body, *python):
-    """The outcomes `{name: outcome}` of a run of `body` as a project's test file, and what it printed."""
-    (project / "tests").mkdir()
+def run(project, body, plugin=("-p", "no:xdist", "-p", "tests.levels"), path=ROOT):
+    """The outcomes `{name: outcome}` of a run of `body` as a project's test file, and what it printed. `plugin`: how the run gets the
+    plugin, and `path`: where it imports from."""
+    (project / "tests").mkdir(exist_ok=True)
     (project / "tests" / "test_it.py").write_text(HEAD + body)
     (project / "pytest.ini").write_text("[pytest]\n")
     clean = {name: value for name, value in os.environ.items() if not name.startswith(("PYTEST_", "COV_"))}
-    ended = subprocess.run([*(python or [sys.executable]), "-m", "pytest", "-rA", "-p", "no:cacheprovider", "-p", "no:xdist", "-p", "tests.levels",
-                            f"--rootdir={project}", "tests"], cwd=project, env={**clean, "PYTHONPATH": str(ROOT)}, capture_output=True,
-                           text=True, timeout=20)
+    ended = subprocess.run([sys.executable, "-m", "pytest", "-rA", "-p", "no:cacheprovider", *plugin, f"--rootdir={project}", "tests"],
+                           cwd=project, env={**clean, "PYTHONPATH": str(path)}, capture_output=True, text=True, timeout=20)
     text = ended.stdout + ended.stderr
     outcomes = {}
-    for word, name in re.findall(r"^(PASSED|FAILED|ERROR|XFAIL|SKIPPED) \S*?::test_(\w+)", text, re.M):
+    for word, name in re.findall(r"^(?:\[gw\d+\] \[[ \d]+%\] )?(PASSED|FAILED|ERROR|XFAIL|SKIPPED) \S*?::test_(\w+)", text, re.M):
         if outcomes.get(name, "PASSED") == "PASSED":
             outcomes[name] = word
     return outcomes, text
@@ -173,6 +175,40 @@ def test_shared_thread(thread_of_the_file): pass
     assert {name: outcomes[name] for name in ("taken_down", "in_a_thread", "expected_to_fail", "skips_after")} == {
         "taken_down": "ERROR", "in_a_thread": "FAILED", "expected_to_fail": "FAILED", "skips_after": "FAILED"}, text
     assert outcomes["shared_thread"] == "PASSED", text
+
+
+@pytest.mark.integration("process")
+def test_the_tests_of_vataga_are_held_to_their_levels(tmp_path):
+    """A test under `tests/` needs no option to be held: the `conftest.py` there loads the plugin and reads the list."""
+    for name in ("tests/conftest.py", "tests/levels.py", "tests/timeout_stacks.py"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        shutil.copy(ROOT / name, tmp_path / name)
+    (tmp_path / "product" / "architecture").mkdir(parents=True)
+    (tmp_path / levels.LIST).write_text("tests/test_it.py::test_old\n")
+    outcomes, text = run(tmp_path, """
+def test_new():
+    subprocess.run(GIT)
+
+def test_old():
+    subprocess.run(GIT)
+""", plugin=("-p", "no:xdist"), path=ROOT)
+    assert outcomes == {"new": "FAILED", "old": "PASSED"}, text
+    assert "test_new: a unit test may not use: git" in text, text
+    suite = json.loads((ROOT / "tools" / "test-affected.json").read_text())["suites"]["contract"]
+    for command in (suite["cmd"], suite["partial"]["cmd"]):     # its own ini keeps `tests/conftest.py` out
+        assert "tests.levels" in command, command
+
+
+@pytest.mark.integration("process")
+def test_an_unknown_thing_fails_the_test_under_xdist_too(tmp_path):
+    outcomes, text = run(tmp_path, """
+@pytest.mark.integration("disk")
+def test_wrong(): pass
+
+def test_right(): pass
+""", plugin=("-n", "2", "-v", "-p", "tests.levels"))
+    assert outcomes == {"wrong": "FAILED", "right": "PASSED"}, text
+    assert "integration(<thing>) takes one of: git, process, network" in text, text
 
 
 def test_below_313_the_plugin_tells_of_a_sleep_itself(monkeypatch):
