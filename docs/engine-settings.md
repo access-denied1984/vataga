@@ -858,6 +858,40 @@ next = "filing contract"
 notice = false
 ```
 
+Or the owner can be asked. An `ask` node with `why_from` (a fact of a text or a list of texts; any other name is refused with the settings)
+shows each reason on a line of its own under its `text`. To ask the owner whether a task with a broken contract is started anyway or stopped:
+
+```toml
+[repository_defaults.questions.authorities]
+"a broken contract" = "approval"
+[workflows.task.nodes."filing contract"]
+disabled = true
+[workflows.task]
+start = "filing"
+[workflows.task.nodes.filing]
+kind = "xor"
+next = "taking"
+[workflows.task.edges."filing: broken"]
+from = "filing"
+to = "a broken contract"
+when = "!filing_kept"
+[workflows.task.nodes."a broken contract"]
+kind = "ask"
+text = "The task breaks the filing contract."
+why_from = "filing_problems"
+options = ["start anyway", "stop"]
+[workflows.task.edges."a broken contract: start anyway"]
+from = "a broken contract"
+to = "taking"
+when = "result == 'start anyway'"
+order = 1
+[workflows.task.edges."a broken contract: stop"]
+from = "a broken contract"
+to = "stopped"
+when = "result == 'stop'"
+order = 2
+```
+
 ## `cards`: how the cards a role proposes are filed
 
 `repositories.<r>.cards` (also a table of `repository_defaults`):

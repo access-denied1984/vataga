@@ -2224,10 +2224,14 @@ def asked_per(ctx):
     return {fact: PER[fact](ctx.facts, ctx.round) for fact in ctx.flow.per_facts() if fact != "head" and PER[fact].applies(ctx.facts)}
 
 
-def shown(ctx, step):
-    """What the owner is shown with the question of `step`: the draft it approves (its event, body and number of comments), the parts of a split
-    or the replies to the threads."""
-    return preview(ctx, ctx.flow.consumes(step))
+def shown(ctx, step, reason=""):
+    """What the owner is shown with the question of `step`, under its text: the reasons of an ask node's `why_from`, then `reason` (why the
+    answering role left it to the owner) or else the draft it approves (its event, body and number of comments), the parts of a split or the
+    replies to the threads."""
+    said = ctx.flow.why_of(step, ctx.facts) if isinstance(ctx.flow, SchemeFlow) else []
+    under = reason or preview(ctx, ctx.flow.consumes(step)).get("shows")
+    text = "\n\n".join(part for part in ("\n".join(f"- {one}" for one in said), under) if part)
+    return {"shows": text} if text else {}
 
 
 def preview(ctx, field):
@@ -2251,7 +2255,7 @@ def ask_run(ctx, step, reason=""):
     more = {"text": node.text, "recommended": node.recommended} if node else {}
     if node and step in scheme_check.failure_asks(ctx.flow.scheme):
         more["holds"] = True      # the question holds the task until it is answered, also once the interrupt no longer holds
-    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step), **({"shows": reason} if reason else {})})
+    question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step, reason)})
     return Pending("waiting for the owner")
 
 

@@ -72,7 +72,7 @@ Feature: A task is not started until it keeps the filing contract
       And the owner's inbox says nothing of task 1
       And the owner's queue says of task 1 "the task has no plan"
 
-    @target @task-1549
+    @task-1549
     Scenario: A repository has the owner asked about a broken contract
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
       And the workflow asks the owner about a broken filing contract

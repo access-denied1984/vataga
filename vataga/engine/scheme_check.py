@@ -395,7 +395,7 @@ def facts_used(scheme):
     found = scheme.__dict__.get("_facts_used")
     if found is None:
         found = {fact.name: fact for _, _, fact in _used(scheme)}
-        named = [n.why_from for n in scheme.nodes.values() if n.kind == "wait"]
+        named = [n.why_from for n in scheme.nodes.values() if n.kind in ("wait", "ask")]
         named += [n.args.get("why_from") for n in scheme.nodes.values() if n.kind == "action" and _do(n) == "comment"]
         found.update({name: FACTS[name] for name in named if isinstance(name, str) and name in FACTS})
         object.__setattr__(scheme, "_facts_used", found)
@@ -774,7 +774,7 @@ def check_semantic(scheme, live, host_supports=None):
         if node.kind == "command":
             _command_words(node, path, err)
         _untaken(scheme, live, node, path, err)
-        if node.kind == "wait" and node.why_from:
+        if node.kind in ("wait", "ask") and node.why_from:
             found = FACTS.get(node.why_from)
             if found is None or found.kind != "live" or found.args or found.type not in ("string", "list<string>"):
                 err(path, "why_from", f"{node.why_from!r} is no fact of a text or a list of texts")
