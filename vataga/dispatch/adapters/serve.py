@@ -915,9 +915,11 @@ class Core:
                              not self.held(reference) and self.may_take_up(reference)) for reference, since in asked.items()]
 
         def may_take(reference, taken):
-            if reads and takes_slot(reference) and events.yields_to_a_read(
-                    self.class_of(reference), self.sort_key(reference, named), total - sum(map(takes_slot, taken)), reads, taken, now, READ_HOLD):
-                return False
+            if reads and takes_slot(reference):
+                slots = [other for other in taken if takes_slot(other)]
+                if events.yields_to_a_read(self.class_of(reference), self.sort_key(reference, named), total - len(slots), free, reads, slots,
+                                           now, READ_HOLD):
+                    return False
             return may(reference, taken)
 
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may_take, total=total, takes_slot=takes_slot)

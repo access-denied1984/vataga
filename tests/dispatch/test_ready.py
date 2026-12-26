@@ -254,8 +254,9 @@ def read(rank, key=1, since=0.0, startable=True, reference="app#1"):
     return Read(reference, rank, (key,), since, startable)
 
 
-def yields(rank, free, reads, key=2, taken=(), now=1.0):
-    return yields_to_a_read(rank, (key,), free, reads, taken, now, HOLD)
+def yields(rank, free, reads, key=2, taken=(), now=1.0, room=None):
+    """`room`: the free slots of each repository; unless given, no repository is short of them."""
+    return yields_to_a_read(rank, (key,), free, {"app": 9, "lib": 9} if room is None else room, reads, list(taken), now, HOLD)
 
 
 @pytest.mark.parametrize("rank,free,reading,expected", [
@@ -286,6 +287,22 @@ def test_a_source_that_does_not_answer_keeps_a_slot_no_longer_than_the_hold(rank
 @pytest.mark.parametrize("rank", [1, 3])
 def test_a_task_that_has_taken_its_slot_keeps_no_second_one(rank):
     assert not yields(3, 1, [read(rank, reference="app#3")], taken=["app#3"])
+
+
+@pytest.mark.parametrize("rank", [1, 3])
+@pytest.mark.parametrize("room,taken,expected", [
+    ({"app": 0, "lib": 1}, [], False),              # the repository of the waiting task is at its cap
+    ({"lib": 1}, [], False),
+    ({"app": 1, "lib": 1}, [], True),
+    ({"app": 1, "lib": 1}, ["app#7"], False)])      # a task taken now used the last slot of that repository
+def test_a_slot_is_kept_only_while_the_repository_of_the_waiting_task_has_one(rank, room, taken, expected):
+    assert yields(3, 1, [read(rank)], room=room, taken=taken) is expected
+
+
+def test_the_tasks_of_one_repository_keep_no_more_slots_than_it_has():
+    reads = [read(3), read(3, reference="app#4")]
+    assert not yields(3, 2, reads, room={"app": 1})
+    assert yields(3, 2, reads + [read(3, reference="lib#1")], room={"app": 1, "lib": 1})
 
 
 def test_the_tasks_blocked_by_a_task_that_went_on_are_named():

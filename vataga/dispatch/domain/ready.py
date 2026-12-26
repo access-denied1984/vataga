@@ -1,4 +1,5 @@
 """The ready tasks: what an event or a step's outcome makes of a task."""
+from collections import Counter
 from typing import Callable, NamedTuple
 
 from vataga.dispatch.domain.lease import Ready
@@ -82,15 +83,23 @@ class Read(NamedTuple):
     startable: bool
 
 
-def yields_to_a_read(rank: int, key: tuple, free: int, reads: list[Read], taken, now: float, hold: float) -> bool:
+def yields_to_a_read(rank: int, key: tuple, free: int, room: dict[str, int], reads: list[Read], taken: list[str], now: float, hold: float) -> bool:
     """Whether a task of class `rank` and place `key` leaves the `free` slots alone. A task with work (0, 1) never does. The slots are kept
     for the begun tasks with work that wait for their facts, and, from a task not begun (3), for those not begun that are higher in the order
-    and may be begun now; each for less than `hold` seconds. One already `taken` has its slot."""
+    and may be begun now; each for less than `hold` seconds. One already `taken` has its slot. No more slots are kept for the tasks of a
+    repository than it has left: its `room`, less the slots `taken` for it now."""
     if rank < 2:
         return False
-    kept = sum(read.rank < 2 or (rank == 3 and read.rank == 3 and read.startable and read.key < key)
-               for read in reads if now - read.since < hold and read.reference not in taken)
+    waiting = Counter(repository_of(read.reference) for read in reads
+                      if now - read.since < hold and read.reference not in taken
+                      and (read.rank < 2 or (rank == 3 and read.rank == 3 and read.startable and read.key < key)))
+    used = Counter(map(repository_of, taken))
+    kept = sum(max(0, min(count, room.get(repository, 0) - used[repository])) for repository, count in waiting.items())
     return 0 < kept >= free
+
+
+def repository_of(reference: str) -> str:
+    return reference.rpartition("#")[0]
 
 
 def ended(entries: list[dict]) -> bool:
