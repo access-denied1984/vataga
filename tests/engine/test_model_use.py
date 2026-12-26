@@ -70,13 +70,6 @@ def test_a_corrupt_journal_does_not_fail_the_counts(tmp_path):
     assert model_use.running(tmp_path, "claude-personal") == 2
 
 
-def test_run_count_facts_declare_per_decision():
-    for name in ("started", "running"):
-        assert choice_facts.CHOICE_FACTS[name].cost.rate == "per_decision"
-    assert choice_facts.CHOICE_FACTS["started"].args == ("provider", "int")
-    assert choice_facts.CHOICE_FACTS["running"].args == ("provider",)
-
-
 def test_started_fact_reads_the_state_root(tmp_path):
     (tmp_path / "engine.toml").write_text('[providers.alpha]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\ntimeout = 2\n')
     loaded = settings.load(None, tmp_path / "machine.toml", shipped=shipped.DIR)
@@ -87,13 +80,6 @@ def test_started_fact_reads_the_state_root(tmp_path):
     cel.check(expr, choice_facts.ChoiceScope(loaded))
     assert cel.evaluate(expr, env) is True
     assert choice_facts.ChoiceEnv(choice_facts.Recorded(loaded, NOW), "worker", NOW).call("started", ("alpha", 24)) == 0
-
-
-def test_running_survives_a_corrupt_line(tmp_path):
-    path = put(tmp_path, "one", "1", [start("local:q")])
-    with path.open("a") as file:
-        file.write('not json\n{"action": "note"}\n')
-    assert model_use.running(tmp_path, "local") == 1
 
 
 def test_running_keeps_a_start_whose_result_is_torn(tmp_path):

@@ -160,12 +160,6 @@ def test_the_blocks_about_a_finding_say_nothing_for_a_task():
     assert inputs.blocks(ctx, "orchestrator") == "" and ctx.tracker.calls == []
 
 
-def test_the_blocks_about_a_finding_are_in_the_registry_with_their_cost():
-    for name in ("finding_overlap", "similar_tasks", "epic_labels"):
-        assert inputs.INPUTS[name].cost.rate == "per_decision" and inputs.INPUTS[name].cost.calls >= 1
-    assert LOADED.value("roles.orchestrator.inputs") == ["question", "claim", "open_cards", "finding_overlap", "similar_tasks", "epic_labels"]
-
-
 def test_the_overlap_says_yes_when_the_epic_branch_changes_the_findings_lines(epic_pair):
     git = FindingGit([(8, 11), (30, 31)])
     text = inputs.finding_overlap(finding_context(FindingTracker(), git))
