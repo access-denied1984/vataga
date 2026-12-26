@@ -3,7 +3,7 @@ name: preview
 on:
   pull_request:
     types: [opened, reopened, synchronize, closed]
-    paths: ["vataga/web/**", "stories/**"]
+    paths: ["vataga/web/**", "stories/**", "app/**"]
 permissions:
   contents: write
   pull-requests: write
@@ -24,6 +24,9 @@ jobs:
         with:
           node-version: 24
       - run: npm --prefix stories ci && npm --prefix stories run build-storybook
+        if: github.event.action != 'closed'
+      # the parts of the new app stand beside the stories of the current page, at app/
+      - run: npm --prefix app ci && npm --prefix app run build-storybook && cp -r app/storybook-static stories/storybook-static/app
         if: github.event.action != 'closed'
       - uses: rossjrw/pr-preview-action@v1
         with:

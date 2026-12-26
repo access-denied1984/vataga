@@ -136,3 +136,5 @@ added here first.
 | **contract test** | an example of an engine contract, run by the working engine over stand-ins for everything outside | a task without a plan is not started | — |
 | **live test** | a test of the main path on the real services, in a sandbox; it is not run for a task | — | — |
 | **test of a bug** | the test `triage` writes with a confirmed finding: the engine sees it fail on the target before it files the task, the text of the task holds it under `## Test`, and a head that does not hold it as it was written goes back to the worker | `tests/bugs/test_total.py` | — |
+| **app** | the page the owner works in, on a phone and on a computer; it does by hand what else is done by a command or in a settings file | the queue is put in order in the app | — |
+| **remark** | what the owner adds to a task while it is worked on: every agent of the task, now or later, takes it into account, and the review judges the work by it | "add no new settings" on task #12 | — |

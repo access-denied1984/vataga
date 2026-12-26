@@ -104,7 +104,7 @@ class PreviewWorkflowTest(unittest.TestCase):
         pull = self.trigger["pull_request"]
         # `closed` removes the preview
         self.assertEqual({"opened", "reopened", "synchronize", "closed"}, set(pull["types"]))
-        self.assertEqual({"vataga/web/**", "stories/**"}, set(pull["paths"]))
+        self.assertEqual({"vataga/web/**", "stories/**", "app/**"}, set(pull["paths"]))
         self.assertEqual({"contents": "write", "pull-requests": "write"}, self.flow["permissions"])
         self.assertIn("github.event.pull_request.number", self.flow["concurrency"]["group"])
         job = self.flow["jobs"]["preview"]
@@ -114,7 +114,7 @@ class PreviewWorkflowTest(unittest.TestCase):
         self.assertEqual("pr-preview", publish["with"]["umbrella-dir"])
         self.assertNotIn("if", publish, "it runs on `closed` too")
         build = [s for s in job["steps"] if "build-storybook" in s.get("run", "")]
-        self.assertEqual(["github.event.action != 'closed'"], [s.get("if") for s in build])
+        self.assertEqual(["github.event.action != 'closed'"] * 2, [s.get("if") for s in build], "the current page and the app")
 
     def test_the_build_cannot_read_the_write_token(self):
         checkout = step_using(self.flow["jobs"]["preview"], "actions/checkout")
