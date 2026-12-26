@@ -44,3 +44,11 @@ h1 { margin: 0 0 0 -3px; padding-top: 42px; font-weight: 600; font-size: var(--s
 .top[data-inside] h1 { padding-top: 2px; margin-left: -1px; max-width: 15.5em; font-size: var(--size-task); line-height: 1.21; letter-spacing: -.03em; text-wrap: balance; }
 .top[data-inside] .under { margin-top: 6px; font-size: var(--size-text); color: var(--head-soft); }
 @media (max-width: 760px) { .top[data-inside] { min-height: var(--top); } .top[data-inside] h1 { max-width: 240px; text-wrap: pretty; } .back { margin-top: 0; } }
+
+.top[data-low] { min-height: 204px; padding-bottom: var(--space-3); } .top[data-low] h1 { padding-top: var(--side); max-width: none; font-size: var(--size-low); line-height: 1.15; } .top[data-low][data-inside] h1 { padding-top: 0; } .top[data-low] .under { margin-top: var(--space-1); max-width: 62ch; font-size: var(--size-text); }
+.top[data-low] + .body { margin-top: 0; }
+.waits { display: flex; align-items: center; justify-content: space-between; color: inherit; text-decoration: none; }
+@media (max-width: 760px) { .top[data-low] { min-height: 164px; } }
+/* a lower top shows the bright part of the scene behind the words, so they need more of the shade than on the main screen */
+.top[data-low]::before { background: linear-gradient(90deg, rgba(var(--scrim), .76), rgba(var(--scrim), .66)); mask: linear-gradient(#000 88%, transparent); }
+.top[data-inside]:not([data-low])::before { background: linear-gradient(rgba(var(--scrim), .66), rgba(var(--scrim), 0) 40%), linear-gradient(90deg, rgba(var(--scrim), .78) 0, rgba(var(--scrim), .7) 45%, rgba(var(--scrim), 0) 85%); mask: linear-gradient(#000 88%, transparent); }

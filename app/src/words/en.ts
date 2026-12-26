@@ -26,6 +26,30 @@ export const en = {
   },
   task: { agents: "Agents", write: "Write", what: "What to do", plan: "Plan", actions: "Actions", journal: "Journal", journalText: "All that happened with the task", open: (name: string) => `Open in ${name}`, stop: "Stop the task", stopText: "What the agents saved in the branch stays", stopSure: "Stop the task?", stopYes: "Stop", keep: "Do not stop",
     restart: "Start again", restartText: "What to do with what is written already?", fresh: "Begin anew", freshText: "On a new branch; the old one stays", old: "Go on from what is written", oldText: "On the same branch", cancel: "Do not start" },
+  agents: {
+    title: "Agents", working: (n: number, of: number) => `${n} of ${of} work`, nobody: "Nobody works now", nobodyText: "Agents appear here when they take a task from the queue.", now: "At work now", write: "Write",
+    parallel: "Agents at once", parallelText: "How many tasks go on at the same time", fewer: "Fewer agents", more: "More agents", setUp: "Set up", roles: "Roles", rolesText: "What to do, how, and with which models", models: "Subscriptions and limits", enough: "The limits are enough",
+  },
+  agent: {
+    back: "To the task", now: "Now", result: "The result", talk: "Talk", you: "You", label: "Message to the agent", placeholder: "Write to this agent", hint: "The agent answers. To change the work, make a remark of it.", send: "Send",
+    steps: "Steps", did: "What it did", noSteps: "No steps are recorded.", role: (name: string) => `The role "${name}"`, roleText: "Which models do it and by what instruction", stop: "Stop the agent",
+  },
+  roles: { title: "Roles", text: "A role is a job for a model: what to do and how to work", back: "Agents" },
+  role: {
+    back: "Roles", does: "What to do and how", own: "Add your own", ownText: "In your words, in any language", ownHint: "The model reads it together with the shipped instruction.", ownExample: "For example: add no new settings without my yes", onComputer: "It is changed on the computer",
+    skills: "Skills", skillsText: "Ways of working the model is taught for this role", none: "None", instruction: "Shipped instruction", instructionText: "The full text for the model", instructionHint: "What the model reads before each task.",
+    models: "Which models do it", next: "Taken next", nobody: "Nobody would take it now: there is no open model whose condition holds.", first: "Which is taken first", firstLeft: "The one with most left", firstLeftText: "The limits are spent evenly", firstList: "In my order", firstListText: "The next is taken when the first is out of its limit",
+    add: "Add a model", addText: "One subscription can be taken several times: Sonnet always, Opus after the work was returned twice.", when: "When it is taken", remove: "Take out of the role", hard: "How hard to try", effort: "How much to think",
+    efforts: [{ id: "less", label: "Less", detail: "Quicker and cheaper" }, { id: "usual", label: "As usual" }, { id: "more", label: "More", detail: "Longer and dearer" }], tries: "Attempts", triesText: "Then you are asked", fewer: "Fewer attempts", more: "More attempts", done: "Done", close: "Close", save: "Save",
+    sort: { list: "Models in order", move: "Move", first: "Make it the first", higher: "Higher", lower: "Lower", remove: "Take out of the role" },
+  },
+  models: {
+    title: "Subscriptions and limits", text: "The bar shows how much is left", back: "Agents", connected: "Connected", connect: "Connect a model", left: "Left", spare: "Spare", spareHours: "For 5 hours", spareWeek: "For the week", less: "Less", more: "More",
+    spareText: "When this much is left, the agents go over to another model. The spare is for yourself.", work: "Work", pause: "Pause", roles: "Roles", noRoles: "Nobody yet. Add it to the list of a role.", offers: "Models", actions: "Actions", signIn: "Sign in again",
+    addOffer: "Add a model", addOfferText: "A model of this subscription that is not in the list", offerName: "Name of the model", add: "Add",
+    signInText: "When the access was withdrawn or the password changed", disconnect: "Disconnect", disconnectSure: (name: string) => `Disconnect ${name}?`, disconnectText: (n: number) => (n ? `It leaves ${count(n, "role", "roles")}. The agents go on with the other models.` : "No role uses it."), keep: "Keep it",
+    unread: "The limits cannot be read", unreadText: "The subscription is closed until the engine knows how much is left. After a sign-in it opens by itself.", without: "Work without it", done: "Done",
+  },
   all: { title: "All tasks", text: "Search, epics, what was done before, what the agents noticed" },
 };
 export type Words = typeof en;

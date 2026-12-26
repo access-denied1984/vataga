@@ -131,3 +131,21 @@ a.choice { display: flex; align-items: center; justify-content: space-between; g
 @media (max-width: 760px) { .line, .what, .remarks, .compose { padding-left: var(--space-4); padding-right: var(--between); } .option { gap: 11px; padding: var(--between); } .option em { display: block; margin: 0; } .reply .acts .button { width: 100%; } }
 .lead h2 { outline: none; } .sheet .sheet-acts { margin-top: var(--side); } a.text-button { display: inline-flex; align-items: center; justify-self: start; margin: calc(-1 * var(--space-2)) 0; text-decoration: none; }
 @media (max-width: 760px) { .lead .stick { position: sticky; z-index: 2; bottom: calc(66px + env(safe-area-inset-bottom)); width: calc(100% + 2 * var(--side)); margin: 0 calc(-1 * var(--side)); padding: var(--near) var(--side); background: var(--surface); border-radius: 0 0 var(--round) var(--round); } .sheet .acts .button { width: 100%; } }
+
+.strong { display: block; color: var(--text); } .strong [data-status="run"] { color: var(--run); } [data-bad] { color: var(--bad); } .mine { white-space: pre-wrap; color: var(--text); }
+.line-pick { flex: none; max-width: 45%; color: var(--text-soft); text-align: right; } .line + .queue-foot::before, .line ~ .stepper::before { left: var(--side); }
+.stepper[data-wide] { position: relative; justify-content: space-between; gap: var(--space-3); min-height: 56px; margin: 0; padding: var(--near) var(--space-2) var(--near) var(--side); color: var(--text); font-size: var(--size-row); }
+.stepper[data-wide] .small { font-size: var(--size-note); } .stepper[data-wide] input { width: 36px; font-size: var(--size-row); } .stepper .unit { color: var(--text-soft); margin-left: -4px; }
+.line + .stepper[data-wide]::before, .stepper[data-wide] + .stepper[data-wide]::before { content: ""; position: absolute; left: var(--side); right: 0; top: 0; height: 1px; background: var(--line); }
+.stepper[data-wide] + .empty { padding-top: var(--space-2); }
+.does { margin: 0; padding: 0 var(--side) var(--row-pad) calc(var(--side) + 18px); } .does li { padding: 4px 0; } .does li::marker { color: var(--number); }
+.does + .line::before, .queue + .line::before, .empty + .line::before { content: ""; position: absolute; left: var(--side); right: 0; top: 0; height: 1px; background: var(--line); }
+.did { margin: 0; padding: 0 var(--side) var(--row-pad) calc(var(--side) + 18px); list-style: disc; } .did li { padding: 6px 0; } .did li::marker { color: var(--number); } .did [data-now] { color: var(--run); } .did [data-now]::marker { color: var(--run); }
+button.open { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.limits { display: grid; gap: var(--space-2); flex: 1.15; } .limit { display: grid; grid-template-columns: 64px 1fr 48px; gap: var(--near); align-items: center; color: var(--text-soft); font-size: var(--size-note); } .limit b { font-weight: 500; color: var(--text); text-align: right; }
+.limit > i { height: 8px; border-radius: var(--pill); background: var(--raise); overflow: hidden; } .limit > i > i { display: block; height: 100%; border-radius: var(--pill); background: var(--run); } .limit [data-low] { background: var(--need-sign); }
+.source b { font-weight: 600; } .source { align-items: flex-start; } .source > .icon { margin-top: 3px; } .what .limits + .small { margin: var(--space-3) 0 0; }
+.sheet .options { margin-top: var(--side); } .sheet-part { margin: var(--side) 0 0; font-size: var(--size-text); font-weight: 600; } .sheet-part + .options { margin-top: var(--space-2); } .sheet-field { margin-top: var(--side); } .sheet-list { margin-top: var(--space-3); }
+.option[data-disabled] { opacity: .55; cursor: default; }
+.instruction { max-height: 46dvh; margin: var(--side) 0 0; padding: var(--between); overflow: auto; border-radius: var(--round-small); background: var(--page); font: 400 var(--size-note)/1.5 var(--font); white-space: pre-wrap; }
+@media (max-width: 760px) { .source { flex-wrap: wrap; } .source .line-words { flex: 1 1 70%; } .source .limits { order: 3; flex: 1 1 100%; } .source > .icon { margin-left: auto; } }

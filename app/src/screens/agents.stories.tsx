@@ -1,0 +1,87 @@
+import { type ReactNode, useState } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import type { Language } from "../words";
+import { Agent, Agents, type Around, Model, Models, Role, Roles } from "./Agents";
+import { agentOf, agentsOf, roleOf, rolesOf, sourceOf, sourcesOf } from "./agents.data";
+
+const did = { stop: fn(), leave: fn(), signIn: fn() };
+const around: Around = { waiting: 2, notices: 2, paused: false, onPause: fn(), onAdd: fn() };
+type Canvas = ReturnType<typeof within>;
+const page = () => within(document.body);
+const story = (show: (language: Language) => ReactNode, play: (canvas: Canvas, root: HTMLElement) => Promise<void> = async () => {}, globals?: StoryObj["globals"]): StoryObj => ({
+  render: (_, context) => <div key={context.globals.language}>{show(context.globals.language)}</div>, globals,
+  play: async ({ canvasElement, globals: now }) => { Object.values(did).forEach((one) => one.mockClear()); if (now.language === "ru") await play(within(canvasElement), canvasElement); },
+});
+export default { title: "3 Screens/Agents and roles", parameters: { screen: true } } satisfies Meta;
+
+const LiveAgents = ({ language }: { language: Language }) => { const [data, set] = useState(() => agentsOf(language)); return <Agents data={data} around={around} onParallel={(parallel) => set({ ...data, parallel })} />; };
+const LiveAgent = ({ language, state }: { language: Language; state: "works" | "done" }) => {
+  const [data, set] = useState(() => agentOf(state, language));
+  const ru = language === "ru";
+  const turn = { label: ru ? "Сделать уточнением к задаче" : "Make it a remark on the task" };
+  return <Agent data={data} around={around} onStop={did.stop} onSay={(text) => set({ ...data, talk: [...data.talk, { id: String(data.talk.length + 1), text, state: ru ? "отправлено" : "sent", turn }] })}
+    onTurn={(id) => set({ ...data, talk: data.talk.map((one) => (one.id === id ? { ...one, turn: { done: ru ? "Добавлено в уточнения к задаче" : "Added to the remarks on the task" } } : one)) })} />;
+};
+const LiveRole = ({ language, first = "left", onlyRead }: { language: Language; first?: "left" | "list"; onlyRead?: boolean }) => {
+  const [data, set] = useState(() => ({ ...roleOf(language), first, onlyRead }));
+  return <Role data={data} around={around} onOwn={(own) => set({ ...data, own })} onSkill={(id, on) => set({ ...data, skills: data.skills.map((one) => (one.id === id ? { ...one, on } : one)) })} onFirst={(next) => set({ ...data, first: next })}
+    onOrder={(ids) => set({ ...data, models: ids.map((id, at) => ({ ...data.models.find((one) => one.id === id)!, next: at === 0 })) })} onWhen={(id, when) => set({ ...data, models: data.models.map((one) => (one.id === id ? { ...one, when } : one)) })}
+    onAddModel={(id) => { const [, from, left] = /^(.*), (.*)$/.exec(data.offers.find((one) => one.id === id)!.detail!)!; set({ ...data, models: [...data.models, { id, title: id.split("|")[1], from, left, when: "any" }] }); }}
+    onRemoveModel={(id) => set({ ...data, models: data.models.filter((one) => one.id !== id) })} onEffort={(effort) => set({ ...data, effort })} onTries={(tries) => set({ ...data, tries })} />;
+};
+const LiveModel = ({ language, bad }: { language: Language; bad?: boolean }) => {
+  const [data, set] = useState(() => sourceOf(language, bad));
+  return <Model data={data} around={around} onSpare={(spare) => set({ ...data, spare })} onPause={(pause) => set({ ...data, pause })} onSignIn={did.signIn} onWithout={fn()} onDisconnect={did.leave} onOffer={(name) => set({ ...data, offers: [...data.offers, name] })} />;
+};
+
+export const AtWork = story((language) => <LiveAgents language={language} />, async (canvas) => {
+  expect(canvas.getByText("Работают 2 из 4")).toBeVisible();
+  expect(canvas.getByRole("link", { name: /Повреждённый журнал/ })).toHaveAttribute("href", "#/agent/1529/author");
+});
+export const Nobody = story((language) => <Agents data={{ ...agentsOf(language), working: [] }} around={around} onParallel={fn()} />);
+export const AgentWorks = story((language) => <LiveAgent language={language} state="works" />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: "Сделать уточнением к задаче" }));
+  expect(await canvas.findByText("Добавлено в уточнения к задаче")).toBeVisible();
+  await userEvent.type(canvas.getByRole("textbox", { name: "Сообщение агенту" }), "Долго ещё?");
+  await userEvent.click(canvas.getByRole("button", { name: "Отправить" }));
+  expect(await canvas.findByText("Долго ещё?")).toBeVisible();
+  await userEvent.click(canvas.getByRole("button", { name: /Остановить агента/ }));
+  await userEvent.click(await page().findByRole("button", { name: "Остановить" }));
+  expect(did.stop).toHaveBeenCalledTimes(1);
+});
+export const AgentHasEnded = story((language) => <LiveAgent language={language} state="done" />, async (canvas) => expect(canvas.queryByRole("button", { name: /Остановить/ })).toBeNull());
+export const AllRoles = story((language) => <Roles roles={rolesOf(language)} around={around} />, async (canvas) => expect(canvas.getAllByRole("link", { name: /Sonnet/ })).toHaveLength(8));
+export const OneRole = story((language) => <LiveRole language={language} />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: "Добавить модель" }));
+  expect(await page().findByRole("radio", { name: /уже в этой роли/ })).toBeDisabled();
+  await userEvent.click(page().getByRole("radio", { name: /Opus.*основная/ }));
+  await userEvent.click(await canvas.findByRole("button", { name: /^Opus/ }));
+  await userEvent.click(await page().findByRole("radio", { name: /После двух возвратов/ }));
+  await userEvent.click(page().getByRole("button", { name: "Готово" }));
+  expect(await canvas.findByRole("button", { name: /^Opus.*Claude, основная, на неделю осталось 76 %.*После двух возвратов/ })).toBeVisible();
+  await userEvent.click(canvas.getByRole("button", { name: /Добавить от себя/ }));
+  await userEvent.type(await page().findByRole("textbox", { name: "Добавить от себя" }), "Без новых настроек");
+  await userEvent.click(page().getByRole("button", { name: "Сохранить" }));
+  expect(await canvas.findByText("Без новых настроек")).toBeVisible();
+  expect(canvas.getByText(/Сначала напиши тест/)).toBeVisible();
+});
+export const RoleInMyOrder = story((language) => <LiveRole language={language} first="list" />, async (canvas, root) => {
+  await userEvent.click(canvas.getAllByRole("button", { name: /Передвинуть/ })[1]);
+  await userEvent.click(await page().findByRole("menuitem", { name: "Выше" }));
+  await waitFor(() => expect(root.querySelector(".queue .row")).toHaveTextContent(/Claude, вторая.*Возьмётся следующей/));
+});
+export const RoleOnAPhone = story((language) => <LiveRole language={language} onlyRead />, async () => {}, { viewport: { value: "phone" } });
+export const Subscriptions = story((language) => <Models sources={sourcesOf(language)} around={around} onConnect={fn()} />, async (canvas) => expect(canvas.getAllByRole("meter", { name: "Неделя" })).toHaveLength(3));
+export const OneSubscription = story((language) => <LiveModel language={language} />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: /Пауза Работает/ }));
+  await userEvent.click(await page().findByRole("radio", { name: "До завтра" }));
+  await userEvent.click(page().getByRole("button", { name: "Готово" }));
+  expect(await canvas.findByRole("button", { name: /До завтра/ })).toBeVisible();
+  await userEvent.click(canvas.getByRole("button", { name: "Отключить" }));
+  expect(await page().findByText(/Она уйдёт из 6 ролей/)).toBeVisible();
+  await userEvent.click(page().getByRole("button", { name: "Оставить" }));
+  expect(did.leave).not.toHaveBeenCalled();
+});
+export const LimitsNotRead = story((language) => <LiveModel language={language} bad />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Войти заново" })); expect(did.signIn).toHaveBeenCalledTimes(1); });
+export const English: StoryObj = { ...story((language) => <LiveRole language={language} />, undefined, { language: "en" }), play: async ({ canvasElement }) => expect(canvasElement.textContent).not.toMatch(/[а-яё]/i) };
