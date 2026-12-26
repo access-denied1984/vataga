@@ -81,6 +81,25 @@ def sent() -> bool:
     return found is not None and found[4][0]
 
 
+_BY_PLACE = ContextVar("vataga_write_by_place", default=False)
+
+
+@contextmanager
+def by_place():
+    """The writes made inside are known by their place (the step and the ordinal) and not by their text: the same write made again
+    with another text is the one that was made already. For a text made of facts that change."""
+    token = _BY_PLACE.set(True)
+    try:
+        yield
+    finally:
+        _BY_PLACE.reset(token)
+
+
+def placed() -> bool:
+    """Whether the write being made is inside `by_place`."""
+    return _BY_PLACE.get()
+
+
 _SCOPES = ContextVar("vataga_write_scopes", default=None)
 
 
