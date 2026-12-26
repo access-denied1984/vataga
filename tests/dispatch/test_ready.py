@@ -254,6 +254,14 @@ def test_a_task_without_work_leaves_the_slot_to_a_task_that_waits_for_a_read(ran
     assert yields_to_a_read(rank, free, reading) is yields
 
 
+@pytest.mark.parametrize("rank,free,reading,ahead,yields", [
+    (3, 1, 0, 1, True), (3, 2, 1, 1, True),      # not begun: the slots are for the tasks higher in the order too
+    (3, 2, 0, 1, False),
+    (2, 1, 0, 1, False), (1, 1, 0, 1, False), (0, 1, 0, 1, False)])   # only a task not begun waits behind one not begun
+def test_a_task_not_begun_leaves_the_slot_to_one_higher_in_the_order_that_waits_for_a_read(rank, free, reading, ahead, yields):
+    assert yields_to_a_read(rank, free, reading, ahead) is yields
+
+
 def test_the_tasks_blocked_by_a_task_that_went_on_are_named():
     blocked = {"app#2": ["app#1"], "app#3": ["app#1", "app#4"], "app#5": ["app#6"]}
     assert blockers_moved(blocked, {"app#1": 0, "app#4": 2}, {"app#1": 1, "app#4": 2, "app#6": 3}) == ["app#2", "app#3"]     # one seen first has not moved

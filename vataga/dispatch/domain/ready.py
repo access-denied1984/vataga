@@ -72,10 +72,11 @@ def unlisted_to_read(references: list[str], listed: set[str], closed: set[str]) 
     return [reference for reference in references if reference not in listed and reference not in closed]
 
 
-def yields_to_a_read(rank: int, free: int, reading: int) -> bool:
+def yields_to_a_read(rank: int, free: int, reading: int, ahead: int = 0) -> bool:
     """Whether a task of class `rank` leaves the `free` slots alone: `reading` tasks with work are between a step and the facts it asked
-    for, and their slots are not for a task that waits for the owner (2) or has not begun (3)."""
-    return rank >= 2 and 0 < reading >= free
+    for, and their slots are not for a task that waits for the owner (2) or has not begun (3). `ahead` tasks not begun, higher in the order
+    than this one, wait for their facts too: their slots are not for a task not begun."""
+    return rank >= 2 and 0 < reading + (ahead if rank == 3 else 0) >= free
 
 
 def ended(entries: list[dict]) -> bool:
