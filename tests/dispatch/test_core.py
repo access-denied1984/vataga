@@ -371,33 +371,47 @@ def test_a_tracker_that_does_not_answer_is_told_when_no_task_waits(tmp_path, mon
     assert problems.open_problems(core.state) == [] and inbox_rows(core) == []
 
 
-def test_a_tracker_that_answered_closes_its_problem_though_the_pass_fails_later(tmp_path, monkeypatch):
+def raising(error):
+    def call(*args):
+        raise error
+    return call
+
+
+@pytest.mark.parametrize("later", ["the queue is not kept", "the facts are not kept", "the host does not answer"])
+def test_a_tracker_that_answered_closes_its_problem_though_the_pass_fails_later(tmp_path, monkeypatch, later):
     core, down = silent_core(tmp_path, monkeypatch)
     one_pass(core)
-
-    def broken(*args):
-        raise RuntimeError("the facts are not kept")
-    monkeypatch.setattr(core, "record_facts", broken)
+    if later == "the host does not answer":      # its error names the same service as the tracker's
+        monkeypatch.setattr(core.cache["alpha"].host, "open_prs", raising(Silent("the host is away")))
+    else:
+        step = "keep_queue" if later == "the queue is not kept" else "record_facts"
+        monkeypatch.setattr(core, step, raising(RuntimeError(later)))
     one_pass(core)
     assert problems.open_problems(core.state), "nothing answered"
     down.clear()
     one_pass(core)
+    assert "alpha" in core.failed_pass
     assert problems.open_problems(core.state) == []
 
 
-@pytest.mark.parametrize("answered, error, still_open", [
-    (False, None, False),                       # the whole pass got through
-    (True, RuntimeError("a bug"), False),       # the tracker answered, something else failed
-    (False, RuntimeError("a bug"), True),       # it failed before the tracker was asked
-    (True, Silent("again"), True),              # the tracker stopped answering during the pass
-])
-def test_what_a_pass_says_of_the_tracker(tmp_path, answered, error, still_open):
-    core = pass_core(tmp_path)
-    core.note_pass("alpha", 0.0, Silent("no route"))
-    if answered:
-        core.tracker_read.add("alpha")
-    core.note_pass("alpha", 1.0, error)
-    assert bool(problems.open_problems(core.state)) is still_open
+def test_a_tracker_that_stops_answering_during_a_pass_is_told(tmp_path, monkeypatch):
+    core, down = silent_core(tmp_path, monkeypatch)
+    down.clear()
+    monkeypatch.setattr(core.cache["alpha"].tracker, "mentions", raising(Silent("no route any more")))
+    one_pass(core)
+    [problem] = problems.open_problems(core.state)
+    assert problem.reason == "does not answer: no route any more"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("a bug"), Silent("the host is away")])
+def test_a_pass_that_fails_before_the_tracker_is_asked_says_nothing_of_it(tmp_path, monkeypatch, error):
+    core, down = silent_core(tmp_path, monkeypatch)
+    one_pass(core)
+    [before] = problems.open_problems(core.state)
+    monkeypatch.setattr(core, "discover", raising(error))
+    core.listened.clear()
+    one_pass(core)
+    assert problems.open_problems(core.state) == [before]
 
 
 def test_a_step_that_gets_through_does_not_answer_the_passes_without_an_answer():
