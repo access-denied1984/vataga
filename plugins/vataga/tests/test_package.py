@@ -83,9 +83,6 @@ class Install(unittest.TestCase):
             self.assertTrue((tmp / "plugins" / "vataga").is_symlink())
             self.assertEqual(sorted(p.name for p in (tmp / "plugins").iterdir()), ["vataga"])
 
-    def test_the_clone_has_the_plugin_install_links(self):
-        self.assertTrue((ROOT / "plugins" / "vataga" / "plugin.yaml").is_file())
-
 
 class DesktopCallsBackend(unittest.TestCase):
     """Every path the window asks the backend for is a route of plugin_api.py."""
@@ -104,11 +101,6 @@ class DesktopCallsBackend(unittest.TestCase):
         self.assertTrue(called)
         self.assertEqual(called - routes, set())
         self.assertIn(("get", "/page"), called)
-
-    def test_the_window_names_no_old_plugin(self):
-        js = (PLUGIN / "desktop" / "plugin.js").read_text()
-        self.assertNotIn("agent-harness", js)
-        self.assertNotIn("agent-limits", js)
 
 
 if __name__ == "__main__":

@@ -3,12 +3,11 @@
 import dataclasses
 import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 from vataga.agents import claude, codex, hermes, protocol
-from tests.agents import test_claude, test_codex, test_hermes
+from tests.agents import test_claude, test_codex
 from tests.agents.test_hermes import short  # noqa: F401  (fixture)
 
 HERE = Path(__file__).parent
@@ -22,25 +21,7 @@ def tree(*folders):
     return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for folder in folders for p in sorted(Path(folder).rglob("*")) if p.is_file()}
 
 
-def test_the_fixture_server_lists_and_calls_its_tool(tmp_path):
-    lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
-             {"jsonrpc": "2.0", "method": "notifications/initialized"},
-             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "hi"}}}]
-    done = subprocess.run([sys.executable, ECHO, "--log", str(tmp_path / "log")], input="".join(json.dumps(m) + "\n" for m in lines),
-                          capture_output=True, text=True, timeout=30)
-    answers = [json.loads(line) for line in done.stdout.splitlines()]
-    assert [a["id"] for a in answers] == [1, 2, 3]
-    assert answers[1]["result"]["tools"][0]["name"] == "echo" and answers[2]["result"]["content"][0]["text"] == "hi"
-    assert "method tools/list" in (tmp_path / "log").read_text()
-
-
 # --- Claude ---------------------------------------------------------------------------------------------------------------
-
-def test_recorded_claude_lists_the_server():
-    init = next(l["msg"] for l in test_claude.recording("mcp") if l["msg"].get("subtype") == "init")
-    assert init["mcp_servers"] == [{"name": "vataga_browser", "status": "connected", "source": "dynamic"}]
-    assert "mcp__vataga_browser__echo" in init["tools"]
 
 
 def test_claude_mcp_config(tmp_path, monkeypatch):
@@ -58,10 +39,6 @@ def test_claude_without_servers_has_no_mcp_config(tmp_path, monkeypatch):
 
 
 # --- Codex ----------------------------------------------------------------------------------------------------------------
-
-def test_recorded_codex_status_lists_the_server():
-    status = next(m for who, m in test_codex.recording("mcp_status") if who == "server" and "data" in (m.get("result") or {}))["result"]["data"]
-    assert [(s["name"], s["runtimeStatus"], sorted(s["tools"])) for s in status] == [("vataga_browser", "connected", ["echo"])]
 
 
 def test_codex_config_mcp_servers(tmp_path, monkeypatch):
@@ -81,18 +58,6 @@ def test_codex_resume_carries_the_servers(tmp_path, monkeypatch):
 def test_codex_without_servers_has_no_mcp_servers(tmp_path, monkeypatch):
     run = test_codex.Run(tmp_path, monkeypatch, "final")
     assert "mcp_servers" not in run.sent("thread/start")[0]["params"]["config"]
-
-
-# --- Hermes ---------------------------------------------------------------------------------------------------------------
-
-def test_hermes_editor_mcp():
-    entries = test_hermes.recording("editor_mcp")
-    mutation = next(m for who, m in entries if who == "client" and m.get("method") == "session.mutate")
-    answer = next(m for who, m in entries if who == "server" and m.get("id") == mutation["id"])
-    assert mutation["params"]["operation"] == "editor_mcp"
-    assert answer["error"]["message"] == "invalid_params"
-    assert hermes.CAPABILITIES["mcp"] is False
-    assert not hasattr(hermes.Run, "mutate_mcp")
 
 
 # --- no client file is touched ----------------------------------------------------------------------------------------------

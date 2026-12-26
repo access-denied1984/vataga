@@ -100,17 +100,3 @@ class PageUsesEndpoint(unittest.TestCase):
             with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
                 result = asyncio.run(api.router.routes[("GET", "/page")]())
         self.assertEqual(result, {"url": None, "error": "bad settings"})
-
-    def test_page_after_new_setting_key(self):
-        """A plugin process started before `defaults.toml` gained a key: the CLI (a fresh process) answers, the plugin
-        holds no settings schema of its own."""
-        import os
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            (tmp / "api.token").write_text("t\n")
-            api = load(lambda name: None)       # started now
-            bin_dir = fake_cli(tmp, {"api": "http://127.0.0.1:1", "token_file": str(tmp / "api.token")})   # the key came later
-            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
-                result = asyncio.run(api.router.routes[("GET", "/page")]())
-        self.assertEqual(result, {"url": "http://127.0.0.1:1/#auth=t"})

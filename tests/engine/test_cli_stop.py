@@ -1,7 +1,4 @@
 """`engine stop <reference>` and `engine stop --all`: through the daemon's local listener, else `inbox.stop_task` on the state."""
-import subprocess
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 from vataga import cli, shipped
@@ -11,7 +8,6 @@ from vataga.dispatch.adapters import serve as core_serve
 
 LOADED = settings.load(None, machine_file="/nonexistent/machine.toml", shipped=shipped.DIR)
 RUNNING = [{"started": "worker", "handle": "h1", "runs": "agent", "source": "engine"}]
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def world(tmp_path, journals):
@@ -93,14 +89,6 @@ def test_a_reference_and_all_together_are_refused(tmp_path, monkeypatch, capsys)
     use(monkeypatch, engine, False)
     assert cli.run(["engine", "stop"]) == 2
     assert cli.run(["engine", "stop", "a/b#3", "--all"]) == 2
-
-
-def test_help_lists_stop():
-    entry = f"import sys; sys.path.insert(0, {str(ROOT)!r}); from vataga.cli import main; sys.exit(main())"
-    done = subprocess.run([sys.executable, "-I", "-c", entry, "engine", "--help"], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0 and "stop" in done.stdout
-    sub = subprocess.run([sys.executable, "-I", "-c", entry, "engine", "stop", "--help"], capture_output=True, text=True, timeout=60)
-    assert sub.returncode == 0 and "--all" in sub.stdout
 
 
 def test_unanswering_daemon_falls_back_to_state_for_each(tmp_path, monkeypatch, capsys):

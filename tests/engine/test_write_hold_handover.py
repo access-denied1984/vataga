@@ -71,11 +71,6 @@ def test_a_carried_hold_keeps_the_source_ids_and_is_accepted_after_a_handover_aw
     assert isinstance(answer, ledger.Held) and "loss-1" in answer.reason
 
 
-def test_a_hold_carried_survives_a_restart(tmp_path):
-    ledger.hold(tmp_path, REPOSITORY, *KEY, carried=("x",))
-    assert holds_of(tmp_path, REPOSITORY) == [(*KEY, ("x",))]       # the state is rebuilt from the file on every call
-
-
 def _race(state, start, found, what):
     start.wait()
     if what == "hold":

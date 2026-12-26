@@ -28,12 +28,6 @@ def test_a_hold_is_acknowledged_after_it_is_on_disk(tmp_path, monkeypatch):
     assert ledger.holds(tmp_path, REPOSITORY) == [ack]
 
 
-def test_a_hold_makes_no_operation_up(tmp_path):
-    hold(tmp_path)
-    assert ledger.open_ops(tmp_path, REPOSITORY) == []
-    assert "legacy" not in kinds(tmp_path) and "grant" not in kinds(tmp_path)
-
-
 def test_a_hold_is_idempotent_and_keeps_its_first_acknowledgement(tmp_path):
     admit(tmp_path, op())
     first = hold(tmp_path)

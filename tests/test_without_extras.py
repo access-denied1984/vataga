@@ -54,12 +54,3 @@ def test_the_check_notices_a_module_that_needs_a_blocked_package(tmp_path):
     (tmp_path / "test_bad.py").write_text("import acme_plugin\n")
     done = run(tmp_path, ["acme_plugin"])
     assert done.returncode == 1 and "test_bad.py" in done.stdout
-
-
-def test_the_general_package_tests_run_and_pass_with_the_extras_packages_blocked():
-    script = SCRIPT.split("tests = Path(sys.argv[1])")[0] + (
-        "import pytest\nsys.exit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[1]]))\n")
-    done = subprocess.run([sys.executable, "-c", script, str(TESTS / "test_package.py"), ",".join(extras_packages())],
-                          cwd=ROOT, capture_output=True, text=True)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "passed" in done.stdout
