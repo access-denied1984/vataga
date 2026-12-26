@@ -1,5 +1,6 @@
 """The test of a bug: the rules that say where it may stand (`refusal`) and whether a run of it shows the bug (`unshown`), and its
-section `## Test` in a text of the tracker, written by `write` and read back by `read`."""
+section `## Test` in a text of the tracker, written by `write` and read back by `read`; `given` tells a text with no section from
+one whose section cannot be read."""
 import re
 from pathlib import PurePosixPath
 
@@ -12,6 +13,7 @@ EXISTS = "it exists already"
 IN_A_FILE = "it is no test file: a file stands in its path"
 PASSES = "it passes without the change"
 NOT_REPORTED = "it was not reported when it was run on the target"
+UNREADABLE = "the section `## Test` of the text of the task cannot be read"
 
 
 def outside(folder):
@@ -37,6 +39,15 @@ def unshown(path, outcomes, output):
     return PASSES if "passed" in found else None
 
 
+def held(given, before, after):
+    """What a head may do with the file of the test `given` (`{"path", "text"}`): `before` is that file where the head
+    forked and `after` in the head, None where there is none. Returns `(problems, settled)`: unless `settled`, the rules
+    have their own say on the file, which was there with another text and is changed."""
+    if after != given["text"]:
+        return [f"{given['path']}: it is not the test the task gives"], True
+    return [], before in (None, after)
+
+
 def write(body, path, text):
     """`body` ending with the section of the test `text` of the file `path`. The fence is longer than any run of backticks
     in the text; a fence `body` left open is closed first, so that the section is not shown as its code."""
@@ -59,6 +70,15 @@ def read(body):
         if lines[at].rstrip() == HEADING and (found := _section(lines[at + 1:])):
             return found
     return None
+
+
+def given(body):
+    """The test the text `body` of a task gives: what `read` returns, `{"problem"}` when it has the heading of a section that
+    cannot be read, None when it has no such heading."""
+    lines = (body or "").replace("\r\n", "\n").split("\n")
+    if not any(lines[at].rstrip() == HEADING for at in _walk(lines)[0]):
+        return None
+    return read(body) or {"problem": UNREADABLE}
 
 
 def _section(lines):

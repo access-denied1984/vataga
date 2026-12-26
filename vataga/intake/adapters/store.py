@@ -138,6 +138,9 @@ class FactStore:
         rows = self.connection().execute("SELECT key, reference FROM wanted ORDER BY since, key, reference")
         return [(Key.of(text), reference) for text, reference in rows]
 
+    def is_wanted(self, key: Key) -> bool:
+        return self.connection().execute("SELECT 1 FROM wanted WHERE key = ? LIMIT 1", (key.text(),)).fetchone() is not None
+
     def drop_wanted(self, key: Key, reference: str | None = None) -> list[str]:
         """The rows of `key` dropped, only that of `reference` when one is given; the references they named."""
         db = self.connection()

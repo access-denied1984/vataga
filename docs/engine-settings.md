@@ -919,6 +919,8 @@ A model of a Hermes provider is closed, with the reason, and the role takes its 
 - `notice_lines` (shipped `30`): the findings the notice lists; the rest is `… and <n> more`.
 - `tests` (shipped `tests/bugs/`): the folder a new test of a bug is written in; the action `prove tests` runs it there on the target and it has to fail.
   The load of the settings warns of a repository that runs such a workflow and names no `rerun`: nothing can run the test there.
+  That the test passes is seen by the `check` command alone, so the load also warns of a repository that runs the workflow `finding` and
+  whose `check` does not name this folder.
 - `queue_at_once` is gone: a repository that sets it is refused at load, naming `cards.confirm` (the one setting for every "ask before filing cards" case).
 
 The shipped workflow `finding` (enabled by default; a repository that lists its own `enabled_workflows` without
@@ -999,8 +1001,8 @@ After each run the step `step tests` runs the step's `Green:` ids with `reposito
 designs (`.feature` files), their glossary, the ADRs. They change only through a design pull request the owner merges.
 
 - `paths` (shipped `[]`): the folders (an entry ending in `/`), files and globs of the rules (a glob is matched with `fnmatchcase`,
-  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing is checked and the roles are told
-  nothing of them. A path that is listed is guarded also while it does not exist: a task does not create the rules either.
+  as the fact `touched` does: `*` crosses `/`). `[]` means the repository has no rules: nothing of them is checked and the roles are
+  told nothing of them (the given test of a task, below, is still held). A path that is listed is guarded also while it does not exist: a task does not create the rules either.
 - `task_tag` (shipped `"@task-{number}"`): the tag that names a task's examples; `{number}` is the task's number (the engine's
   reference, never the branch name).
 - `target_tag` (shipped `"@target"`): the tag that keeps an example that is not built yet out of the run.
@@ -1010,6 +1012,11 @@ designs (`.feature` files), their glossary, the ADRs. They change only through a
 - `wait_notice_after` (shipped `600`, at least 60): the seconds a role or the action `rules` waits for the tracker before the
   inbox shows one notice, `<reference> waits for the tracker`, with the only option `seen`. `seen` dismisses it: the task keeps
   waiting and is tried again, and no other notice opens for that wait. A wait that ends closes its notice.
+
+A task whose text gives a test (the section `## Test`) is held to it, with or without `paths`: the first step of a round journals the
+path and the text, and `rules` lets a head add that file, also among the rules, as it was given. A head without the file or with another
+text is the problem `<path>: it is not the test the task gives`, and a section that cannot be read is a problem too. The prompts of the
+worker and the reviewer name the file. Once merged it is a rule like any other when it is among `paths`.
 
 The action `rules` is a node of `task` and `task local` right after the `reviewer`, and of `epic` and `epic local` right after
 their `merge gate`, with `args = { merge = "merge" }` or `"merge locally"`. For each head it fetches the head and the branch its
