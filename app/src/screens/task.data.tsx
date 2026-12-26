@@ -1,4 +1,4 @@
-// What the stories of a task show. The tasks are of this repository and of a made up shop; the times are made up.
+// What the stories of a task show. The tasks are of this repository and of a made up store; the times are made up.
 import type { ReactNode } from "react";
 import type { Language } from "../words";
 import type { TaskData } from "./Task";
@@ -32,7 +32,7 @@ export function taskOf(state: TaskState, language: Language): TaskData {
       { title: say("Make it a part of looking into a finding", "Встроить проверку в разбор находок"), status: "queue", note: later }, { title: say("Ask when nothing can run the test", "Спрашивать, если запустить тест нечем"), status: "queue", note: later },
     ],
   };
-  const shop: TaskData = {
+  const cart: TaskData = {
     title: say("The cart shows the discount at once", "Корзина сразу показывает скидку"), where: say("#41, My site", "#41, Мой сайт"), idle: true, canStop: true, remarks: [], journal: "#/task/41/journal", tracker: { name: "Forgejo", href: "https://example.com/issues/41" }, steps: [],
     now: { kind: "merge", merge: {
       over: say("Done, 8 min ago", "Готово, 8 мин назад"), branch: "main", text: say("The cart has a line with the discount, and the total counts it.", "В корзине появилась строка со скидкой, итог теперь считается с ней."),
@@ -42,9 +42,9 @@ export function taskOf(state: TaskState, language: Language): TaskData {
     agents: [wrote(41, "14:20 – 14:41"), checked(41, "14:44")], what: say("A buyer sees the discount only at the last step and leaves. Show it at once and count the total with it.", "Покупатель видит скидку только на последнем шаге и бросает корзину. Нужно показать её сразу и посчитать итог с ней."),
   };
   const state_ = (over: string, title: string, text?: string, acts?: { id: string; label: string; kind?: "quiet" }[]): TaskData["now"] => ({ kind: "state", over, title, text, acts });
-  const merged: TaskData = { ...shop, canStop: false, changes: { href: "https://example.com/changes", text: say("3 files, 41 lines added, 6 removed", "3 файла, 41 строка добавлена, 6 удалено") }, now: state_(say("Done", "Сделано"), say("Merged into main at 14:52", "Слито в main в 14:52"), say("It took 32 min", "Заняло 32 мин")) };
+  const merged: TaskData = { ...cart, canStop: false, changes: { href: "https://example.com/changes", text: say("3 files, 41 lines added, 6 removed", "3 файла, 41 строка добавлена, 6 удалено") }, now: state_(say("Done", "Сделано"), say("Merged into main at 14:52", "Слито в main в 14:52"), say("It took 32 min", "Заняло 32 мин")) };
   const states: Record<TaskState, () => TaskData> = {
-    run: () => finding, merge: () => shop, done: () => merged,
+    run: () => finding, merge: () => cart, done: () => merged,
     ask: () => ({ ...finding, title: say("A task is not merged while its examples are off", "Не сливать задачу, пока её примеры выключены"), where: "#1526, vataga", tracker: issue(1526), agents: [wrote(1526, "15:47 – 15:54")], journal: "#/task/1526/journal",
       now: { kind: "ask", question: {
         over: say("The agent has stopped and waits for your answer", "Агент остановился и ждёт твоего ответа"), title: say("Who adds the missing line to the test stand? The task itself may not change it.", "Кто добавит недостающую строку в тестовый стенд? Самой задаче менять его нельзя."),
@@ -54,11 +54,11 @@ export function taskOf(state: TaskState, language: Language): TaskData {
       what: say("Today the engine does not notice that an agent left the examples of its task off. The task has to go back to the agent while one of them is off.", "Сейчас движок не замечает, что агент оставил примеры своей задачи выключенными. Нужно возвращать её агенту, пока выключен хотя бы один её пример."),
       steps: [{ title: say("See the files of any commit", "Видеть список файлов в любом коммите"), status: "done", note: doneNote }, { title: say("Return the task while its example is off", "Возвращать задачу агенту, если её пример ещё выключен"), status: "need", note: say("Waits for your answer", "Ждёт твоего ответа") }, { title: say("The same for a task cut into parts", "То же для задачи, разбитой на части"), status: "queue", note: later }],
     }),
-    mergeUnseen: () => ({ ...shop, title: say("Remove the test that held up the release", "Убрать тест, который задерживал выпуск"), where: "#1535, vataga", tracker: issue(1535), what: undefined, now: { kind: "merge", merge: {
+    mergeUnseen: () => ({ ...cart, title: say("Remove the test that held up the release", "Убрать тест, который задерживал выпуск"), where: "#1535, vataga", tracker: issue(1535), what: undefined, now: { kind: "merge", merge: {
       over: say("Done, 2 min ago", "Готово, 2 мин назад"), branch: "develop", text: say("The test that started the engine five times is gone.", "Теста, который пять раз запускал движок, больше нет."), checks: [say("The checks passed", "Проверки прошли"), say("The reviewer agreed", "Ревьюер одобрил")],
       proof: say("There is nothing to show on a screen: only a test was removed. The other 32 tests of the file pass.", "Показать на экране нечего: удалён только тест. Остальные 32 теста этого файла прошли."), changesUrl: "https://github.com/access-denied1984/vataga/pull/1539", changes: say("1 file, 109 lines removed", "1 файл, 109 строк удалено"),
     } } }),
-    merging: () => ({ ...shop, canStop: false, now: state_(say("Merging", "Сливаю"), say("It begins in a few seconds", "Слияние начнётся через несколько секунд"), undefined, [{ id: "cancel", label: say("Cancel", "Отменить") }]) }),
+    merging: () => ({ ...cart, canStop: false, now: state_(say("Merging", "Сливаю"), say("It begins in a few seconds", "Слияние начнётся через несколько секунд"), undefined, [{ id: "cancel", label: say("Cancel", "Отменить") }]) }),
     queued: () => ({ ...finding, agents: [], canStop: false, journal: undefined, steps: finding.steps.map((one) => ({ ...one, status: "queue" as const, note: later })), now: state_(say("Third in the queue", "В очереди 3-я"), say("Waits for a free agent", "Ждёт свободного агента"), undefined, [{ id: "first", label: say("Make it the first", "Поставить первой") }, { id: "remove", label: say("Take out of the queue", "Убрать из очереди"), kind: "quiet" }]) }),
     failed: () => ({ ...finding, agents: [wrote(1527, "15:12 – 15:31")], now: state_(say("Did not work", "Не получилось"), say("The branch is not pushed", "Не отправляется ветка"), say("GitHub refused it five times. It is tried again by itself in 20 minutes.", "GitHub пять раз отказал в приёме. Сама попробует снова через 20 минут."), [{ id: "retry", label: say("Try now", "Попробовать сейчас") }]) }),
     stopped: () => ({ ...finding, agents: [wrote(1527, "15:12 – 15:31")], idle: true, canStop: false, now: state_(say("Stopped by you", "Остановлена тобой"), say("No agent works on it", "Агенты над ней не работают"), undefined, [{ id: "restart", label: say("Start again", "Запустить снова") }]) }),
