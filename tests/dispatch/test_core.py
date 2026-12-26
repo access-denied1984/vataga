@@ -6,7 +6,7 @@ import pytest
 
 from tests.engine.older_scheme import pin_older
 from tests.product.update_world import UpdateWorld
-from vataga.dispatch.application.ready import record_event
+from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
 from vataga.engine import inbox, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
@@ -139,6 +139,13 @@ def test_a_ready_task_waits_while_the_slots_are_full_and_goes_in_the_order_of_it
     found.release("alpha", 2)
     settle_turns(found, 2)
     assert found.core_steps("alpha") == ["alpha#2", "alpha#3"]
+
+
+def test_a_task_not_begun_that_waits_for_its_facts_is_not_overtaken():
+    """One slot is free and alpha#3, first in the owner's order, waits for its facts: alpha#2 does not take it, a task above alpha#3 would."""
+    first = Read("alpha#3", 3, (1,), since=0.0, startable=True)
+    assert yields_to_a_read(3, (2,), 1, {"alpha": 1}, [first], taken=[], now=1.0, hold=60)
+    assert not yields_to_a_read(3, (0,), 1, {"alpha": 1}, [first], taken=[], now=1.0, hold=60)
 
 
 def test_a_task_that_a_hook_names_is_stepped_even_when_no_pass_found_it(world):
