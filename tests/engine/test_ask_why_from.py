@@ -35,6 +35,22 @@ def test_no_reasons_show_nothing():
     assert run.shown(context("filing_problems", ()), "ask") == {}
 
 
+@pytest.mark.parametrize("now, shows", [((), None), (REASONS[:1], "- the task has no plan")], ids=["none left", "one left"])
+def test_an_open_question_shows_the_reasons_as_they_are_now(now, shows):
+    entries = []
+    ctx = context("filing_problems", REASONS)
+    ctx.facts.head = ctx.facts.commit = "abc"
+    ctx.begun, ctx.branch, ctx.round, ctx.token, ctx.engine = lambda: True, "", 0, "", None
+    ctx.entries, ctx.journal = entries, SimpleNamespace(append=entries.append)
+    ctx.flow.per_facts = lambda: ()
+    run.ask_run(ctx, "ask")
+    run.ask_run(ctx, "ask")
+    assert len(entries) == 1        # nothing changed: asked once
+    ctx.facts.filing_problems = now
+    run.ask_run(ctx, "ask")
+    assert (len(entries), entries[-1].get("shows")) == (2, shows)
+
+
 def problems_of(why_from):
     loaded = settings.load(None, machine_text="", shipped=shipped.DIR)
     found = scheme_check.check_semantic(scheme(why_from), settings.SettingsLive(loaded, None), None)

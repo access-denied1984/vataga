@@ -1,4 +1,5 @@
 """The action `comment` (`run.run_comment`): one comment on the task of the reference, `args.text` and the reasons `args.why_from` names."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,7 @@ from vataga.engine import guard, run, scheme_check, settings
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.works_on import WORKS_ON
-from vataga.engine.writes import gate, verify
+from vataga.engine.writes import context as context_of_writes, gate, verify
 from tests.engine.test_run import TASK, Tracker, build, journal
 
 REASONS = ("the task has no plan", "the task has no size label, or more than one")
@@ -38,7 +39,10 @@ def context(args=ARGS, problems=REASONS, works="task"):
     written = []
     tracker = SimpleNamespace(comment=lambda number, text: written.append((number, text)) or 1)
     facts = SimpleNamespace(filing_problems=problems, task=SimpleNamespace(number=7))
-    return SimpleNamespace(args=args, facts=facts, tracker=tracker, works=WORKS_ON[works]), written
+    entries = []
+    ctx = SimpleNamespace(args=args, facts=facts, tracker=tracker, works=WORKS_ON[works], entries=entries,
+                          journal=SimpleNamespace(append=entries.append))
+    return ctx, written
 
 
 def test_the_comment_is_the_text_and_then_each_reason():
@@ -84,8 +88,8 @@ def live():
     return settings.SettingsLive(loaded, None)
 
 
-def engine_of(tmp_path):
-    world, _agent, engine = build(tmp_path, {}, workflow=SchemeFlow(scheme({"text": "Look."}), None, False))
+def engine_of(tmp_path, args={"text": "Look."}):
+    world, _agent, engine = build(tmp_path, {}, workflow=SchemeFlow(scheme(args), None, False))
     engine.tracker = tracker = Commented(world)
     return engine, tracker
 
@@ -110,6 +114,42 @@ def test_a_recovered_step_writes_no_second_comment(tmp_path, monkeypatch, dies_i
     run.step(engine, TASK)
     assert len(tracker.comments) == 1
     assert [(e["step"], e["result"]) for e in journal(tmp_path).read() if "step" in e][:1] == [("tell", "ok")]
+
+
+@pytest.mark.parametrize("changed", [REASONS[1:], ()], ids=["other reasons", "no reasons left"])
+@pytest.mark.parametrize("dies_in", ["record", "settle"], ids=["before the step is recorded", "before the write is settled"])
+def test_a_step_recovered_after_the_reasons_changed_is_finished(tmp_path, monkeypatch, dies_in, changed):
+    problems = [REASONS]
+    monkeypatch.setitem(run.FACTS, "filing_problems", replace(run.FACTS["filing_problems"], read=lambda facts: problems[0]))
+    engine, tracker = engine_of(tmp_path, {"why_from": "filing_problems"})
+    writer = gate.LocalWriter(engine.state)
+    gate.protect(engine, writer)
+    with monkeypatch.context() as patched:      # the engine dies with the comment written
+        patched.setattr(*((run, "record") if dies_in == "record" else (writer, "settle")), killed)
+        with pytest.raises(KeyboardInterrupt):
+            run.step(engine, TASK)
+    problems[0] = changed
+    verify.recheck(engine, engine.state, engine.repository)
+    run.step(engine, TASK)
+    assert len(tracker.comments) == 1
+    assert [(e["step"], e["result"]) for e in journal(tmp_path).read() if "step" in e][:1] == [("tell", "ok")]
+
+
+def test_a_text_that_was_never_written_is_made_anew():
+    ctx, written = context({"why_from": "filing_problems"})
+    send = ctx.tracker.comment
+
+    def refused(number, text):
+        raise guard.Forbidden("a forbidden word")
+
+    ctx.tracker.comment = refused
+    with context_of_writes.using("task-7", context_of_writes.NO_GENERATION, "tell:0"):
+        with pytest.raises(guard.Forbidden):
+            run.run_comment(ctx, "tell")
+    ctx.tracker.comment, ctx.facts.filing_problems = send, REASONS[1:]
+    with context_of_writes.using("task-7", context_of_writes.NO_GENERATION, "tell:0"):      # the same step again
+        assert run.run_comment(ctx, "tell").result == "ok"
+    assert written == [(7, f"- {REASONS[1]}")]
 
 
 def test_a_comment_with_a_forbidden_word_is_not_written_and_the_owner_is_asked(tmp_path):

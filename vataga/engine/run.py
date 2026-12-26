@@ -689,15 +689,25 @@ def run_comment_task(ctx, node):
 
 def run_comment(ctx, node):
     """Writes one comment on the task of the reference: `args.text`, then a line for each string of the fact `args.why_from`. It needs no
-    recover of its own: a step found started runs again, and the write gate answers for the write that was already made."""
+    recover of its own: a step found started runs again, and the write gate answers for the write that was already made. The gate
+    refuses that write with another text, so the text is journalled before it is sent and a step that runs again sends the same one."""
     if ctx.works is not WORKS_ON["task"]:
         return Aborted("comment: the reference is no task")
-    name = ctx.args.get("why_from")
-    reasons = FACTS[name].read(ctx.facts) if name else ()
-    text = "\n\n".join(part for part in (ctx.args.get("text"), "\n".join(f"- {one}" for one in reasons)) if part)
-    if not text:
-        return Aborted("comment: the node's args give no `text`, and `why_from` no reason")
-    return Done("ok", {"comment": ctx.tracker.comment(ctx.facts.task.number, text)})
+    write = context.current()[2]
+    text = next((e["text"] for e in reversed(ctx.entries) if e.get("comment_of") == write), None)
+    if text is None:
+        name = ctx.args.get("why_from")
+        reasons = FACTS[name].read(ctx.facts) if name else ()
+        text = "\n\n".join(part for part in (ctx.args.get("text"), "\n".join(f"- {one}" for one in reasons)) if part)
+        if not text:
+            return Aborted("comment: the node's args give no `text`, and `why_from` no reason")
+        ctx.journal.append({"comment_of": write, "text": text, "source": "engine"})
+    try:
+        return Done("ok", {"comment": ctx.tracker.comment(ctx.facts.task.number, text)})
+    except Exception as error:
+        if isinstance(error, gate.NOTHING_WRITTEN) or getattr(error, "write", None) == "none":      # nothing to repeat: the next try
+            ctx.journal.append({"comment_of": write, "text": None, "source": "engine"})             # reads the reasons anew
+        raise
 
 
 def note_filed(ctx, role, tasks, unless_asked):
@@ -2255,6 +2265,8 @@ def ask_run(ctx, step, reason=""):
     more = {"text": node.text, "recommended": node.recommended} if node else {}
     if node and step in scheme_check.failure_asks(ctx.flow.scheme):
         more["holds"] = True      # the question holds the task until it is answered, also once the interrupt no longer holds
+    if node and node.why_from:      # recorded also when empty: a question whose reasons are gone is asked again without them
+        more["why_said"] = list(ctx.flow.why_of(step, ctx.facts))
     question(ctx, step, list(node.options) if node else {}, **{**more, **shown(ctx, step, reason)})
     return Pending("waiting for the owner")
 
