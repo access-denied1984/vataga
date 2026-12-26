@@ -342,6 +342,8 @@
     {"glob": "pyproject.toml", "suites": ["engine", "client", "core", "plugins", "product", "contract"]},
     {"glob": ".python-version", "suites": ["core"], "files": ["tests/test_ci_python.py"]},
     {"glob": "tests/conftest.py", "suites": ["engine", "client", "core", "product"]},
+    {"glob": "tests/levels.py", "suites": ["engine", "client", "core", "product"]},
+    {"glob": "product/architecture/not-unit-yet.txt", "suites": ["engine", "client", "core", "product"]},
     {"glob": "tests/collector.py", "suites": ["engine"]},
     {"glob": "tests/ports.py", "suites": ["engine", "core", "product"]},
     {"glob": "tests/timeout_stacks.py", "suites": ["engine", "client", "core", "product"]},
