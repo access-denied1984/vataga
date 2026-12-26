@@ -198,6 +198,7 @@ class Facts:
     pr_open: bool = False          # the PR of `pr` is open (`pr` also names a merged or a closed one)
     engine_commit: str = ""    # the commit of the code the serving process runs (set by `run.read`; "" outside a daemon or a core)
     now: str = ""                # when the facts were read, ISO (set by `run.read`)
+    filing_problems: tuple = ()     # the `says` of each rule of the filing contract the task breaks (read only for a workflow that names a fact of it)
     subject: "Task | Epic | None" = None    # what the reference works on: its task or its epic (the task when not given); what the shared consumers read
 
     def __post_init__(self):
