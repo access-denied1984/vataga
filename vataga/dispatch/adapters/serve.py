@@ -909,18 +909,15 @@ class Core:
             return ref is None or self.takes_slot(ref.repository, ref)
 
         total = max(0, self.value("queue.parallel") - self.held_slots())
-        waiting = {reference: self.class_of(reference) for reference, since in self.asked_facts.items()
-                   if now - since < READ_HOLD and reference not in self.flights and takes_slot(reference)}
-        named = self.named_order() if waiting else []
-        reading = sum(rank < 2 for rank in waiting.values())
-        new = [self.sort_key(reference, named) for reference, rank in waiting.items()
-               if rank == 3 and not self.held(reference) and self.may_take_up(reference)]
+        asked = {reference: since for reference, since in self.asked_facts.items() if reference not in self.flights and takes_slot(reference)}
+        named = self.named_order() if asked else []
+        reads = [events.Read(reference, self.class_of(reference), self.sort_key(reference, named), since,
+                             not self.held(reference) and self.may_take_up(reference)) for reference, since in asked.items()]
 
         def may_take(reference, taken):
-            if waiting and takes_slot(reference):
-                own = self.sort_key(reference, named)
-                if events.yields_to_a_read(self.class_of(reference), total - sum(map(takes_slot, taken)), reading, sum(key < own for key in new)):
-                    return False
+            if reads and takes_slot(reference) and events.yields_to_a_read(
+                    self.class_of(reference), self.sort_key(reference, named), total - sum(map(takes_slot, taken)), reads, taken, now, READ_HOLD):
+                return False
             return may(reference, taken)
 
         taken = take_ready(self.store, self.executor, free, now, rank=self.unheld_rank, may=may_take, total=total, takes_slot=takes_slot)

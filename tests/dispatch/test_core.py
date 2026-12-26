@@ -6,7 +6,6 @@ import pytest
 
 from tests.engine.older_scheme import pin_older
 from tests.product.update_world import UpdateWorld
-from vataga.dispatch.adapters.serve import READ_HOLD
 from vataga.dispatch.application.ready import record_event
 from vataga.engine import inbox, refs, run
 from vataga.engine.adapters import github
@@ -154,9 +153,10 @@ def waits_for_facts_once(number):
     return step
 
 
-def two_tasks_not_begun(world, reads, slots=1):
-    """A core with `slots` slots and alpha#2 and alpha#3 ready, alpha#3 first in the owner's order; the step of task `reads` waits for facts."""
-    found = world(fake=waits_for_facts_once(reads), queue={"parallel": slots, "order": '["alpha#3", "alpha#2"]'})
+@pytest.mark.integration("git")
+def test_a_task_not_begun_that_waits_for_its_facts_is_not_overtaken(world):
+    """The seam of `dispatch` with `yields_to_a_read`, whose cases are in `test_ready.py`: alpha#3 is first in the owner's order."""
+    found = world(fake=waits_for_facts_once("3"), queue={"parallel": 1, "order": '["alpha#3", "alpha#2"]'})
     found.world.labels[1] = "backlog"
     for number in (2, 3):
         record_event(found.core.store, "hook", "alpha", f"alpha#{number}", {}, found.clock())
@@ -164,39 +164,11 @@ def two_tasks_not_begun(world, reads, slots=1):
     quiet(found)
     found.tick()
     quiet(found)
-    return found
-
-
-@pytest.mark.integration("git")
-def test_a_task_not_begun_that_waits_for_its_facts_is_not_overtaken(world):
-    found = two_tasks_not_begun(world, reads="3")
     assert found.core_steps("alpha") == ["alpha#3"], "the slot is kept for the task higher in the order"
     record_event(found.core.store, "read", "alpha", "alpha#3", {}, found.clock())
     found.tick()
     quiet(found)
     assert found.core_steps("alpha")[:2] == ["alpha#3", "alpha#3"]
-
-
-@pytest.mark.integration("git")
-def test_a_source_that_does_not_answer_keeps_the_slot_of_a_task_not_begun_no_longer_than_read_hold(world):
-    found = two_tasks_not_begun(world, reads="3")
-    found.advance(READ_HOLD)
-    found.tick()
-    quiet(found)
-    assert "alpha#2" in found.core_steps("alpha")
-
-
-@pytest.mark.integration("git")
-def test_a_task_lower_in_the_order_that_waits_for_its_facts_keeps_no_slot_from_a_higher_one(world):
-    found = world(fake=waits_for_facts_once("2"), queue={"parallel": 1, "order": '["alpha#3", "alpha#2"]'})
-    found.world.labels[1] = "backlog"
-    for number in (2, 3):
-        record_event(found.core.store, "hook", "alpha", f"alpha#{number}", {}, found.clock())
-        found.tick()
-        quiet(found)
-    found.tick()
-    quiet(found)
-    assert found.core_steps("alpha") == ["alpha#2", "alpha#3"]
 
 
 def test_a_task_that_a_hook_names_is_stepped_even_when_no_pass_found_it(world):

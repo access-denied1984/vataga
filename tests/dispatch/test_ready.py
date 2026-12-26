@@ -10,7 +10,7 @@ from vataga.dispatch.application.ready import found, hang, record_event, release
 from vataga.dispatch.application.ready import pause_notices, tell_again
 from vataga.dispatch.application.restore import restore
 from vataga.dispatch.domain.lease import Executor, Ready
-from vataga.dispatch.domain.ready import After, after, base_moved, blockers_moved, ended, order, unlisted_to_read, yields_to_a_read
+from vataga.dispatch.domain.ready import After, Read, after, base_moved, blockers_moved, ended, order, unlisted_to_read, yields_to_a_read
 from vataga.engine.decisions import Ask, End, Step, Wait
 from vataga.engine.run import Outcome
 
@@ -246,20 +246,46 @@ def test_a_task_that_takes_no_slot_is_taken_with_every_slot_busy(store):
     assert [lease.reference for lease in taken] == ["app#2"]       # and nothing of a repository that is not asked for
 
 
-@pytest.mark.parametrize("rank,free,reading,yields", [
+HOLD = 60
+
+
+def read(rank, key=1, since=0.0, startable=True, reference="app#1"):
+    """A task whose step waits for the facts it asked for, `key` its place in the order."""
+    return Read(reference, rank, (key,), since, startable)
+
+
+def yields(rank, free, reads, key=2, taken=(), now=1.0):
+    return yields_to_a_read(rank, (key,), free, reads, taken, now, HOLD)
+
+
+@pytest.mark.parametrize("rank,free,reading,expected", [
     (2, 1, 1, True), (3, 1, 1, True),      # the one slot is for the task whose step is in the middle of a read
     (3, 2, 1, False), (3, 1, 0, False),
     (0, 1, 1, False), (1, 1, 1, False)])   # a task with work takes it
-def test_a_task_without_work_leaves_the_slot_to_a_task_that_waits_for_a_read(rank, free, reading, yields):
-    assert yields_to_a_read(rank, free, reading) is yields
+def test_a_task_without_work_leaves_the_slot_to_a_task_that_waits_for_a_read(rank, free, reading, expected):
+    assert yields(rank, free, [read(1)] * reading) is expected
 
 
-@pytest.mark.parametrize("rank,free,reading,ahead,yields", [
-    (3, 1, 0, 1, True), (3, 2, 1, 1, True),      # not begun: the slots are for the tasks higher in the order too
-    (3, 2, 0, 1, False),
-    (2, 1, 0, 1, False), (1, 1, 0, 1, False), (0, 1, 0, 1, False)])   # only a task not begun waits behind one not begun
-def test_a_task_not_begun_leaves_the_slot_to_one_higher_in_the_order_that_waits_for_a_read(rank, free, reading, ahead, yields):
-    assert yields_to_a_read(rank, free, reading, ahead) is yields
+@pytest.mark.parametrize("rank,free,reads,expected", [
+    (3, 1, [read(3)], True), (3, 2, [read(3), read(1)], True),      # not begun: the slots are for the tasks higher in the order too
+    (3, 2, [read(3)], False),
+    (3, 1, [read(3, key=3)], False),                                 # a task lower in the order keeps nothing from a higher one
+    (3, 1, [read(3, startable=False)], False),                       # nor does one that may not be begun now
+    (2, 1, [read(3)], False), (1, 1, [read(3)], False), (0, 1, [read(3)], False),      # only a task not begun waits behind one not begun
+    (3, 1, [read(2)], False)])                                       # one that waits for the owner keeps no slot
+def test_a_task_not_begun_leaves_the_slot_to_one_higher_in_the_order_that_waits_for_a_read(rank, free, reads, expected):
+    assert yields(rank, free, reads) is expected
+
+
+@pytest.mark.parametrize("rank", [1, 3])
+@pytest.mark.parametrize("now,expected", [(HOLD - 1, True), (HOLD, False)])
+def test_a_source_that_does_not_answer_keeps_a_slot_no_longer_than_the_hold(rank, now, expected):
+    assert yields(3, 1, [read(rank)], now=now) is expected
+
+
+@pytest.mark.parametrize("rank", [1, 3])
+def test_a_task_that_has_taken_its_slot_keeps_no_second_one(rank):
+    assert not yields(3, 1, [read(rank, reference="app#3")], taken=["app#3"])
 
 
 def test_the_tasks_blocked_by_a_task_that_went_on_are_named():

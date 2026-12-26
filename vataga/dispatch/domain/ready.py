@@ -72,11 +72,25 @@ def unlisted_to_read(references: list[str], listed: set[str], closed: set[str]) 
     return [reference for reference in references if reference not in listed and reference not in closed]
 
 
-def yields_to_a_read(rank: int, free: int, reading: int, ahead: int = 0) -> bool:
-    """Whether a task of class `rank` leaves the `free` slots alone: `reading` tasks with work are between a step and the facts it asked
-    for, and their slots are not for a task that waits for the owner (2) or has not begun (3). `ahead` tasks not begun, higher in the order
-    than this one, wait for their facts too: their slots are not for a task not begun."""
-    return rank >= 2 and 0 < reading + (ahead if rank == 3 else 0) >= free
+class Read(NamedTuple):
+    """A task between a step and the facts it asked for: its class (`rank`), its place in the order (`key`), since when it waits, and whether
+    a step of it may be taken now (`startable`)."""
+    reference: str
+    rank: int
+    key: tuple
+    since: float
+    startable: bool
+
+
+def yields_to_a_read(rank: int, key: tuple, free: int, reads: list[Read], taken, now: float, hold: float) -> bool:
+    """Whether a task of class `rank` and place `key` leaves the `free` slots alone. A task with work (0, 1) never does. The slots are kept
+    for the begun tasks with work that wait for their facts, and, from a task not begun (3), for those not begun that are higher in the order
+    and may be begun now; each for less than `hold` seconds. One already `taken` has its slot."""
+    if rank < 2:
+        return False
+    kept = sum(read.rank < 2 or (rank == 3 and read.rank == 3 and read.startable and read.key < key)
+               for read in reads if now - read.since < hold and read.reference not in taken)
+    return 0 < kept >= free
 
 
 def ended(entries: list[dict]) -> bool:
