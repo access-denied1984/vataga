@@ -8,14 +8,14 @@ export type Section = "tasks" | "agents" | "projects" | "report";
 const SECTIONS: [Section, string, IconName][] = [["tasks", "#/", "tasks"], ["agents", "#/agents", "agents"], ["projects", "#/projects", "projects"], ["report", "#/report", "report"]];
 
 type Props = {
-  section: Section; title: string; text?: string; waiting: number; paused: boolean; dim?: boolean; offline?: boolean;
+  section: Section; title: string; text?: string; waiting: number; notices: number; paused: boolean; dim?: boolean; offline?: boolean;
   scope?: ReactNode; onPause: () => void; onAdd: () => void; children: ReactNode;
 };
 
 /** What every top screen has: the sections, the pause, adding a task, the notifications, the settings; on a phone the sections are at the bottom. */
-export function Frame({ section, title, text, waiting, paused, dim, offline, scope, onPause, onAdd, children }: Props) {
+export function Frame({ section, title, text, waiting, notices, paused, dim, offline, scope, onPause, onAdd, children }: Props) {
   const words = useWords();
-  const badge = waiting > 0 && <span className="badge" aria-label={words.nav.waiting(waiting)}>{waiting}</span>;
+  const badge = (count: number) => count > 0 && <span className="badge" aria-hidden="true">{count}</span>;
   const pause = paused ? words.pause.resume : words.pause.button;
   return (
     <>
@@ -26,13 +26,13 @@ export function Frame({ section, title, text, waiting, paused, dim, offline, sco
             <Link href="#/" className="logo" aria-label={words.nav.home}>kochet<i /></Link>
             <nav className="sections" aria-label={words.nav.label}>
               {SECTIONS.map(([id, href, icon]) => (
-                <Link key={id} href={href} aria-current={id === section ? "page" : undefined}><Icon name={icon} /><span>{words.nav[id]}</span>{id === "tasks" && badge}</Link>
+                <Link key={id} href={href} aria-current={id === section ? "page" : undefined} aria-label={id === "tasks" && waiting ? `${words.nav.tasks}, ${words.nav.waiting(waiting)}` : undefined}><Icon name={icon} /><span>{words.nav[id]}</span>{id === "tasks" && badge(waiting)}</Link>
               ))}
             </nav>
             <div className="tools">
               <Button aria-label={pause} onPress={onPause} isDisabled={offline}><Icon name={paused ? "play" : "pause"} /><span className="word">{pause}</span></Button>
               <Button aria-label={words.queue.add} onPress={onAdd} isDisabled={offline}><Icon name="plus" /><span className="word">{words.queue.add}</span></Button>
-              <Link href="#/notifications" aria-label={words.nav.notices}><Icon name="bell" />{badge}</Link>
+              <Link href="#/notifications" aria-label={notices ? `${words.nav.notices}, ${words.nav.waiting(notices)}` : words.nav.notices}><Icon name="bell" />{badge(notices)}</Link>
               <Link href="#/settings" aria-label={words.nav.settings}><Icon name="settings" /></Link>
             </div>
           </div>

@@ -37,14 +37,16 @@ const DONE = [
 ];
 const FAILED = [line(1191, "It is seen why the work of an agent failed", "Видно, почему сорвалась работа агента", both("The branch is not pushed. It is tried again by itself", "Не отправляется ветка. Попробует снова сама"))];
 
+const MENTIONS = [line(1424, "Each result of a step leads somewhere", "У каждого результата шага есть продолжение", both("Anna: what do you think of this name?", "Анна: что думаешь об этом названии?"))];
+
 export type State = "need" | "run" | "many" | "stopped" | "paused" | "offline" | "done";
 
 export function homeOf(state: State, language: Language): HomeData {
   const of = (lines: ((language: Language) => Line)[]) => lines.map((one) => one(language));
-  const base: HomeData = { need: [], failed: [], run: of(RUN), held: [], queue: of(QUEUE.slice(0, 1)), done: of(DONE), agents: 4, projects: [{ id: "vataga", name: "vataga" }, { id: "site", name: language === "ru" ? "Мой сайт" : "My site" }] };
+  const base: HomeData = { need: [], mentions: [], lost: 0, services: [], failed: [], run: of(RUN), held: [], queue: of(QUEUE.slice(0, 1)), done: of(DONE), agents: 4, projects: [{ id: "vataga", name: "vataga" }, { id: "site", name: language === "ru" ? "Мой сайт" : "My site" }] };
   const again = { en: "Begins when the subscription works", ru: "Начнётся, когда заработает подписка" }[language];
   const states: Record<State, Partial<HomeData>> = {
-    need: { need: of(NEED) }, run: {}, many: { need: of([...NEED, ...MANY]), failed: of(FAILED), queue: of(QUEUE) },
+    need: { need: of(NEED) }, run: {}, many: { need: of([...NEED, ...MANY]), failed: of(FAILED), queue: of(QUEUE), mentions: of(MENTIONS), lost: 2, services: [language === "ru" ? { title: "GitHub не отвечает", text: "С 15:40. Ждут 2 задачи, остальные идут." } : { title: "GitHub does not answer", text: "Since 15:40. 2 tasks wait, the others go on." }] },
     stopped: {
       run: [], held: of(RUN).map((one) => ({ ...one, note: again })),
       problem: language === "ru"
