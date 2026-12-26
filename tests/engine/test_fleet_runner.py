@@ -1,5 +1,6 @@
 """The runner (H7): the poll thread against a fake hub speaking C5, the commands, the keys and the cut-off rule (C9)."""
 import hashlib
+import io
 import json
 import re
 import threading
@@ -328,33 +329,35 @@ def test_a_long_hub_wait_does_not_cut_the_runner_off(world, hub, ticking, monkey
     assert hub.times[1] - hub.times[0] >= 0.5
 
 
-def test_silent_poll_times_out_and_retries(world, hub, monkeypatch):
-    # Takes over 2 s: the shortest `hub.request_timeout` and `hub.retry_wait` the settings take are 1 s each.
+def test_silent_poll_times_out_and_retries(tmp_path, monkeypatch):
+    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
+    world = World(tmp_path, SimpleNamespace(url="http://127.0.0.1:9"))       # no server: the silence is `urlopen`'s TimeoutError
     daemon = world.daemon()
     fleet = daemon.fleet
     original = fleet.loaded.value
-    monkeypatch.setattr(fleet.loaded, "value", lambda path: 1 if path == "hub.request_timeout" else original(path))
-    hub.delay = 4
-    hub.delay_all = True
-    real = runner_.urllib.request.urlopen
-    asked, given_up = [], []      # read where the runner asks: when the hub receives a request says nothing about when it was sent
+    monkeypatch.setattr(fleet.loaded, "value", lambda path: {"hub.request_timeout": 7, "hub.retry_wait": 3}.get(path, original(path)))
+    steps = []
 
-    def watched(*args, **kwargs):
-        asked.append(time.monotonic())
-        try:
-            return real(*args, **kwargs)
-        except TimeoutError:
-            given_up.append(time.monotonic())
-            raise
+    class Recorder(threading.Event):
+        def wait(self, timeout=None):
+            steps.append(("waited", timeout))
+            return False
 
-    monkeypatch.setattr(runner_.urllib.request, "urlopen", watched)
-    fleet.start(daemon)
-    until(daemon, lambda: len(asked) >= 2, seconds=30)
-    assert given_up, "the silent poll was answered, not given up"
-    assert given_up[0] - asked[0] >= 1          # `hub.request_timeout`; a slow machine only makes either wait longer
-    assert asked[1] - given_up[0] >= 1          # `hub.retry_wait`
-    hub.delay = 0
-    until(daemon, lambda: fleet.sent is not None, seconds=30)
+    def silent_once(request, timeout=None):
+        steps.append(("asked", timeout))
+        if len(steps) == 1:
+            raise TimeoutError("timed out")
+        fleet.stop()                 # the second poll is answered and ends the loop
+        return io.BytesIO(b"{}")
+
+    fleet.stopping = Recorder()
+    monkeypatch.setattr(runner_.urllib.request, "urlopen", silent_once)
+    try:
+        fleet.poll_loop(daemon)
+    finally:
+        world.stop()
+    assert steps == [("asked", 7), ("waited", 3), ("asked", 7)]
+    assert [fleet.answers.get_nowait()[0] for _ in range(2)] == ["failed", "answer"]
 
 
 def test_exchange_sends_journal_and_persists_ack(world, hub, monkeypatch):

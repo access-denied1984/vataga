@@ -705,12 +705,14 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
         stray.wait()
         cgroup.write_text(f"{os.getpid()}\n")
         assert agent.stop("o") == "gone"                     # only the daemon in the cgroup: every old process is gone
-        token_child = subprocess.Popen(["sleep", "5"], env={**env, processes.TOKEN_ENV: "x"})
-        environ_ready(token_child.pid, "x", SLEEP)
-        cgroup.write_text(f"{os.getpid()}\n{token_child.pid}\n")
-        assert agent.stop("o") == "gone"                     # a token process is a launch of the new kind: not an old one
-        token_child.kill()
-        token_child.wait()
+        token_child = subprocess.Popen(["sleep", "60"], env={**env, processes.TOKEN_ENV: "x"})
+        try:
+            environ_ready(token_child.pid, "x", SLEEP)
+            cgroup.write_text(f"{os.getpid()}\n{token_child.pid}\n")
+            assert agent.stop("o") == "gone"                 # a token process is a launch of the new kind: not an old one
+        finally:
+            token_child.kill()
+            token_child.wait()
         monkeypatch.setattr(processes, "SELF_CGROUP", runner.tmp / "missing")
         assert agent.stop("o") == "unknown"                  # no readable service cgroup
     finally:
