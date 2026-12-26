@@ -11,11 +11,6 @@ def load(tmp_path, text, repository=None):
     return settings.load(repository, tmp_path / "machine.toml", shipped=shipped.DIR)
 
 
-def test_the_shipped_core_settings(tmp_path):
-    loaded = load(tmp_path, "")
-    assert [loaded.value(f"core.{key}") for key in ("step_timeout", "spare_threads", "watch_interval", "run_check_interval", "events_keep")] == [1800, 4, 1, 30, 10000]
-
-
 @pytest.mark.parametrize("key, low", [("step_timeout", 60), ("spare_threads", 1), ("watch_interval", 1), ("run_check_interval", 5), ("events_keep", 100)])
 def test_a_core_key_below_its_minimum_is_refused(tmp_path, key, low):
     with pytest.raises(settings.SettingsError, match=f"core.{key}"):

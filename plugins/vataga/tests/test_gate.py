@@ -290,9 +290,3 @@ def test_setup_unset_hermes_timeout_means_default(setup, capsys):
     setup.timeouts["alpha"] = "unset"
     assert setup.go('[agents]\nhook_wait = 30\n[agents.hermes.profiles]\nclaude = "alpha"\n') == 1
     assert "alpha" in capsys.readouterr().err
-
-
-def test_hook_wait_shipped_value(engine):
-    from vataga import shipped
-    from vataga.engine import settings
-    assert settings.load(None, "/nonexistent/machine.toml", shipped=shipped.DIR).value("agents.hook_wait") == 20

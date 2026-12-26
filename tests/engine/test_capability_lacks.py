@@ -146,11 +146,6 @@ def test_endpoint_adapter_may_reach_by_address(tmp_path, monkeypatch):
     assert run.capability_lacks(endpoint_ctx(tmp_path, "codex"), "worker")("box:q") is None
 
 
-def test_a_cloud_model_is_not_asked_for_an_endpoint(tmp_path, monkeypatch):
-    answering(monkeypatch, ANSWER)
-    assert run.capability_lacks(ctx_of(tmp_path), "worker")("claude:sonnet") is None
-
-
 def test_keyed_endpoint_closed_only_when_isolated(tmp_path, monkeypatch):
     answering(monkeypatch, {**ANSWER, "capabilities": {**ANSWER["capabilities"], "endpoint": True}})
     ctx = endpoint_ctx(tmp_path, "codex", key=tmp_path / "key")

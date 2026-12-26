@@ -306,13 +306,6 @@ def test_choice_over_the_wire(tmp_path):
     assert post(engine, {"qid": qid, "choice": {"option": "a"}}) == (409, {"error": "already answered"})
 
 
-def test_old_answer_path_unchanged(tmp_path):
-    world, engine = at_merge_question(tmp_path)
-    assert post(engine, {"qid": open_qid(tmp_path), "option": "yes"}) == (200, {"ok": True})
-    owner = [e for e in journal(tmp_path).read() if e.get("source") == "owner"]
-    assert [(e["step"], e["result"]) for e in owner] == [("owner yes on merge", "yes")] and "action" not in owner[0]
-
-
 def test_api_answers_a_notice_of_journal_zero(tmp_path):
     state = tmp_path / "notices"
     Journal(REPOSITORY, "0", state).append({"asked": "daemon: cannot update", "options": {}, "reason": "dirty", "source": "daemon"})

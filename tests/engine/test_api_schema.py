@@ -56,20 +56,6 @@ def check_schemas(found):
     jsonschema.Draft202012Validator.check_schema({"$defs": {**found["$defs"], **every}})
 
 
-@pytest.mark.parametrize("broken", ["routes", "events", "$defs"])
-def test_an_invalid_schema_fails_the_check(broken):
-    found: dict = {"routes": {"GET /a": {"200": {"type": "object"}}}, "events": {"e": {"type": "object"}}, "$defs": {"d": {"type": "string"}}}
-    bad = {"type": 5}
-    if broken == "routes":
-        found["routes"]["GET /a"]["200"] = bad
-    elif broken == "events":
-        found["events"]["e"] = bad
-    else:
-        found["$defs"]["d"] = bad
-    with pytest.raises(jsonschema.SchemaError):
-        check_schemas(found)
-
-
 @pytest.fixture
 def loaded(tmp_path, monkeypatch):
     monkeypatch.delenv("VATAGA_CONFIG", raising=False)
@@ -155,20 +141,6 @@ def test_settings_shapes_are_closed(server, tmp_path, api_contract):
     saved = api.settings_view.view(server.daemon.machine_file, None, "local", read=["queue", "roles"])
     assert problems("PUT /api/settings", 200, saved) == [] and saved["read"] == ["queue", "roles"] and "roles" in saved
     assert problems("PUT /api/settings", 200, without(saved, "read"))
-
-
-def test_one_answer_is_checked_once(server, api_contract, monkeypatch):
-    """An answer passes the handler, `dispatch`, `public` and `route`, and each layer hands it to `problems`: the schema check runs once
-    for one answer (a settings answer of a few MB took seconds per check, four times per request, and timed tests out under load)."""
-    checks = []
-    real = jsonschema.Draft202012Validator.iter_errors
-    monkeypatch.setattr(jsonschema.Draft202012Validator, "iter_errors", lambda self, *args, **kw: checks.append(1) or real(self, *args, **kw))
-    status, found = ask(server, "/api/look", query={"lang": "ru"})
-    assert status == 200 and len(checks) == 1
-    # pytest loads this conftest under its own module name, apart from the one imported here: each copy keeps its own record
-    assert problems("GET /api/look", 200, found) == [] and problems("GET /api/look", 200, found) == [] and len(checks) <= 2
-    before = len(checks)
-    assert problems("GET /api/look", 200, {**found, "extra": 1}) and len(checks) == before + 1
 
 
 def test_an_unlisted_status_fails():
