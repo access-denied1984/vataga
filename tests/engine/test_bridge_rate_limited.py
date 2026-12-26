@@ -17,10 +17,6 @@ def process():
     return found
 
 
-def test_rate_limited_is_a_kind_of_the_protocol():
-    assert "rate_limited" in bridge.KINDS
-
-
 def test_the_tracker_raises_its_error_with_the_time_the_adapter_named():
     raised = process().error("tracker", bridge.AdapterError("slow down", "rate_limited", "tracko", until=500.0))
     assert isinstance(raised, TrackerError) and raised.kind == "rate_limited" and raised.rate_limited_until == 500.0

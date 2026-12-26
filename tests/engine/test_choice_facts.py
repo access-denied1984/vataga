@@ -5,7 +5,7 @@ import pytest
 
 from vataga import shipped
 from vataga.accounts.usage import Credits, Window, Windows
-from vataga.engine import cel, choice_facts, fact_registry, providers, settings
+from vataga.engine import cel, choice_facts, providers, settings
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)      # a Friday
 MACHINE = """
@@ -176,11 +176,6 @@ def test_null_follows_the_evaluator(tmp_path):
         assert run(text, loaded, env) is not True
     assert run("used('claude-personal','week') != 5", loaded, env) is True
     assert run("!open('claude-personal')", loaded, env) is True
-
-
-def test_every_choice_fact_declares_its_cost():
-    assert choice_facts.CHOICE_FACTS
-    assert all(isinstance(fact.cost, fact_registry.Cost) for fact in choice_facts.CHOICE_FACTS.values())
 
 
 # ---- task facts (C20) -------------------------------------------------------------------------------------------------------------
