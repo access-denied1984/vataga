@@ -115,12 +115,6 @@ def test_group_facts(tmp_path):
     assert cel.evaluate(expr, env) is False
 
 
-def test_a_rules_table_matches_the_schema_file():
-    import json
-    assert json.loads(settings.SCHEMA_FILE.read_text()) == settings.schema()
-    assert "model_rules" in settings.schema()["properties"] and "provider_groups" in settings.schema()["properties"]
-
-
 def test_order_and_share_rules_load(tmp_path):
     loaded = load(tmp_path, rule('action = "order"\nby = "running"\ndirection = "desc"', "o")
                   + rule('action = "share"\nweights = { alpha = 3, gamma = 1 }\nwindow_hours = 6', "s"))

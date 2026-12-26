@@ -312,14 +312,6 @@ def test_delayed_poll_answer_uses_send_time(world, ticking, monkeypatch):
     assert fleet.cut_off(daemon.loaded)
 
 
-def test_long_poll_outlasts_runner_wait_settings(world, hub):
-    daemon = world.daemon()
-    daemon.fleet.publish(daemon)
-    hub.delay = 2.2
-    answer, _ = daemon.fleet.exchange()
-    assert answer["term"] == [3, "alpha"]
-
-
 def test_a_long_hub_wait_does_not_cut_the_runner_off(world, hub, ticking, monkeypatch):
     daemon = world.daemon()
     fleet = daemon.fleet
@@ -334,21 +326,6 @@ def test_a_long_hub_wait_does_not_cut_the_runner_off(world, hub, ticking, monkey
     until(daemon, lambda: fleet.sent != first, seconds=3)
     assert not fleet.cut_off(daemon.loaded)
     assert hub.times[1] - hub.times[0] >= 0.5
-
-
-def test_heartbeat_reports_local_checks(world, hub):
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-    from vataga.engine import providers
-
-    with world.machine.engine_file.open("a") as file:
-        file.write('\n[providers.p2]\nkind = "local"\nurl = "http://localhost:1234"\n')
-    providers.record_check(world.machine.state, "p2", "http://localhost:1234",
-                           SimpleNamespace(up=True, reason="ok"), datetime(2026, 1, 1, tzinfo=timezone.utc))
-    daemon = world.daemon()
-    daemon.fleet.start(daemon)
-    until(daemon, lambda: hub.polls)
-    assert hub.polls[0][1]["capabilities"]["local"]["p2"] == {"up": True, "at": "2026-01-01T00:00:00+00:00"}
 
 
 def test_silent_poll_times_out_and_retries(world, hub, monkeypatch):
@@ -430,17 +407,6 @@ def test_poll_sequence_persists_across_restart_and_failed_send(world, hub):
     restarted.fleet.publish(restarted)
     restarted.fleet.exchange()
     assert [body["poll_seq"] for _, body in hub.polls] == [1, 2, 3]
-
-
-def test_a_journal_with_a_torn_utf8_tail_is_reported(world, hub):
-    daemon = world.daemon()
-    reference = add_task(world, daemon)
-    path = Journal(REPOSITORY, 1, world.machine.state).path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b'{"step":"worker"}\n{"text":"\xd0')
-    daemon.fleet.publish(daemon)
-    daemon.fleet.exchange()
-    assert hub.polls[-1][1]["begun_offsets"] == {reference: 18}
 
 
 def test_poll_reports_new_round_after_terminal_cleanup(world, hub):

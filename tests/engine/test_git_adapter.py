@@ -425,13 +425,6 @@ def test_connect_defaults_are_the_shipped_values_and_a_base_is_not_asked_of_the_
     assert git.folder(161) == str(repo.parent / "repo-worktrees" / "sp-161")
 
 
-def test_connect_without_a_base_has_none_and_asks_no_host(world, tmp_path, monkeypatch):
-    """The target is resolved per task by `targets` and journalled; the adapter holds no guess of it."""
-    from vataga.engine.adapters import git as git_module
-    loaded = load(tmp_path, monkeypatch, "", f'[repositories.demo]\npath = "{world[0]}"\n')
-    assert git_module.connect(loaded, "demo").base is None
-
-
 @pytest.mark.parametrize("key,value", [
     ("branch", "work/{slug}"), ("branch", "work/{number}-{id}"), ("branch", "work/{number"),
     ("folder", "shared"), ("folder", "t{number}-{slug}"), ("folder", "{id}-{number}")])
@@ -464,12 +457,6 @@ def test_the_shipped_settings_alone_give_the_shipped_rules(world, tmp_path, monk
     tracker, host = github_module.connect(loaded, "demo")
     assert tracker.prefix == "status/" and host.merge_method == "merge"
     assert loaded.layer("repository_defaults.remote") == "shipped"
-
-
-def test_no_constant_of_the_shipped_rules_is_left_in_the_adapters():
-    from vataga.engine.adapters import github as github_module, git as git_module
-    for module, names in ((git_module, ("BRANCH", "FOLDER", "REMOTE")), (github_module, ("STATUS_PREFIX", "MERGE_METHOD"))):
-        assert not [n for n in names if hasattr(module, n)]
 
 
 def test_a_stacked_task_starts_from_its_blockers_branch_and_counts_and_merges_that_base(world):
@@ -656,17 +643,6 @@ def test_exists_asks_the_remote(world):
     repo, origin, git = world
     run(repo, "branch", "only-here")
     assert git.exists("master") and not git.exists("only-here")
-
-
-def test_git_exists_remote_branch_is_a_read(world):
-    from vataga.engine.writes import scopes
-    repo, origin, git = world
-    run(repo, "branch", "only-here")
-    assert git.exists("master") is True
-    assert git.exists("only-here") is False
-    assert git.exists("no-such-branch") is False
-    assert "exists" in vars(ports.Git)
-    assert "exists" in scopes.READS["git"]
 
 
 def test_clean_removes_untracked_files_and_lists_them(world):

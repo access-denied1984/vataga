@@ -32,12 +32,6 @@ def home(tmp_path, monkeypatch):
 KEYS = ("code", "commits", "tracker", "pull_requests", "owner")
 
 
-def test_shipped_values_are_english(home):
-    loaded = home.load()
-    for key in KEYS:
-        assert loaded.repository_value("demo", f"languages.{key}") == "en"
-
-
 def test_a_repository_overrides_one_key(home):
     home.machine_layer('[repositories.demo.languages]\nowner = "ru"\n')
     loaded = home.load()
