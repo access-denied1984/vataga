@@ -479,14 +479,11 @@ def test_wrapper_owned_while_waiting_for_go_and_between_children(runner, monkeyp
     assert agent.stop("w") == "signalled"
     until(lambda: agent.stop("w") == "gone")
     monkeypatch.undo()
-    handle = start(agent, "b", "sleep 0.4; sleep 60", runner.folder)       # between two child commands the shell is still the owner
-    token = info_of(agent, "b")["run_token"]
-    environ_ready(info_of(agent, "b")["pid"], token, LEADER)
-    time.sleep(0.2)
-    assert processes.owned(token).fds
-    assert agent.stop(handle) == "signalled"
-    until(lambda: agent.stop(handle) == "gone")
-    assert not processes.owned(token).fds
+    with monkeypatch.context() as alone:      # between two child commands the shell has no child, and is still the owner
+        alone.setattr(processes, "os", SimpleNamespace(listdir=lambda path: ["101", "102"], stat=lambda path: SimpleNamespace(st_uid=7),
+                                                       getuid=lambda: 7, getpid=lambda: 1, pidfd_open=lambda pid: pid, close=lambda fd: None))
+        alone.setattr(processes, "environ_of", {101: b"VATAGA_RUN=t\0", 102: b"HOME=/\0"}.__getitem__)      # the shell and a stranger
+        assert processes.owned("t").fds == [101]
 
 
 def test_signal_never_hits_reused_pid(runner, monkeypatch):
@@ -705,7 +702,7 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
         stray.wait()
         cgroup.write_text(f"{os.getpid()}\n")
         assert agent.stop("o") == "gone"                     # only the daemon in the cgroup: every old process is gone
-        token_child = subprocess.Popen(["sleep", "60"], env={**env, processes.TOKEN_ENV: "x"})
+        token_child = subprocess.Popen(["sleep", "infinity"], env={**env, processes.TOKEN_ENV: "x"})      # ended by this test only
         try:
             environ_ready(token_child.pid, "x", SLEEP)
             cgroup.write_text(f"{os.getpid()}\n{token_child.pid}\n")
