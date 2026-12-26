@@ -85,6 +85,7 @@ from .journal import Journal, ReadOnly, state_root
 from . import branches, ports
 from .ports import Facts, KeepFailed, LockTimeout, MissingLabels, PushContentRefused, PushRefused, RemoteMoved, StaleHead, read_facts, subject_id
 from .rounds import stopping_of
+from .fact_registry import FACTS
 from .works_on import WORKS_ON
 from ..intake.domain.budget import RateLimited, busy_text
 
@@ -684,6 +685,19 @@ def run_comment_task(ctx, node):
     text = with_tests(text, found.get("tasks"))
     comment = ctx.tracker.comment(number, text)
     return Done("ok", {"tasks": [number], "comment": comment})
+
+
+def run_comment(ctx, node):
+    """Writes one comment on the task of the reference: `args.text`, then a line for each string of the fact `args.why_from`. It needs no
+    recover of its own: a step found started runs again, and the write gate answers for the write that was already made."""
+    if ctx.works is not WORKS_ON["task"]:
+        return Aborted("comment: the reference is no task")
+    name = ctx.args.get("why_from")
+    reasons = FACTS[name].read(ctx.facts) if name else ()
+    text = "\n\n".join(part for part in (ctx.args.get("text"), "\n".join(f"- {one}" for one in reasons)) if part)
+    if not text:
+        return Aborted("comment: the node's args give no `text`, and `why_from` no reason")
+    return Done("ok", {"comment": ctx.tracker.comment(ctx.facts.task.number, text)})
 
 
 def note_filed(ctx, role, tasks, unless_asked):
@@ -3608,6 +3622,7 @@ ACTIONS = {      # the actions a node's `do` names
     SETUP: action("command", setup_run, "ok", "failed", recover=setup_recover),
     "members": action("tracker", run_members, "ok", "partial"),
     "add tasks": action("tracker", run_add_tasks, "ok", "partial", "none"),
+    "comment": action("tracker", run_comment, "ok"),
     "comment on task": action("tracker", run_comment_task, "ok", "no task"),
     "close finding": action("tracker", run_close_finding, "ok"),
     "branch": action("git", git_branch, "ok", "no target"),

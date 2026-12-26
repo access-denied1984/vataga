@@ -395,7 +395,9 @@ def facts_used(scheme):
     found = scheme.__dict__.get("_facts_used")
     if found is None:
         found = {fact.name: fact for _, _, fact in _used(scheme)}
-        found.update({n.why_from: FACTS[n.why_from] for n in scheme.nodes.values() if n.kind == "wait" and n.why_from in FACTS})
+        named = [n.why_from for n in scheme.nodes.values() if n.kind == "wait"]
+        named += [n.args.get("why_from") for n in scheme.nodes.values() if n.kind == "action" and _do(n) == "comment"]
+        found.update({name: FACTS[name] for name in named if isinstance(name, str) and name in FACTS})
         object.__setattr__(scheme, "_facts_used", found)
     return found
 
@@ -776,6 +778,11 @@ def check_semantic(scheme, live, host_supports=None):
             found = FACTS.get(node.why_from)
             if found is None or found.kind != "live" or found.args or found.type not in ("string", "list<string>"):
                 err(path, "why_from", f"{node.why_from!r} is no fact of a text or a list of texts")
+        if node.kind == "action" and _do(node) == "comment" and "why_from" in node.args:
+            name = node.args["why_from"]
+            found = FACTS.get(name) if isinstance(name, str) else None
+            if found is None or found.kind != "live" or found.args or found.type != "list<string>":
+                err(path, "args.why_from", f"{name!r} is no fact of a list of texts")
         if node.on_limit in nodes and nodes[node.on_limit].kind == "ask":
             ask = nodes[node.on_limit]
             ends = any(e.from_ == ask.id and nodes.get(e.to) is not None and nodes[e.to].kind == "end" for e in scheme.edges)
