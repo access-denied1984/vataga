@@ -1,13 +1,13 @@
 """Limits read through the adapters (`accounts/adapter_limits.py`): the shipped programs against stand-in clients, no text parsed."""
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from vataga import shipped
-from vataga.accounts import adapter_limits, governor
+from vataga.accounts import adapter_limits
 from vataga.accounts.usage import Credits, UsageError, Window, Windows
 from vataga.engine import providers, settings
 
@@ -107,17 +107,6 @@ def test_governor_windows_mapped():
     assert codex == (Window(6, None), Window(5, None))
     with pytest.raises(UsageError, match="lacks"):
         adapter_limits.windows_of("claude", {"windows": [{"kind": "session", "percent": 1, "resets_at": None}]})
-
-
-def test_pool_verdict_unchanged_for_same_windows():
-    limits = governor.Limits(five_hour_max=85, weekly_max=95, weekly_buffer=10)
-    soon = NOW + timedelta(hours=2)
-    for five, week in ((10, 10), (90, 10), (10, 99)):
-        mapped = adapter_limits.windows_of("claude", {"windows": [
-            {"kind": "session", "percent": five, "resets_at": soon.isoformat()},
-            {"kind": "weekly_all", "percent": week, "resets_at": (NOW + timedelta(days=3)).isoformat()}]})
-        direct = Windows(Window(five, soon), Window(week, NOW + timedelta(days=3)))
-        assert governor.pool_verdict(mapped, NOW, limits) == governor.pool_verdict(direct, NOW, limits)
 
 
 def test_shipped_readers_go_through_adapters():

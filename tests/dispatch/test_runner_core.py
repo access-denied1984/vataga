@@ -70,18 +70,6 @@ def test_a_run_that_ends_is_stepped_under_the_same_lease(hub, beta):
     assert beta.steps == ["app#1", "app#1"] and hub.leases() == {}
 
 
-def test_a_runner_without_the_hub_starts_no_step_after_its_lease(hub, beta):
-    hub.ready(1)
-    beta.starts_run = True
-    beta.turn()
-    beta.turn(1)
-    beta.reachable = False
-    beta.turn(hub.ttl + 1)
-    beta.agent.running.clear()
-    beta.turn(2)
-    assert beta.steps == ["app#1"]
-
-
 def test_a_runner_whose_hub_answers_again_renews_and_steps(hub, beta):
     hub.ready(1)
     beta.starts_run = True

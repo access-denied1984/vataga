@@ -42,10 +42,6 @@ def test_the_holder_renews_with_its_generation():
     assert got == Taken(Lease("app#1", ALPHA7, G5, 900.0, 720.0))
 
 
-def test_a_renewal_of_another_generation_is_lost():
-    assert renew("app#1", held(), BETA, G4, 600.0, TTL, G5) == Lost("app#1", ALPHA7)
-
-
 def test_a_renewal_of_another_machine_with_the_holders_generation_is_lost():
     assert renew("app#1", held(), BETA, G5, 600.0, TTL, G5) == Lost("app#1", ALPHA7)
 

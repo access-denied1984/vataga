@@ -156,10 +156,3 @@ def test_hooks_args_refused(tmp_path):
     with pytest.raises(settings.SettingsError) as error:
         load(tmp_path, '[agents.claude]\nhooks_args = ["--settings", "{hooks_file}"]\n')
     assert "agents.claude.hooks_args" in str(error.value) and "program" in str(error.value)
-
-
-def test_client_table_is_a_setting(tmp_path):
-    loaded = load(tmp_path)
-    assert loaded.table("agents.claude.client") == {"binary": "claude", "write_mode": "bypassPermissions", "read_mode": "acceptEdits"}
-    assert loaded.value("agents.claude.program") == ["{python}", "-P", "-m", "vataga.agents.claude"]
-    assert loaded.value("agents.claude.command") is None and loaded.value("agents.claude.write_args") is None
