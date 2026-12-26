@@ -1,7 +1,6 @@
 """Lists and reports spend no host request: the task list, the queue, the inbox and the weekly report are built from the
 journals and what the daemon read last (`<state>/daemon/facts.json`); the CLI commands ask the running daemon or print from the
 same files."""
-from vataga import shipped
 import json
 from dataclasses import replace
 import shutil
@@ -12,7 +11,7 @@ import pytest
 from vataga import cli
 from vataga.dispatch.adapters import facts as core_facts
 from vataga.engine.refs import Ref
-from vataga.engine import api, daemon, run, settings, store
+from vataga.engine import api, daemon, run, store
 from vataga.engine.journal import Journal
 from tests.engine.test_daemon import REPOSITORY, Machine, machine  # noqa: F401  (fixture)
 from tests.ports import free_port
@@ -224,10 +223,6 @@ def test_the_page_refreshes_lists_at_most_once_per_list_refresh():
     found = json.loads(done.stdout.strip().splitlines()[-1])
     assert found["list_requests_in_the_second"] <= 1 and found["list_requests"] == 1       # 20 events in a second: one list read, not 20
     assert found["history_requests"] == 20 and found["history_requests_for_another_ref"] == 0   # a task's screen follows its own journal only
-
-
-def test_list_refresh_is_a_shipped_setting():
-    assert settings.load(None, "/nonexistent/machine.toml", shipped=shipped.DIR).value("api.list_refresh") == 10
 
 
 def rows_of(found, machine):

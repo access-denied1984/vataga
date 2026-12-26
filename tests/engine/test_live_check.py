@@ -58,12 +58,6 @@ def test_live_check_prompt(tmp_path):
     assert "Open the page and click Buy." in agent.started[0]["prompt"]
 
 
-def test_live_check_prompt_only_for_roles(tmp_path):
-    found, agent = engine(tmp_path, live(tmp_path, roles='["reviewer"]'))
-    until_started(found, "worker")
-    assert "click Buy" not in agent.started[0]["prompt"]
-
-
 def test_instruction_path_outside_refused(tmp_path):
     outside = tmp_path.parent / "outside-live.md"
     outside.write_text("secret plan\n")

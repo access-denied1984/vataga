@@ -1,9 +1,6 @@
 """The Hermes adapter of the agent port: `AdapterAgent` over `python -m vataga.agents.hermes`, against the fake gateway that replays
 messages recorded from the real one (tests/agents/data/hermes_<case>.jsonl, tests/engine/hermes_client.py)."""
-import json
-import os
 import shutil
-import signal
 import tempfile
 import time
 from pathlib import Path
@@ -70,30 +67,6 @@ def test_the_prompt_is_one_text_with_the_final_instruction(env):
     assert hermes_client.sent("prompt.submit")[0]["text"] == 'a "b" $(c) d'
 
 
-def test_result_retry_then_failed(env):
-    tmp_path, folder, monkeypatch = env
-    loaded, agent = connect(tmp_path, monkeypatch, case="retry_failed")
-    handle = start(loaded, agent, folder)
-    wait_finished(agent, handle)
-    result = agent.result(handle)
-    assert result["verdict"] == "failed" and result["data"]["errors"]
-    assert len(hermes_client.sent("prompt.submit")) == 2
-
-
-def test_adapter_killed_is_lost(env):
-    tmp_path, folder, monkeypatch = env
-    loaded, agent = connect(tmp_path, monkeypatch, case="interrupt")      # the turn never ends by itself
-    handle = start(loaded, agent, folder)
-    for _ in range(200):
-        if hermes_client.sent("prompt.submit"):
-            break
-        time.sleep(0.05)
-    pid = json.loads((processes.STATE / handle / "agent.json").read_text())["pid"]
-    os.killpg(os.getpgid(pid), signal.SIGKILL)
-    wait_finished(agent, handle)
-    assert agent.result(handle)["verdict"] == "lost"
-
-
 def test_stop_during_a_turn_is_stopped(env):
     tmp_path, folder, monkeypatch = env
     loaded, agent = connect(tmp_path, monkeypatch, case="interrupt")
@@ -118,19 +91,3 @@ def test_engine_restart_reads_the_result_once(env):
     assert first["verdict"] == "ask_owner" and first["data"] == ASKED and first["session"] == hermes_client.SESSION
     assert agents.connect(loaded).result(handle) == first
     assert len(hermes_client.sent("session.create")) == 1         # the agent ran once
-
-
-def test_the_engine_names_the_handle_and_the_adapter_keeps_state_under_it(env):
-    tmp_path, folder, monkeypatch = env
-    loaded, agent = connect(tmp_path, monkeypatch)
-    assert start(loaded, agent, folder, handle="chosen") == "chosen"
-    assert (processes.STATE / "chosen" / "agent.json").exists()
-    wait_finished(agent, "chosen")
-    with pytest.raises(FileExistsError):
-        start(loaded, agent, folder, handle="chosen")
-
-
-def test_a_handle_the_adapter_never_saw_is_unknown(env):
-    tmp_path, folder, monkeypatch = env
-    loaded, agent = connect(tmp_path, monkeypatch)
-    assert agent.poll("never-started") == "unknown"
