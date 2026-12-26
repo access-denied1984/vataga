@@ -6,7 +6,7 @@ import { Icon } from "../parts/Icon";
 import { Pick, type PickOption, SheetEnd } from "../parts/Pick";
 import { Choice, Sheet } from "../parts/Sheet";
 import { Switch } from "../parts/Switch";
-import { type Sending, useSend } from "../parts/useSend";
+import { answered, type Sending, useSend } from "../parts/useSend";
 import { useWords } from "../words";
 
 /** What the engine says of a try: what it found, or what is wrong and whether a sign-in would help. */
@@ -17,9 +17,10 @@ type Window = { isOpen: boolean; onClose: () => void };
 function useTry() {
   const [state, set] = useState<"idle" | "busy" | Answer>("idle");
   const last = useRef(0);
+  const { noAnswer } = useWords().form;
   const reset = () => { last.current++; set("idle"); };
   // `then`: this was a step on the way, what comes next is not its facts
-  const ask = (answer: Promise<Answer>, then?: () => void) => { const mine = ++last.current; set("busy"); answer.then((one) => { if (mine !== last.current) return; if (one.ok && then) { set("idle"); then(); } else set(one); }); };
+  const ask = (answer: Promise<Answer>, then?: () => void) => { const mine = ++last.current; set("busy"); answered(answer, noAnswer).then((one) => { if (mine !== last.current) return; if (one.ok && then) { set("idle"); then(); } else set(one); }); };
   return { busy: state === "busy", facts: typeof state === "object" && state.ok ? state.facts : undefined, failed: typeof state === "object" && !state.ok ? state : undefined, step: typeof state === "string" ? state : JSON.stringify(state), ask, reset };
 }
 const Facts = ({ facts }: { facts: string[] }) => <ul className="checks facts" role="status">{facts.map((one) => <li key={one}><Icon name="ok" />{one}</li>)}</ul>;
@@ -95,17 +96,18 @@ export function ConnectModel({ isOpen, onClose, first, phone, found, services, r
 
 /** What is spent without a question, and where the owner is called. */
 export type Deal = { project: string; branch: string; spare?: { hours: number; week: number }; pays?: boolean; messenger?: string };
-type FirstTaskProps = Window & { tasks: PickOption[]; tracker: string; deal: Deal; onStart: (task: { id: string } | { text: string }) => void };
-/** The first task: one of the open ones or a new one, then what the agents do without asking, then the start. */
+type FirstTaskProps = Window & { tasks: Omit<OpenTask, "queued" | "status">[]; tracker: string; deal: Deal; onStart: (task: { id: string } | { text: string }) => void };
+/** The first task: one of the open ones or a new one, then what the agents do without asking, then the start. A task of somebody else is asked about first. */
 export function FirstTask({ isOpen, onClose, tasks, tracker, deal, onStart }: FirstTaskProps) {
   const words = useWords().connect;
+  const [sure, setSure] = useState<OpenTask>();
   const [chosen, choose] = useState<string>();
   const [text, write] = useState("");
   const isNew = chosen === "new";
   const task = tasks.find((one) => one.id === chosen);
   return (
-    <Sheet title={isNew ? words.newTask : task?.label ?? words.firstTask} text={chosen ? undefined : tasks.length ? words.openTasks(tracker) : words.noTasks(tracker)} isOpen={isOpen} onClose={onClose} step={chosen}>
-      {!chosen ? <div className="choices">{tasks.map((one) => <Choice key={one.id} label={one.label} detail={one.detail} onPress={() => choose(one.id)} />)}<Choice label={words.writeNew} onPress={() => choose("new")} /></div> : <>
+    <Sheet title={isNew ? words.newTask : task?.title ?? (sure ? words.takeSure(sure.assignee!) : words.firstTask)} text={chosen ? undefined : sure ? words.takeText(sure.title) : tasks.length ? words.openTasks(tracker) : words.noTasks(tracker)} isOpen={isOpen} onClose={onClose} step={`${chosen},${sure?.id}`}>
+      {sure ? <div className="acts sheet-acts"><Button onPress={() => { choose(sure.id); setSure(undefined); }}>{words.takeOn}</Button><Button kind="quiet" onPress={() => setSure(undefined)}>{words.takeNo}</Button></div> : !chosen ? <div className="choices">{tasks.map((one) => <Choice key={one.id} label={one.title} detail={`${one.number}, ${ownerOf(one, words)}`} onPress={() => (ofAnother(one) ? setSure({ ...one, queued: false }) : choose(one.id))} />)}<Choice label={words.writeNew} onPress={() => choose("new")} /></div> : <>
         {isNew && <TextField className="field sheet-field" aria-label={words.what} value={text} onChange={write} autoFocus><TextArea rows={4} placeholder={words.what} /></TextField>}
         <div className="deal">
           <h3 className="sheet-part">{words.alone}</h3><ul className="does">{words.aloneList(deal).map((one) => <li key={one}>{one}</li>)}</ul>
@@ -140,7 +142,9 @@ export function NewTask({ isOpen, onClose, projects, project: at, onCreate }: Ne
 }
 
 /** `assignee`: `me`, a name, or nobody. */
-export type OpenTask = { id: string; number: string; title: string; queued: boolean; assignee?: string };
+export type OpenTask = { id: string; number: string; title: string; queued: boolean; assignee?: string; status?: string };
+const ofAnother = (task: { assignee?: string }) => !!task.assignee && task.assignee !== "me";
+const ownerOf = (task: { assignee?: string }, words: { yours: string; nobodys: string }) => (task.assignee === "me" ? words.yours : task.assignee ?? words.nobodys);
 type AddProps = Window & { groups: { title: string; tasks: OpenTask[] }[]; onPut: (id: string, queued: boolean) => void; onNew: () => void };
 /** Every open task, chosen by its words and by whose it is, put into the queue one by one. A task of somebody else is asked about first. */
 export function AddTasks({ isOpen, onClose, groups, onPut, onNew }: AddProps) {
@@ -149,17 +153,19 @@ export function AddTasks({ isOpen, onClose, groups, onPut, onNew }: AddProps) {
   const [whose, setWhose] = useState("all");
   const [sure, setSure] = useState<OpenTask>();
   const wanted = query.trim().toLowerCase().replace("#", "");
-  const fits = (task: OpenTask) => whose === "all" || (whose === "me" ? task.assignee === "me" : whose === "nobody" ? !task.assignee : !!task.assignee && task.assignee !== "me");
-  const put = (task: OpenTask) => (!task.queued && task.assignee && task.assignee !== "me" ? setSure(task) : onPut(task.id, !task.queued));
-  const found = groups.map((one) => ({ ...one, tasks: one.tasks.filter((task) => fits(task) && `${task.number} ${task.title}`.toLowerCase().includes(wanted)) })).filter((one) => one.tasks.length);
+  const fits = (task: OpenTask) => whose === "all" || (whose === "me" ? task.assignee === "me" : whose === "nobody" ? !task.assignee : ofAnother(task));
+  const [status, setStatus] = useState("");
+  const statuses = [...new Set(groups.flatMap((one) => one.tasks.map((task) => task.status)))].filter((one) => one !== undefined);
+  const put = (task: OpenTask) => (!task.queued && ofAnother(task) ? setSure(task) : onPut(task.id, !task.queued));
+  const found = groups.map((one) => ({ ...one, tasks: one.tasks.filter((task) => fits(task) && (!status || task.status === status) && `${task.number} ${task.title}`.toLowerCase().includes(wanted)) })).filter((one) => one.tasks.length);
   return (
     <Sheet title={sure ? words.takeSure(sure.assignee!) : words.addTitle} text={sure ? words.takeText(sure.title) : undefined} isOpen={isOpen} onClose={() => { setSure(undefined); onClose(); }} step={sure?.id}>
       {sure ? <div className="acts sheet-acts"><Button onPress={() => { onPut(sure.id, true); setSure(undefined); }}>{words.takeYes}</Button><Button kind="quiet" onPress={() => setSure(undefined)}>{words.takeNo}</Button></div> : <>
       <div className="sheet-field"><Field label={words.find} value={query} onChange={ask} autoComplete="off" /></div>
-      <div className="sheet-lines"><Pick label={words.whose2} value={whose} options={words.whoseOptions} done={words.done} onChange={setWhose} /></div>
+      <div className="sheet-lines"><Pick label={words.whose2} value={whose} options={words.whoseOptions} done={words.done} onChange={setWhose} />{statuses.length > 1 && <Pick label={words.status} value={status} options={[{ id: "", label: words.anyStatus }, ...statuses.map((one) => ({ id: one, label: one }))]} done={words.done} onChange={setStatus} />}</div>
       <div className="put-list">{found.length ? found.map((one) => <section key={one.title}><h3 className="sheet-part">{one.title}</h3>{one.tasks.map((task) => (
-        <div key={task.id} className="put"><span>{task.title}<span className="small">{task.number}, {task.assignee === "me" ? words.yours : task.assignee ?? words.nobodys}</span></span><Plain className="button" data-kind="quiet" aria-pressed={task.queued} aria-label={`${task.queued ? words.queued : words.put}: ${task.title}`} onPress={() => put(task)}>{task.queued ? <><Icon name="ok" />{words.queued}</> : words.put}</Plain></div>
-      ))}</section>) : <p>{query || whose !== "all" ? words.notFound : words.allQueued}</p>}</div>
+        <div key={task.id} className="put"><span>{task.title}<span className="small">{[task.number, task.status, ownerOf(task, words)].filter(Boolean).join(", ")}</span></span><Plain className="button" data-kind="quiet" aria-pressed={task.queued} aria-label={`${task.queued ? words.queued : words.put}: ${task.title}`} onPress={() => put(task)}>{task.queued ? <><Icon name="ok" />{words.queued}</> : words.put}</Plain></div>
+      ))}</section>) : <p>{query || whose !== "all" || status ? words.notFound : words.allQueued}</p>}</div>
       <div className="acts sheet-acts stays"><Button onPress={onClose}>{words.done}</Button><Button kind="quiet" onPress={onNew}>{words.newTask}</Button></div>
       </>}
     </Sheet>

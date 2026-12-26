@@ -184,6 +184,7 @@ export function Model({ data, around, ...on }: { data: SourceData; around: Aroun
   const words = useWords().models;
   const [leaves, setLeaves] = useState(false);
   const [adds, setAdds] = useState(false);
+  const [stops, setStops] = useState(false);
   const [name, write] = useState("");
   const { spare } = data;
   return (
@@ -203,13 +204,16 @@ export function Model({ data, around, ...on }: { data: SourceData; around: Aroun
       </Group>
       <Group title={words.actions}>
         {data.canSignIn && !data.bad && <Line label={words.signIn} detail={words.signInText} onPress={on.onSignIn} />}
-        {!!data.runs && <Line label={words.stopRuns} detail={words.stopRunsText(data.runs)} danger onPress={on.onStopRuns} />}
+        {!!data.runs && <Line label={words.stopRuns} detail={words.stopRunsText(data.runs)} danger onPress={() => setStops(true)} />}
         <Line label={words.disconnect} danger onPress={() => setLeaves(true)} />
       </Group>
       <Sheet title={words.addOffer} text={words.addOfferText} isOpen={adds} onClose={() => setAdds(false)}>
         <div className="sheet-field"><Field label={words.offerName} value={name} onChange={write} /></div>
         <div className="acts sheet-acts"><Button isDisabled={!name.trim()} onPress={() => { on.onOffer(name.trim()); setAdds(false); }}>{words.add}</Button></div>
         <SheetEnd label={words.done} onPress={() => setAdds(false)} />
+      </Sheet>
+      <Sheet title={words.stopRunsSure} text={words.stopRunsText(data.runs ?? 0)} isOpen={stops} onClose={() => setStops(false)}>
+        <div className="acts sheet-acts"><Button kind="danger" onPress={() => { setStops(false); on.onStopRuns?.(); }}>{words.stopRunsYes}</Button><Button kind="quiet" onPress={() => setStops(false)}>{words.stopRunsNo}</Button></div>
       </Sheet>
       <Sheet title={words.disconnectSure(data.name)} text={words.disconnectText(data.roles.length)} isOpen={leaves} onClose={() => setLeaves(false)}>
         <div className="acts sheet-acts"><Button kind="danger" onPress={() => { setLeaves(false); on.onDisconnect(); }}>{words.disconnect}</Button><Button kind="quiet" onPress={() => setLeaves(false)}>{words.keep}</Button></div>

@@ -1,11 +1,11 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button as Plain, Input, Link, SearchField } from "react-aria-components";
 import { Form, type Outcome, type Section, type Value } from "../parts/Form";
 import { Icon } from "../parts/Icon";
 import { Lead } from "../parts/Lead";
 import { Line } from "../parts/Line";
 import { Group } from "../parts/TaskRow";
-import { type Sending, useSend } from "../parts/useSend";
+import { answered, type Sending } from "../parts/useSend";
 import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
 import type { Around } from "./Agents";
@@ -17,15 +17,26 @@ type Props = Place & { sections: Section[]; values: Record<string, Value>; onCha
 /** A screen of settings: of a project, of the app or of the engine. Its rows are data. */
 export function Settings({ tab, title, text, back, around, children, ...form }: Props) {
   const words = useWords().form;
-  const [changed, setChanged] = useState<{ id: string; was: Value; turn: number } | null>(null);
-  const { failed, send } = useSend();
-  // "Saved" is said only of what the engine has taken
-  const change = (id: string, value: Value) => { const was = changed?.id === id ? changed.was : form.values[id]; const turn = (changed?.turn ?? 0) + 1; setChanged(null); send(form.onChange(id, value), () => setChanged({ id, was, turn })); };
+  type Changed = { id: string; was: Value; turn: number; failed?: string };
+  const [changed, setChanged] = useState<Changed | null>(null);
+  const turn = useRef(0);
+  // "Saved" is said only of what the engine has taken; a refusal is said by the row that was changed
+  const change = (id: string, value: Value): Sending => {
+    const next = { id, was: changed?.id === id ? changed.was : form.values[id], turn: ++turn.current };
+    setChanged(null);
+    const sending = form.onChange(id, value);
+    if (!sending) return setChanged(next);
+    return sending.then((one) => { if (one.ok) setChanged(next); return one; });
+  };
+  const putBack = (one: Changed) => {
+    const sending = form.onChange(one.id, one.was);
+    setChanged(null);
+    if (sending) answered(sending, words.noAnswer).then((came) => { if (!came.ok) setChanged({ ...one, turn: ++turn.current, failed: came.text }); });
+  };
   return (
     <Frame section={tab} low title={title} text={text} back={back} {...around}>
       <Form {...form} onChange={change} words={words} />{children}
-      {failed && <p className="service" role="alert" data-bad>{failed}</p>}
-      {changed && <Undo key={changed.turn} text={words.saved} action={words.putBack} onUndo={() => { form.onChange(changed.id, changed.was); setChanged(null); }} onGone={() => setChanged(null)} />}
+      {changed && <Undo key={changed.turn} text={changed.failed ?? words.saved} bad={!!changed.failed} action={words.putBack} onUndo={() => putBack(changed)} onGone={() => setChanged(null)} />}
     </Frame>
   );
 }

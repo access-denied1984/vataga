@@ -121,6 +121,8 @@ export const LocalModelHeld = story((language) => { const ru = language === "ru"
   await userEvent.click(canvas.getByRole("button", { name: "Открыть снова" }));
   expect(did.signIn).toHaveBeenCalledTimes(1);
   await userEvent.click(canvas.getByRole("button", { name: /Остановить агентов на ней/ }));
+  expect(did.stop).not.toHaveBeenCalled();
+  await userEvent.click(await page().findByRole("button", { name: "Остановить" }));
   expect(did.stop).toHaveBeenCalledTimes(1);
 });
 export const LimitsNotRead = story((language) => <LiveModel language={language} bad />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Войти заново" })); expect(did.signIn).toHaveBeenCalledTimes(1); });

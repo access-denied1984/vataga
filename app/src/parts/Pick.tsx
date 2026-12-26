@@ -12,15 +12,16 @@ export const Options = ({ label, options, value, onChange }: { label: string; op
   </RadioGroup>
 );
 
-type Props = { label: string; detail?: string; options: PickOption[]; value: string; done: string; onChange: (id: string) => void };
+type Props = { label: string; detail?: string; options: PickOption[]; value: string; done: string; /** why the last choice was not taken */ failed?: string; onChange: (id: string) => void };
 
 /** A row with one of several values; the values are chosen in a sheet, where each says what it means. */
-export function Pick({ label, detail, options, value, done, onChange }: Props) {
+export function Pick({ label, detail, options, value, done, failed, onChange }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button className="line" onPress={() => setOpen(true)}><span className="line-words">{label}{detail && <span className="small">{detail}</span>}</span><span className="line-pick">{options.find((one) => one.id === value)?.label}</span><Icon name="right" /></Button>
-      <Sheet title={label} isOpen={open} onClose={() => setOpen(false)}><Options label={label} options={options} value={value} onChange={onChange} /><SheetEnd label={done} onPress={() => setOpen(false)} /></Sheet>
+      {failed && !open && <p className="wrong in-row" role="alert">{failed}</p>}
+      <Sheet title={label} isOpen={open} onClose={() => setOpen(false)}><Options label={label} options={options} value={value} onChange={onChange} />{failed && <p className="wrong" role="alert">{failed}</p>}<SheetEnd label={done} onPress={() => setOpen(false)} /></Sheet>
     </>
   );
 }

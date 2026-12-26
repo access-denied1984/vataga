@@ -195,3 +195,4 @@ button.open { padding: 0; border: 0; background: none; font: inherit; text-align
 a.button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .lead .wrong, .sheet .wrong { color: var(--bad); }
 .undo:not([data-shown]) { visibility: hidden; } .undo:not(:has(button)) { padding-right: var(--side); }
+.wrong.in-row { margin: 0; padding: 0 var(--side) var(--space-3); font-size: var(--size-note); } .undo[data-bad] { white-space: normal; width: max-content; max-width: calc(100vw - 20px); padding-block: var(--space-1); }

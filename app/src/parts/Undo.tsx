@@ -10,7 +10,9 @@ const writing = (element: Element | null) => !!element?.matches("input:not([type
  */
 export function Undo({ text, action, bad, onUndo, onGone, seconds = 10 }: Props) {
   const [shown, show] = useState(false);
-  const [held, hold] = useState(false);
+  const [over, setOver] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = over || focused;
   const before = useRef<Element | null>(null);
   useEffect(() => {
     const look = setInterval(() => {
@@ -33,12 +35,12 @@ export function Undo({ text, action, bad, onUndo, onGone, seconds = 10 }: Props)
   };
   useEffect(() => {
     if (!shown || !action) return;
-    const key = (event: KeyboardEvent) => { if (event.key.toLowerCase() === "z" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !writing(document.activeElement)) { event.preventDefault(); undo(); } };
+    const key = (event: KeyboardEvent) => { if (event.code === "KeyZ" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !writing(document.activeElement) && !document.querySelector('[role="dialog"]')) { event.preventDefault(); undo(); } };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   });
   return (
-    <div className="undo" role="status" data-shown={shown || undefined} data-bad={bad || undefined} onPointerEnter={() => hold(true)} onPointerLeave={() => hold(false)} onFocus={() => hold(true)} onBlur={() => hold(false)}>
+    <div className="undo" role="status" data-shown={shown || undefined} data-bad={bad || undefined} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
       {shown && <><span>{text}</span>{action && <Button onPress={undo} aria-keyshortcuts="Control+Z">{action}</Button>}</>}
     </div>
   );

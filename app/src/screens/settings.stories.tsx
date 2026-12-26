@@ -81,6 +81,15 @@ export const NotSaved = story((language) => <Live show="work" language={language
   expect(put).not.toBeChecked();
   expect(canvas.queryByText("Сохранено")).toBeNull();
 });
+export const TextNotSaved = story((language) => <Live show="code" language={language} refuses />, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: /Основная ветка/ }));
+  const field = await page().findByRole("textbox", { name: "Основная ветка" });
+  await userEvent.clear(field);
+  await userEvent.type(field, "release{Enter}");
+  await waitFor(() => expect(page().getByText(/Не сохранено/)).toBeVisible());
+  expect(field).toHaveValue("release");   // the sheet stays open with what was typed
+  await userEvent.click(page().getByRole("button", { name: "Закрыть" }));
+});
 export const SettingsOfAMachine = story((language) => <Live show="machineRare" language={language} />, async (canvas) => expect(canvas.getByRole("heading", { level: 1, name: "Настройки машины «Ноутбук»" })).toBeVisible());
 export const MachineOnAPhone = story((language) => <Live show="machine" language={language} phone />, async (canvas) => { expect(canvas.getByRole("switch", { name: "Мой сайт" })).toBeDisabled(); expect(canvas.queryByRole("button", { name: /Удалить машину/ })).toBeNull(); }, { viewport: { value: "phone" } });
 export const NoConnection = story((language) => <Live show="project" language={language} offlineSince="15:54" />, async (canvas) => {
