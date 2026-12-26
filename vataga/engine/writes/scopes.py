@@ -3,12 +3,14 @@ with conflict scopes (`WRITES`).
 
 Scope tokens: `issue:<n>`, `epic:<id>`, `new-issues`, `pr:<n>`, `branch:<name>`, `merges`, `repo` (everything). An
 operation's id names the intended action (repository, reference, generation, step, ordinal, method), its `digest` the
-arguments. `detail` holds only what a verifier reads: never a body, a title or a token.
+arguments (without the text of a write known by its place, `context.by_place`). `detail` holds only what a verifier reads: never a body, a title or a token.
 """
 import hashlib
 import json
 from dataclasses import dataclass
 from typing import Callable, Literal, Protocol
+
+from . import context
 
 REPOSITORY = "repo"     # the scope that overlaps every other
 
@@ -192,6 +194,8 @@ def op_of(repository: str, reference: str | None, step: str, ordinal: int, port:
         detail = spec.detail(given, reads)
     except _Unproven:
         scopes, detail = (REPOSITORY,), {}
+    if context.placed():        # the text of such a write is no part of what it is
+        args = {name: value for name, value in args.items() if name != spec.body}
     return Op(id, repository, port, method, scopes, tuple(generation), _sha256(args, sort_keys=True, default=str), detail)
 
 

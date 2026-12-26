@@ -1,4 +1,5 @@
 """The action `comment` (`run.run_comment`): one comment on the task of the reference, `args.text` and the reasons `args.why_from` names."""
+import contextlib
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -9,7 +10,8 @@ from vataga.engine import guard, run, scheme_check, settings
 from vataga.engine.scheme import parse
 from vataga.engine.scheme_flow import SchemeFlow
 from vataga.engine.works_on import WORKS_ON
-from vataga.engine.writes import context as context_of_writes, gate, verify
+from vataga.engine.writes import gate, verify
+from vataga.intake.domain.budget import RateLimited
 from tests.engine.test_run import TASK, Tracker, build, journal
 
 REASONS = ("the task has no plan", "the task has no size label, or more than one")
@@ -63,12 +65,17 @@ def test_a_part_that_is_not_there_is_left_out(args, problems, text):
     assert written == [(7, text)]
 
 
-@pytest.mark.parametrize("args, problems, works", [({}, REASONS, "task"), ({"why_from": "filing_problems"}, (), "task"), (ARGS, REASONS, "pr")],
-                         ids=["no args", "nothing to say", "no task"])
-def test_nothing_is_written_when_there_is_no_text_or_no_task(args, problems, works):
+@pytest.mark.parametrize("args, problems, works", [({}, REASONS, "task"), (ARGS, REASONS, "pr")], ids=["no args", "no task"])
+def test_a_node_with_nothing_to_write_or_no_task_is_refused(args, problems, works):
     ctx, written = context(args, problems, works)
     assert isinstance(run.run_comment(ctx, "tell"), run.Aborted)
     assert written == []
+
+
+def test_no_reasons_and_no_text_write_nothing_and_the_step_passes():      # the reasons may be gone when a recovered step runs again
+    ctx, written = context({"why_from": "filing_problems"}, ())
+    done = run.run_comment(ctx, "tell")
+    assert (done.result, done.data, written) == ("ok", {"skipped": True}, [])
 
 
 @pytest.mark.parametrize("why_from", ["nothing", "title", "filing_kept", 3, ["filing_problems"]])
@@ -135,21 +142,22 @@ def test_a_step_recovered_after_the_reasons_changed_is_finished(tmp_path, monkey
     assert [(e["step"], e["result"]) for e in journal(tmp_path).read() if "step" in e][:1] == [("tell", "ok")]
 
 
-def test_a_text_that_was_never_written_is_made_anew():
-    ctx, written = context({"why_from": "filing_problems"})
-    send = ctx.tracker.comment
+def test_a_text_that_was_never_written_is_made_anew(tmp_path, monkeypatch):
+    problems = [REASONS]
+    monkeypatch.setitem(run.FACTS, "filing_problems", replace(run.FACTS["filing_problems"], read=lambda facts: problems[0]))
+    engine, tracker = engine_of(tmp_path, {"why_from": "filing_problems"})
+    send = tracker.comment
 
     def refused(number, text):
-        raise guard.Forbidden("a forbidden word")
+        raise RateLimited("github", 0)      # refused before anything was sent
 
-    ctx.tracker.comment = refused
-    with context_of_writes.using("task-7", context_of_writes.NO_GENERATION, "tell:0"):
-        with pytest.raises(guard.Forbidden):
-            run.run_comment(ctx, "tell")
-    ctx.tracker.comment, ctx.facts.filing_problems = send, REASONS[1:]
-    with context_of_writes.using("task-7", context_of_writes.NO_GENERATION, "tell:0"):      # the same step again
-        assert run.run_comment(ctx, "tell").result == "ok"
-    assert written == [(7, f"- {REASONS[1]}")]
+    tracker.comment = refused
+    gate.protect(engine, gate.LocalWriter(engine.state))
+    with contextlib.suppress(RateLimited):
+        run.step(engine, TASK)
+    tracker.comment, problems[0] = send, REASONS[1:]
+    run.step(engine, TASK)
+    assert [text.split("\n\n<!--")[0] for _, text in tracker.comments] == [f"- {REASONS[1]}"]
 
 
 def test_a_comment_with_a_forbidden_word_is_not_written_and_the_owner_is_asked(tmp_path):

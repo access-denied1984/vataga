@@ -835,7 +835,7 @@ on that node tells it in the queue alone.
 
 The reasons can also be written on the task, for whoever filed it. The action `comment` writes one comment on the task of the reference:
 `args.text`, then a line for each string of the fact `args.why_from` names (a fact that is a list of strings; any other name is refused with
-the settings). Either of the two may be left out. It is a write like any other: it goes through the forbidden-words guard, and a recovered step
+the settings). Either of the two may be left out; with no reason and no `text` nothing is written and the step passes. It is a write like any other: it goes through the forbidden-words guard, and a recovered step
 does not make it twice. To write the reasons of a broken contract on the task and not into the inbox:
 
 ```toml

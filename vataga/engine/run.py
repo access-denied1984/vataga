@@ -690,24 +690,16 @@ def run_comment_task(ctx, node):
 def run_comment(ctx, node):
     """Writes one comment on the task of the reference: `args.text`, then a line for each string of the fact `args.why_from`. It needs no
     recover of its own: a step found started runs again, and the write gate answers for the write that was already made. The gate
-    refuses that write with another text, so the text is journalled before it is sent and a step that runs again sends the same one."""
+    knows this write by its place (`context.by_place`), so the step that runs again reads the reasons anew."""
     if ctx.works is not WORKS_ON["task"]:
         return Aborted("comment: the reference is no task")
-    write = context.current()[2]
-    text = next((e["text"] for e in reversed(ctx.entries) if e.get("comment_of") == write), None)
-    if text is None:
-        name = ctx.args.get("why_from")
-        reasons = FACTS[name].read(ctx.facts) if name else ()
-        text = "\n\n".join(part for part in (ctx.args.get("text"), "\n".join(f"- {one}" for one in reasons)) if part)
-        if not text:
-            return Aborted("comment: the node's args give no `text`, and `why_from` no reason")
-        ctx.journal.append({"comment_of": write, "text": text, "source": "engine"})
-    try:
+    given, name = ctx.args.get("text"), ctx.args.get("why_from")
+    reasons = FACTS[name].read(ctx.facts) if name else ()
+    text = "\n\n".join(part for part in (given, "\n".join(f"- {one}" for one in reasons)) if part)
+    if not text:        # the reasons of `why_from` may be gone: there is nothing to write
+        return Done("ok", {"skipped": True}) if name else Aborted("comment: the node's args give no `text` and no `why_from`")
+    with context.by_place():
         return Done("ok", {"comment": ctx.tracker.comment(ctx.facts.task.number, text)})
-    except Exception as error:
-        if isinstance(error, gate.NOTHING_WRITTEN) or getattr(error, "write", None) == "none":      # nothing to repeat: the next try
-            ctx.journal.append({"comment_of": write, "text": None, "source": "engine"})             # reads the reasons anew
-        raise
 
 
 def note_filed(ctx, role, tasks, unless_asked):
