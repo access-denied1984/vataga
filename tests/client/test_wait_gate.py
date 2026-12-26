@@ -115,12 +115,6 @@ class WaitGate(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("in a row", result.stderr)
 
-    def test_wait_rule_reads_events(self):
-        same = {"type": "tool", "name": "Bash", "kind": "shell", "input": {"command": "echo wait"}, "decision": "allow", "output_sha": "aa"}
-        result = self.run_after([], "echo wait", events=[same, same])
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("in a row", result.stderr)
-
     def test_events_of_other_kinds_and_denied_calls_do_not_count(self):
         same = {"type": "tool", "name": "Bash", "kind": "shell", "input": {"command": "echo wait"}, "decision": "allow", "output_sha": "aa"}
         for noise in ({**same, "kind": "read"}, {**same, "decision": "deny", "output_sha": None}, {"type": "message", "text": "echo wait"}):

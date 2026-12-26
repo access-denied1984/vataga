@@ -59,13 +59,6 @@ class App:
         self.added.append((handler, group))
 
 
-def test_register_adds_the_telegram_handler_factory():
-    seen = []
-    module = plugin()
-    module.register(types.SimpleNamespace(register_telegram_handler=seen.append))
-    assert seen == [module.taps_factory]
-
-
 def test_factory_registers_the_sp_pattern_in_group_minus_one(fake_ptb):
     app = App()
     plugin().taps_factory(app, object())

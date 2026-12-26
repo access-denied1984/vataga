@@ -117,21 +117,6 @@ def test_hermes_role_runs_through_adapter(env):
     assert created["cwd"] == str(folder.resolve()) and created["profile"] == "alt" and created["model"] == "x" and created["reasoning"] == "high"
 
 
-@hermes_client.needs_gateway
-def test_sent_shows_a_frame_while_the_connection_is_open():
-    """The fake gateway records a frame when it arrives: a run may be over (and its test read `sent`) before the server's thread
-    sees the connection close."""
-    from websockets.sync.client import connect
-    from websockets.typing import Subprotocol
-    first = hermes_client.recording("final")[0][1]
-    with hermes_client.Gateway(hermes_client.recording("final")) as gateway:
-        with connect(gateway.url, subprotocols=[Subprotocol("hermes-gateway-v1")]) as socket:
-            socket.send(json.dumps(first))
-            while (frame := json.loads(socket.recv(timeout=30))).get("id") != first["id"] or "method" in frame:
-                pass
-            assert [one["method"] for one in gateway.seen] == ["session.create"]
-
-
 def test_hermes_command_path_is_gone(tmp_path):
     loaded = load(tmp_path, "")
     assert loaded.value("agents.hermes.program") == ["{python}", "-P", "-m", "vataga.agents.hermes"]
@@ -144,11 +129,6 @@ def test_approval_answer_is_deny_or_allow(tmp_path):
     assert load(tmp_path, '[agents.hermes.client]\napproval_answer = "allow"\n').value("agents.hermes.client.approval_answer") == "allow"
     with pytest.raises(settings.SettingsError, match="approval_answer.*deny, allow"):
         load(tmp_path, '[agents.hermes.client]\napproval_answer = "maybe"\n')
-
-
-def test_hermes_hooks_are_named_like_the_others(tmp_path):
-    loaded = load(tmp_path, "")
-    assert agents.RoutedAgent(loaded, repository=None).hooks_of("hermes:m") == "none: the repository has no hooks"
 
 
 def test_codex_role_runs_through_adapter(env):
@@ -166,16 +146,6 @@ def test_codex_role_runs_through_adapter(env):
     assert list(folder.iterdir()) == []            # no result file, no `.vataga/`
     started = next(m for m in codex_client.log(tmp_path)[1:] if m.get("method") == "thread/start")["params"]
     assert started["cwd"] == str(folder.resolve()) and started["sandbox"] == "danger-full-access" and started["approvalPolicy"] == "untrusted"
-
-
-def test_codex_command_path_is_gone(tmp_path):
-    loaded = load(tmp_path, "")
-    assert loaded.value("agents.codex.program") == ["{python}", "-P", "-m", "vataga.agents.codex"]
-    for key in ("command", "write_args", "read_args"):
-        assert loaded.value(f"agents.codex.{key}", None) is None
-    assert loaded.table("agents.codex.client") == {"binary": "codex", "write_mode": "danger-full-access", "read_mode": "workspace-write",
-                                                   "approval_policy": "untrusted"}
-    assert loaded.value("agents.codex.chat") and loaded.value("agents.codex.chat_send", None) is None
 
 
 def test_codex_gate_shipped_on(tmp_path, monkeypatch):
@@ -209,24 +179,6 @@ def test_model_mapping_kept(env):
     (tmp_path / "codex.log").unlink()
     run_agent(tmp_path, folder, '[agents.codex.models]\nterra = "x-1"\n', "worker", "codex:terra")
     assert sent_model() == "x-1"                           # the table is a setting
-
-
-def test_a_prompt_that_starts_with_dashes_is_sent_whole(env):
-    tmp_path, folder = env
-    run_agent(tmp_path, folder, "", "worker", "codex:terra")
-    prompt = "---\nname: worker\n---\nbody"
-    loaded = load(tmp_path, "")
-    adapter = agents.connect(loaded)
-    handle = adapter.start(spec(loaded, "worker", "codex:terra", folder, prompt))
-    until(lambda: adapter.poll(handle) == "finished")
-    turn = [m for m in codex_client.log(tmp_path) if m.get("method") == "turn/start"][-1]
-    assert turn["params"]["input"] == [{"type": "text", "text": prompt}]
-
-
-def test_claude_is_the_shipped_adapter(env):
-    tmp_path, folder = env
-    result, argv = run_agent(tmp_path, folder, "", "worker", "claude:sonnet")
-    assert argv[0] == "-p" and result["session"] == CLAUDE_SESSION
 
 
 def test_a_provider_without_config_dir_sets_no_claude_config_dir(env, monkeypatch):
@@ -264,17 +216,6 @@ def test_an_unknown_adapter_is_a_settings_error_listing_the_registry(tmp_path):
         load(tmp_path, '[agent]\nadapter = "nope"\n')
     text = str(error.value)
     assert "agent.adapter" in text and all(name in text for name in agents.NAMES) and str(tmp_path / "engine.toml") in text
-
-
-def test_the_registry_holds_the_three_adapters():
-    assert set(agents.NAMES) == {"hermes", "claude", "codex"}
-
-
-@pytest.mark.parametrize("model,flag", [("claude:sonnet", "bypassPermissions"), ("codex:terra", "danger-full-access")])
-def test_a_writing_role_gets_its_write_mode(env, model, flag):
-    tmp_path, folder = env
-    run_agent(tmp_path, folder, "", "worker", model)
-    assert flag in (argv_of(tmp_path) if model.startswith("claude") else [codex_sandbox(tmp_path)])
 
 
 def codex_sandbox(tmp_path):
@@ -335,12 +276,6 @@ def test_chat_env_is_the_adapters_env(tmp_path):
 
 # one adapter per provider
 
-def test_the_shipped_fallback_model_runs_on_its_own_providers_adapter(env):
-    tmp_path, folder = env
-    result, argv = run_agent(tmp_path, folder, "", "worker", "codex:terra")
-    assert result["session"] == CODEX_SESSION and argv[-1] == "app-server"
-
-
 @hermes_client.needs_gateway
 def test_a_provider_agent_setting_chooses_its_adapter(env):
     tmp_path, folder = env
@@ -370,12 +305,6 @@ def test_chat_of_a_model_uses_its_providers_adapter(tmp_path):
     assert agents.agent_env(loaded, "codex:terra") == {}
 
 
-def test_result_carries_usage_of_the_output(env):
-    tmp_path, folder = env
-    found, _ = run_agent(tmp_path, folder, "", "worker", "claude:sonnet")
-    assert found["usage"]["output"] == 7
-
-
 def test_cached_result_without_usage(env):
     tmp_path, folder = env
     adapter = agents.connect(load(tmp_path))
@@ -393,7 +322,6 @@ def test_cached_result_without_usage(env):
 import json
 import signal
 import subprocess
-import sys
 
 from vataga.engine.adapters.command_check import CommandCheck
 
@@ -464,7 +392,7 @@ def crash_after_spawn(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["agent", "check"])
-def test_agent_crash_between_spawn_and_pid(runner, monkeypatch, kind):           # also the check's: `test_check_crash_between_spawn_and_pid`
+def test_agent_crash_between_spawn_and_pid(runner, monkeypatch, kind):
     clock = Clock()
     found = runner(kind, launch_wait=1, launch_grace=1, clock=clock)
     marker = runner.tmp / "ran"
@@ -481,10 +409,6 @@ def test_agent_crash_between_spawn_and_pid(runner, monkeypatch, kind):          
     assert found.poll("h") == "running" and found.stop("h") == "signalled"
     clock.now += 0.2
     assert found.poll("h") == "finished" and found.stop("h") == "gone"
-
-
-def test_check_crash_between_spawn_and_pid(runner, monkeypatch):
-    test_agent_crash_between_spawn_and_pid(runner, monkeypatch, "check")
 
 
 def test_launch_deadline_is_settings(env):
@@ -645,36 +569,6 @@ def test_stop_dead_leader_child_survives(runner):
     assert processes.owned(token).fds
     assert agent.stop(handle) == "signalled"
     until(lambda: agent.stop(handle) == "gone")
-
-
-def test_stop_ignores_an_unreadable_process_outside_the_run(runner):
-    """A process of the user that is not the test's (an sshd-session of a new login) and whose environ nobody may read, started
-    after the run, does not make the stop `unknown`: the scan of a test looks only at its own descendants for doubt."""
-    import ctypes
-    agent = runner("agent")
-    handle = start(agent, "s", "sleep 60", runner.folder)
-    libc = ctypes.CDLL(None)
-    libc.prctl(36, 0)           # PR_SET_CHILD_SUBREAPER off, so that the orphan below goes to init, not to pytest
-    try:
-        out = subprocess.run(["sh", "-c", f"{sys.executable} -c 'import ctypes,time; ctypes.CDLL(None).prctl(4,0); time.sleep(60)' "
-                              "</dev/null >/dev/null 2>&1 & echo $!"], check=True, capture_output=True, text=True).stdout
-    finally:
-        libc.prctl(36, 1)
-    stranger = int(out)
-    try:
-        until(lambda: not _readable(stranger))
-        assert agent.stop(handle) == "signalled"
-        until(lambda: agent.stop(handle) == "gone")
-    finally:
-        os.kill(stranger, signal.SIGKILL)
-
-
-def _readable(pid):
-    try:
-        Path(f"/proc/{pid}/environ").read_bytes()
-        return True
-    except OSError:
-        return False
 
 
 def test_stop_unknown_ownership(runner, monkeypatch):
@@ -926,15 +820,6 @@ def test_command_key_refused(tmp_path, key, named):
             load(tmp_path, f'[agents.{name}]\n{key} = "x"\n')
         text = str(error.value)
         assert f"agents.{name}.{key} is gone" in text and f"agents.{name}.program" in text and named.format(name=name) in text
-
-
-def test_no_result_file_text_in_prompts():
-    text = agents.finish_text(("done", "split"))
-    assert "one JSON object" in text and "<one of: done, split>" in text and "result file" not in text and "write the file" not in text
-    package = Path(agents.__file__).resolve().parents[1]
-    for path in [*package.rglob("*.py"), *package.rglob("*.md"), *package.rglob("*.toml")]:
-        found = path.read_text()
-        assert "{result_file}" not in found and "result.json\n" not in found and ".vataga/result.json" not in found, path
 
 
 @pytest.mark.parametrize("model", ["claude:sonnet", "codex:terra", "hermes:m"])

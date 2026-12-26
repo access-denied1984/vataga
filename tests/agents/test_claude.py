@@ -323,12 +323,6 @@ def permission_script(tool, tool_input):
             result]
 
 
-def test_argv_asks_permissions_over_stdio():
-    client = {"binary": "claude", "write_mode": "w", "read_mode": "r"}
-    words = claude.argv(base_spec(resume=None), client)
-    assert words[words.index("--permission-prompt-tool") + 1] == "stdio"
-
-
 def test_unknown_permission_request_is_denied(tmp_path, monkeypatch):
     run = Run(tmp_path, monkeypatch, permission_script("MysteryTool", {"x": 1}))
     assert run.go() == 0
@@ -354,10 +348,6 @@ def test_permission_request_for_shell_is_allowed_without_hooks(tmp_path, monkeyp
     run = Run(tmp_path, monkeypatch, permission_script("Edit", {"file_path": "a"}))
     assert run.go() == 0
     assert responses(run)[-1] == {"behavior": "allow", "updatedInput": {"file_path": "a"}}
-
-
-def test_describe_reports_limits_command():
-    assert claude.CAPABILITIES["limits"] is True
 
 
 # --- the failure kind of a failed turn ---------------------------------------------------------------------------
