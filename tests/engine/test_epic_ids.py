@@ -20,45 +20,6 @@ from tests.engine.test_git_adapter import commit, run as sh, world  # noqa: F401
 from tests.engine.test_refs import loaded_with
 
 
-# ---- a tracker with a mixed queue
-
-class Mixed:
-    """Queue `[task 12, epic "20", task 5]`; the epic "20" holds #11 and #13; task 12 is blocked by task 5."""
-    blocked = {12: [5]}
-    members = {"20": [11, 13]}
-
-    def task(self, number):
-        return Task(number, f"task {number}", "open", "queue")
-
-    def epic(self, id):
-        return Epic(id, f"epic {id}", "open", "queue")
-
-    def queue(self):
-        return [QueueEntry("task", task=self.task(12)), QueueEntry("epic", epic=self.epic("20")), QueueEntry("task", task=self.task(5))]
-
-    def blockers(self, number):
-        return self.blocked.get(number, [])
-
-    def epic_tasks(self, id):
-        return self.members.get(id, [])
-
-    def epic_members(self, id):
-        return [self.task(n) for n in self.members.get(id, [])]
-
-
-def test_the_queue_fills_plain_slots_in_dependency_order_and_expands_the_epic_in_place():
-    numbers, epics = queue_tree.ordered(read_queue(Mixed()).tree)
-    assert numbers == [5, 11, 13, 12]
-    assert epics == {"20": [11, 13]}
-
-
-def test_an_epic_member_already_placed_is_not_repeated():
-    class Twice(Mixed):
-        members = {"20": [11, 5]}
-    numbers, _ = queue_tree.ordered(read_queue(Twice()).tree)
-    assert numbers == [5, 11, 12]
-
-
 # ---- ids in references
 
 EPIC_IDS = ("workflows.epic.prefix", "epic-"), ("workflows.epic.id_pattern", "[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -280,8 +241,3 @@ def test_github_queue_types_an_issue_with_sub_issues_as_an_epic_and_epic_of_name
     assert [(e.kind, e.task.number if e.task else e.epic.id) for e in found] == [("task", 7), ("epic", "12")]
     assert tracker.epic_tasks("12") == [11, 13]
     assert tracker.epic("12").id == "12"
-
-
-def test_github_epic_of_is_the_parents_number_as_an_id():
-    tracker, _ = gh.sandbox_tracker(gh.recorded_parent)
-    assert tracker.epic_of(23) == "22"

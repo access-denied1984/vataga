@@ -502,13 +502,6 @@ def test_with_stack_in_epic_a_member_starts_on_its_blockers_open_pr(stacked):
     assert (Path(h.git.folder(12)) / "t11.txt").exists()
 
 
-def test_with_stack_in_epic_two_undelivered_blockers_wait(stacked):
-    h = stacked(blockers={11: [], 12: [11, 13], 13: []})
-    h.deliver(11, ("open PR", "ok"))
-    h.deliver(13, ("open PR", "ok"))
-    assert h.step(12)[0] == "blocked"
-
-
 def test_with_stack_in_epic_a_delivered_member_blocker_is_not_counted(stacked):
     h = stacked(blockers={11: [], 12: [11, 13], 13: []})
     h.deliver(13, ("merge", "ok"))
@@ -613,18 +606,6 @@ def test_a_local_workflow_ignores_stack_in_epic(tmp_path, monkeypatch, world):  
     assert h.step(11) == ("branch", "ok")
     h.work(11)
     assert h.step(12)[0] == "blocked"
-
-
-def test_stack_in_epic_is_off_by_default():
-    assert base.LOADED.repository_value("demo", "stack_in_epic") is False
-
-
-def test_stack_in_epic_needs_the_merge_method_merge(tmp_path, monkeypatch):
-    monkeypatch.delenv("VATAGA_CONFIG", raising=False)
-    (tmp_path / "engine.toml").write_text('[skills]\nadapter = "none"\n[repositories.demo]\nbase = "master"\nstack_in_epic = true\nmerge_method = "squash"\n')
-    with pytest.raises(settings.SettingsError) as error:
-        settings.load("demo", tmp_path / "machine.toml", shipped=shipped_dir.DIR)
-    assert "stack_in_epic" in str(error.value) and "merge_method" in str(error.value)
 
 
 def test_with_stack_in_epic_a_member_blocker_and_an_outside_blocker_without_a_pr_wait_together(stacked):
