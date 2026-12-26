@@ -1,0 +1,11 @@
+[data-theme="kochet"] {
+  --font: "Onest Variable", sans-serif; --size-text: 16px; --size-small: 14px; --size-title: 20px; --round: 14px; --round-small: 10px;
+}
+[data-theme="kochet"][data-light="night"] {
+  --page: #0b1220; --surface: #172138; --hover: #1e2a45; --line: #2a3654; --text: #eef3ff; --text-soft: #b3c0dc;
+  --main: #e4ecfc; --on-main: #0f1a30; --need: #f0a93b; --need-sign: #f0a93b; --on-need: #22180a; --run: #86b6ff; --ok: #74cba0; --bad: #ff9a8f;
+}
+[data-theme="kochet"][data-light="day"] {
+  --page: #f2f5fa; --surface: #ffffff; --hover: #edf2fa; --line: #dfe5ef; --text: #131c2e; --text-soft: #465474;
+  --main: #0f1a30; --on-main: #f6f9ff; --need: #f0a93b; --need-sign: #9a5b00; --on-need: #22180a; --run: #2563c4; --ok: #1c7a4c; --bad: #b3261e;
+}

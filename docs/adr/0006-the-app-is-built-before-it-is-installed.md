@@ -10,7 +10,8 @@ serves the API only, and the page stands on a site of its own. Many tasks change
 ## Decision
 
 The app is written in React and TypeScript. Its parts stand on React Aria Components, which bring the behaviour (keyboard, screen
-reader, touch, lists that are reordered) and no look. The look is a set of named values: colours, text sizes, spacing. A part uses the
+reader, focus, menus, sheets) and no look. Dragging in a list is our own: theirs rests on the browser's, which does not start with a
+finger everywhere. The look is a set of named values: colours, text sizes, spacing. A part uses the
 names only, and a theme gives the values.
 
 The repository holds the source. The branch `release` holds the source and the built files, and it is the branch an engine is installed

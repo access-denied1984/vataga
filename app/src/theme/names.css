@@ -1,0 +1,10 @@
+/* The names a part may use. A theme gives the values; no part names a colour, a size or a font by itself. */
+html {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --touch: 44px;
+}
+.app {
+  background: var(--page); color: var(--text); font: 400 var(--size-text)/1.45 var(--font);
+  font-variant-numeric: tabular-nums; min-height: 100vh; box-sizing: border-box; padding: var(--space-4);
+}
+.app *, .app *::before { box-sizing: border-box; }

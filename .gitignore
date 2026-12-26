@@ -6,3 +6,5 @@ stories/node_modules
 stories/storybook-static
 stories/public
 uv.lock
+app/node_modules
+app/storybook-static
