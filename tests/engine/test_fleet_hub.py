@@ -302,7 +302,7 @@ def test_journal_entries_without_lease_picks_latest_and_settles_ties(machine):
 
 def test_roles_models_sees_the_size_of_the_next_step(machine):
     sized = '[model_rules.big]\nwhen = "size != \'s\'"\naction = "remove"\nmodels = ["box:q"]\n'
-    machine.set('machines = ["alpha", "beta"]\n' + HUB + RULES + sized)
+    machine.set('machines = ["alpha", "beta"]\n' + HUB + RULES + sized + '[repository_defaults.task_filing]\nparser = "steps"\n')
     FakeRunner(machine, caps=managed_caps()).poll()
     found = known(machine)
     body = "A card.\n\n## Steps\n1. One\n   Green: t.py::test_1\n   Size: s\n2. Two\n   Green: t.py::test_2\n"
@@ -323,7 +323,7 @@ roles = ["worker"]
 def sized(machine, steps, passed=(), caps=None, labels=("size/l",)):
     """A hub placing a planned task on beta: `steps` are the sizes of the plan's steps ("" for none), `passed` the steps its journal records."""
     from vataga.plan.domain import plan_of
-    machine.set('machines = ["alpha", "beta"]\n' + HUB + BY_SIZE)
+    machine.set('machines = ["alpha", "beta"]\n' + HUB + BY_SIZE + '[repository_defaults.task_filing]\nparser = "steps"\n')
     FakeRunner(machine, caps=managed_caps() if caps is None else caps).poll()
     found = known(machine)
     body = "A card.\n\n## Steps\n" + "".join(f"{number}. Step\n   Green: t.py::test_{number}\n" + (f"   Size: {size}\n" if size else "")

@@ -86,7 +86,7 @@ PLAN = "A card.\n\n## Steps\n1. One\n   Green: t.py::test_1\n   Size: l\n2. Two\
 
 
 def sized_ctx(home, tmp_path, body, labels=("size/m",), done=(), via=None):
-    home.machine_layer(SIZED)
+    home.machine_layer(SIZED + '[repository_defaults.task_filing]\nparser = "steps"\n')
     loaded = home.load()
     ctx = ctx_of(loaded, Engine(tmp_path, loaded), Task(7, "t", "open", None, body=body, labels=labels))
     plan = plan_of(body)[0]

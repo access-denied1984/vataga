@@ -23,7 +23,7 @@ def serve(folder, verdicts=None, titles=None, loaded=None, world=None, name=None
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "machine.toml").write_text("")
     machine = (f'[machine]\nname = "{name}"\n' if name else "") + ("[hub]\nport = 5\n" if hub else "")
-    (folder / "engine.toml").write_text(f'{machine}[skills]\nadapter = "none"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n{extra}')
+    (folder / "engine.toml").write_text(f'{machine}[skills]\nadapter = "none"\n[repository_defaults.task_filing]\nparser = "steps"\n[repositories.{REPOSITORY}]\nengine = "new"\ntracker = "github:a/b"\n{extra}')
     if loaded is None and (name or extra):
         loaded = settings.load(None, machine_file=folder / "machine.toml", shipped=shipped.DIR)
     world, engine = build(folder, verdicts, **({"loaded": loaded} if loaded is not None else {}), titles=titles, world=world)
