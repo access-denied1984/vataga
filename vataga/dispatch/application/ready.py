@@ -2,14 +2,27 @@
 
 `store` is the core's store (`vataga/dispatch/adapters/store.py`); each use case here is one transaction of it.
 """
-from typing import Callable, Iterable
+from typing import Callable, ContextManager, Iterable, Protocol
 
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
-from vataga.dispatch.domain.ready import (EVENT_KINDS, Read, after, base_moved, blockers_moved, pause_notices, records_over, tell_again, unlisted_to_read,
-                                          with_repairs, yields_to_a_read)
+from vataga.dispatch.domain.ready import (EVENT_KINDS, Read, after, base_moved, blockers_moved, leaves_queue, pause_notices, records_over, tell_again,
+                                          unlisted_to_read, with_repairs, yields_to_a_read)
 
 __all__ = ["Read", "base_moved", "blockers_moved", "found", "hang", "leave_queue", "pause_notices", "record_event", "records_over", "release", "report_done", "run_ended",
            "settle", "sweep", "tell_again", "unlisted_to_read", "with_repairs", "yields_to_a_read"]
+
+
+class QueueTx(Protocol):
+    def live_refs(self, repository: str) -> list[str]: ...
+    def ref(self, reference: str) -> tuple | None: ...
+    def lease(self, reference: str) -> Lease | None: ...
+    def left(self, reference: str) -> bool: ...
+    def set_left(self, reference: str, left: bool) -> None: ...
+    def drop_ready(self, reference: str) -> bool: ...
+
+
+class QueueStore(Protocol):
+    def transaction(self) -> ContextManager[QueueTx]: ...
 
 
 def record_event(store, kind: str, repository: str, reference: str | None, body: dict, now: float) -> None:
@@ -48,14 +61,16 @@ def found(store, repository: str, items: Iterable[tuple[str, str, bool]], now: f
     return readied
 
 
-def leave_queue(store, repository: str, listed: set[str], queued: Callable[[str], bool], begun: Callable[[str], bool]) -> list[str]:
-    """A pass of `repository` listed `listed`. A task of a workflow that starts from the queue (`queued(workflow)`) that it lists no more, and that
-    was not begun (`begun(reference)`, or a lease), left the queue: it is not ready until a pass finds it again (`found`). Returns those that left now."""
+def leave_queue(store: QueueStore, repository: str, listed: set[str], starts_from: Callable[[str], str],
+                begun: Callable[[str], bool]) -> list[str]:
+    """A pass of `repository` listed `listed`. A task that left the queue before it was begun (`domain.ready.leaves_queue`; `starts_from(workflow)`
+    is its workflow's source; a leased task, or one for which `begun(reference)` holds, was begun) is not ready until a pass finds it again
+    (`found`). Returns those that left now."""
     left = []
     with store.transaction() as tx:
         for reference in tx.live_refs(repository):
-            if (reference in listed or tx.left(reference) or not queued(tx.ref(reference)[0])
-                    or tx.lease(reference) is not None or begun(reference)):
+            if tx.left(reference) or not leaves_queue(reference in listed, starts_from(tx.ref(reference)[0]),
+                                                      tx.lease(reference) is not None or begun(reference)):
                 continue
             tx.set_left(reference, True)
             tx.drop_ready(reference)

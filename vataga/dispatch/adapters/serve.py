@@ -632,9 +632,9 @@ class Core:
         """The tasks a pass of `repository` no longer lists, removed on the page or in the tracker before they were begun, are not begun."""
         if (engine := self.engine(repository)) is None:
             return
-        queued = lambda workflow: engine.loaded.workflow_value(repository, workflow, "starts_from") in ("tracker queue", "epics")
+        starts_from = lambda workflow: engine.loaded.workflow_value(repository, workflow, "starts_from")
         begun = lambda reference: reference in self.flights or self.begun(reference)
-        for reference in events.leave_queue(self.store, repository, listed, queued, begun):
+        for reference in events.leave_queue(self.store, repository, listed, starts_from, begun):
             self.asked_facts.pop(reference, None)      # no slot is kept for it
             self.log(f"core: {reference}: left the queue")
 

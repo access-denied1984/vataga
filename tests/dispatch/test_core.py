@@ -1,5 +1,6 @@
 """The core's own rules over the fake world of `tests/product/update_world.py`: a step that raises, a slot, the order."""
 import time
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from vataga.dispatch.adapters.listened import Listened
 from vataga.dispatch.application import problems as cases
 from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
 from vataga.dispatch.domain import problems as rules
+from vataga.dispatch.domain.ready import leaves_queue
 from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
@@ -475,44 +477,38 @@ def test_a_list_method_the_tracker_names_is_listened_to():
     assert listened.board() == [] and listened.answered
 
 
-@pytest.mark.integration("git")       # the real core over the world's code checkout
-def test_a_task_that_left_the_queue_before_it_was_begun_is_not_begun(world):
-    def step(engine, ref):
-        Journal(engine.repository, ref.name(), engine.state).append({"step": "setup", "result": "ok", "source": "engine"})
-        return Outcome(Wait("idle"), None, "", retry=False)
-    found = world(fake=step, queue={"parallel": 1})
-    found.world.states[2], found.world.labels[2], found.world.blockers[2] = "open", "queue", []
-    tracker = found.engines["alpha"].tracker
-    tracker.queue_candidates = lambda: [tracker.task(n) for n in (1, 2) if found.world.labels[n] == "queue"]
+def test_a_task_that_left_the_queue_before_it_was_begun_is_not_begun(tmp_path):
+    core = core_of(tmp_path)      # never started: its passes are given to it, and its store is all that is read
+    a, b = "alpha#1", "alpha#2"
 
-    def one_pass():
-        found.advance(found.poll_interval + 1)
-        found.tick()
-        for future in list(found.core.passing.values()):
-            future.result(timeout=10)
-        found.tick()
+    def passed(*listed):
+        """A pass that lists `listed` is harvested; it also read a fact that `b` waited for."""
+        done = Future()
+        done.set_result(([(refs.parse(core.engine("alpha").loaded, one), "v") for one in listed], {}, [(b, "changed")]))
+        core.passing["alpha"], core.next_pass["alpha"] = done, core.now[0] + INTERVAL
+        core.run_passes(core.now[0])
 
     def ready():
-        return [row.reference for row in found.core.store.ready()]
+        return sorted(row.reference for row in core.store.ready())
 
-    found.block("alpha", 1)
-    one_pass()
-    assert list(found.core.flights) == ["alpha#1"] and ready() == ["alpha#2"]
-    found.world.labels[2] = "backlog"
-    one_pass()
-    record_event(found.core.store, "changed", "alpha", "alpha#2", {}, found.clock())     # the delivery that tells of the removal
-    assert ready() == []
-    found.release("alpha", 1)
-    settle_turns(found, 2)
-    assert "alpha#2" not in found.core_steps("alpha")
+    passed(a, b)
+    assert ready() == [a, b]
+    Journal("alpha", 1, core.state).append({"step": "setup", "result": "ok", "source": "engine"})      # `a` is begun
+    passed()
+    assert ready() == [a], "a task already begun goes on"
+    record_event(core.store, "hook", "alpha", b, {}, core.now[0])
+    record_event(core.store, "settings", "alpha", None, {}, core.now[0])
+    assert ready() == [a], "no event makes a task that left ready"
+    passed(b)
+    assert ready() == [a, b], "back with the same version: ready as any other"
 
-    found.world.labels[1] = "backlog"      # a task already begun goes on
-    one_pass()
-    record_event(found.core.store, "hook", "alpha", "alpha#1", {}, found.clock())
-    steps = found.core_steps("alpha").count("alpha#1")
-    settle_turns(found, 1)
-    assert found.core_steps("alpha").count("alpha#1") > steps
 
-    found.world.labels[2] = "queue"      # back with the same list row: begun as any other
-    settle_turns(found, 2)
-    assert "alpha#2" in found.core_steps("alpha")
+@pytest.mark.parametrize("listed, starts_from, begun, left", [
+    (False, "tracker queue", False, True),
+    (False, "epics", False, True),
+    (True, "tracker queue", False, False),
+    (False, "tracker queue", True, False),
+    (False, "our PRs", False, False),
+], ids=["removed", "removed with its epic", "still listed", "begun", "not from the queue"])
+def test_which_tasks_leave_the_queue(listed, starts_from, begun, left):
+    assert leaves_queue(listed, starts_from, begun) is left

@@ -131,3 +131,12 @@ def tell_again(told: dict, repository: str, reserve) -> bool:
     """Whether the repository's notice is to be asked anew: at the first look at it, and when the reset it tells (`told`; None: no notice)
     is no longer that of `reserve`."""
     return repository not in told or told[repository] != (None if reserve is None else reserve.reset)
+
+
+FROM_THE_QUEUE = ("tracker queue", "epics")      # the `starts_from` whose references are those of the queue
+
+
+def leaves_queue(listed: bool, starts_from: str, begun: bool) -> bool:
+    """Whether a known task left the queue before it was begun: a pass no longer lists it, its workflow takes from the queue, and it was not
+    begun."""
+    return not listed and starts_from in FROM_THE_QUEUE and not begun
