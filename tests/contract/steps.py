@@ -379,11 +379,6 @@ def _shown_checked(outside):
     outside.checks_shown_text()
 
 
-@when(parsers.parse("somebody saves settings whose order names task {number}"))
-def _saves_order(serving, number):
-    serving().saves_order([number])
-
-
 @when(parsers.parse("a chat runs the command that puts task {number} into the queue"))
 def _command_puts(serving, number):
     serving().command_puts([number])

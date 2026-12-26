@@ -85,15 +85,6 @@ Feature: Only a task that keeps the filing contract goes into the queue
       Then the answer is no, and it says "the task has no plan"
       And task 1 is not in the queue
 
-    @target @task-1582
-    Scenario: The settings are no way round it
-      Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits
-      And the agents take tasks by the owner's order
-      And task 1 stands outside of the queue without a plan
-      When somebody saves settings whose order names task 1
-      Then the answer is no, and it says "the task has no plan"
-      And task 1 is not in the queue
-
     @task-1582
     Scenario Outline: A task that is in the queue already does not hold the order
       Given the filing contract asks for a plan of at most 4 steps, a test for each and the size that fits

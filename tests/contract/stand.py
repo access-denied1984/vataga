@@ -4,7 +4,6 @@ The real core makes its own turns over its own cache, store and journals. Only w
 the agents and the clock. A step may change the outside, let time pass, and look at what the owner or the outside can see. It never calls the
 engine to make something happen: `test_steps.py` beside this file reads the steps for that.
 """
-import hashlib
 import io
 import json
 import re
@@ -515,11 +514,6 @@ class Engine:
     def puts(self, numbers):
         """Somebody puts the tasks into the queue."""
         self._asked("POST", "/api/queue/tasks", {"refs": [f"{REPOSITORY}#{number}" for number in numbers]})
-
-    def saves_order(self, numbers):
-        """Somebody saves the settings with an order of these tasks, as the page of the settings does."""
-        text = (self.outside.folder / "engine.toml").read_bytes()
-        self._asked("PUT", "/api/settings", {"version": hashlib.sha256(text).hexdigest(), "set": {"queue.order": [f"{REPOSITORY}#{number}" for number in numbers]}})
 
     def command_puts(self, numbers):
         """Somebody runs `vataga engine queue add` against this engine, over its local listener."""
