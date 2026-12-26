@@ -5,7 +5,7 @@
 from typing import Callable, ContextManager, Iterable, Protocol
 
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
-from vataga.dispatch.domain.ready import (EVENT_KINDS, Read, after, base_moved, blockers_moved, leaves_queue, left_before_start, pause_notices, records_over,
+from vataga.dispatch.domain.ready import (EVENT_KINDS, Read, after, base_moved, blockers_moved, leaves_queue, pause_notices, reads_queue_before_start, records_over,
                                           tell_again, unlisted_to_read, with_repairs, yields_to_a_read)
 
 __all__ = ["Read", "base_moved", "blockers_moved", "found", "hang", "leave_queue", "left_before_start", "pause_notices", "record_event", "records_over", "release", "report_done", "run_ended",
@@ -25,6 +25,16 @@ class QueueTx(Protocol):
 
 class QueueStore(Protocol):
     def transaction(self) -> ContextManager[QueueTx]: ...
+
+
+class ListedNow(Protocol):
+    def __call__(self) -> bool:
+        """Whether the queue, read now, still lists the task."""
+
+
+def left_before_start(starts_from: str, listed: ListedNow) -> bool:
+    """Whether a task about to be begun left the queue. The queue is read (`listed`) only when the domain says it has to be."""
+    return reads_queue_before_start(starts_from) and leaves_queue(listed(), starts_from, False)
 
 
 def record_event(store, kind: str, repository: str, reference: str | None, body: dict, now: float) -> None:

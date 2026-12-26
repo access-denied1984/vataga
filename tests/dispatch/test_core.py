@@ -14,10 +14,10 @@ from tests.product.update_world import UpdateWorld
 from vataga.dispatch.adapters.listened import Listened
 from vataga.dispatch.adapters.store import NO_GENERATION
 from vataga.dispatch.application import problems as cases
-from vataga.dispatch.application.ready import Read, found, record_event, yields_to_a_read
+from vataga.dispatch.application.ready import Read, found, left_before_start, record_event, yields_to_a_read
 from vataga.dispatch.domain import problems as rules
 from vataga.dispatch.domain.lease import Executor, Lease
-from vataga.dispatch.domain.ready import left_before_start, leaves_queue
+from vataga.dispatch.domain.ready import leaves_queue, reads_queue_before_start
 from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
@@ -516,6 +516,15 @@ def test_a_task_that_left_the_queue_before_it_was_begun_is_not_begun(tmp_path):
 ], ids=["removed", "removed with its epic", "still listed", "begun", "not from the queue"])
 def test_which_tasks_leave_the_queue(listed, starts_from, begun, left):
     assert leaves_queue(listed, starts_from, begun) is left
+
+
+@pytest.mark.parametrize("starts_from, read", [
+    ("tracker queue", True),
+    ("epics", True),
+    ("our PRs", False),
+], ids=["tracker queue", "epics", "not from the queue"])
+def test_which_sources_need_the_queue_read_before_a_start(starts_from, read):
+    assert reads_queue_before_start(starts_from) is read
 
 
 @pytest.mark.parametrize("starts_from, listed, left, asked", [
