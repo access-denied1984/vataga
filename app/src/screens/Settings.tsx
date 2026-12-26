@@ -5,22 +5,26 @@ import { Icon } from "../parts/Icon";
 import { Lead } from "../parts/Lead";
 import { Line } from "../parts/Line";
 import { Group } from "../parts/TaskRow";
+import { type Sending, useSend } from "../parts/useSend";
 import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
 import type { Around } from "./Agents";
 import { Frame, type Section as Tab } from "./Frame";
 
 type Place = { tab?: Tab; title: string; text?: string; back?: { label: string; href: string }; around: Around };
-type Props = Place & { sections: Section[]; values: Record<string, Value>; onChange: (id: string, value: Value) => void; onAct: (id: string) => void | Promise<Outcome>; children?: ReactNode };
+type Props = Place & { sections: Section[]; values: Record<string, Value>; onChange: (id: string, value: Value) => Sending; onAct: (id: string) => void | Promise<Outcome>; children?: ReactNode };
 
 /** A screen of settings: of a project, of the app or of the engine. Its rows are data. */
 export function Settings({ tab, title, text, back, around, children, ...form }: Props) {
   const words = useWords().form;
   const [changed, setChanged] = useState<{ id: string; was: Value; turn: number } | null>(null);
-  const change = (id: string, value: Value) => { setChanged({ id, was: changed?.id === id ? changed.was : form.values[id], turn: (changed?.turn ?? 0) + 1 }); form.onChange(id, value); };
+  const { failed, send } = useSend();
+  // "Saved" is said only of what the engine has taken
+  const change = (id: string, value: Value) => { const was = changed?.id === id ? changed.was : form.values[id]; const turn = (changed?.turn ?? 0) + 1; setChanged(null); send(form.onChange(id, value), () => setChanged({ id, was, turn })); };
   return (
     <Frame section={tab} low title={title} text={text} back={back} {...around}>
       <Form {...form} onChange={change} words={words} />{children}
+      {failed && <p className="service" role="alert" data-bad>{failed}</p>}
       {changed && <Undo key={changed.turn} text={words.saved} action={words.putBack} onUndo={() => { form.onChange(changed.id, changed.was); setChanged(null); }} onGone={() => setChanged(null)} />}
     </Frame>
   );

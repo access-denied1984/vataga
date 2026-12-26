@@ -6,7 +6,6 @@ import { Queue, QueueFoot } from "../parts/Queue";
 import { Choice, Sheet } from "../parts/Sheet";
 import type { TaskStatus } from "../parts/Status";
 import { Group, TaskRow } from "../parts/TaskRow";
-import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
 import type { Words } from "../words/en";
 import { Frame } from "./Frame";
@@ -38,7 +37,6 @@ function heading(data: HomeData, words: Words["head"]): [string, string] {
 export function Home({ data, ...on }: { data: HomeData } & HomeActions) {
   const words = useWords();
   const [asksPause, askPause] = useState(false);
-  const [removed, setRemoved] = useState<{ id: string; at: number } | null>(null);
   const [title, text] = heading(data, words.head);
   const tasks = (lines: Line[], status: TaskStatus) => lines.map((line) => ({ ...line, status, statusLabel: words.status[status] }));
   const more = (lines: Line[]) => (lines.length > SHOWN ? words.groups.more(lines.length - SHOWN) : undefined);
@@ -47,7 +45,6 @@ export function Home({ data, ...on }: { data: HomeData } & HomeActions) {
   );
   const pause = () => (data.paused ? on.onPause() : data.run.length ? askPause(true) : on.onPause("hard"));
   const choose = (kind: Pause) => { askPause(false); on.onPause(kind); };
-  const remove = (id: string) => { setRemoved({ id, at: data.queue.findIndex((line) => line.id === id) }); on.onRemove(id); };
   const project = data.projects.find((one) => one.id === data.project)?.name ?? words.head.allProjects;
   const hard = data.paused === "hard";
   const run = hard ? data.run.map((line) => ({ ...line, note: words.groups.interruptedNote })) : data.run;
@@ -79,11 +76,10 @@ export function Home({ data, ...on }: { data: HomeData } & HomeActions) {
         title={words.groups.queue} count={data.queue.length} href="#/all/queue" more={more(data.queue)}
         foot={!data.offlineSince && <>{data.lost > 0 && <Link href="#/all/lost" className="more"><span>{words.queue.lost(data.lost)}<span className="small">{words.queue.lostText}</span></span><Icon name="right" /></Link>}<QueueFoot words={words.queue} agents={data.agents} onAdd={on.onAdd} onAgents={on.onAgents} /></>}
       >
-        {data.offlineSince ? tasks(data.queue.slice(0, SHOWN), "queue").map((task) => <TaskRow key={task.id} task={task} />) : data.queue.length ? <Queue tasks={tasks(data.queue, "queue")} shown={SHOWN} words={words.queue} onOrder={on.onOrder} onRemove={remove} /> : <p className="empty">{words.groups.queueEmpty}</p>}
+        {data.offlineSince ? tasks(data.queue.slice(0, SHOWN), "queue").map((task) => <TaskRow key={task.id} task={task} />) : <Queue tasks={tasks(data.queue, "queue")} shown={SHOWN} words={words.queue} empty={words.groups.queueEmpty} onOrder={on.onOrder} onRemove={on.onRemove} onReturn={on.onReturn} />}
       </Group>
       {group("done", "done")}
       <Link href="#/all" className="group more-tasks"><span>{words.all.title}<span className="small">{words.all.text}</span></span><Icon name="right" /></Link>
-      {removed && <Undo key={removed.id} text={words.queue.removed} action={words.queue.putBack} onUndo={() => { on.onReturn(removed.id, removed.at); setRemoved(null); }} onGone={() => setRemoved(null)} />}
       <Sheet title={words.pause.title} text={words.pause.text(data.run.length)} isOpen={asksPause} onClose={() => askPause(false)}>
         <Choice label={words.pause.soft} detail={words.pause.softText} onPress={() => choose("soft")} />
         <Choice label={words.pause.hard} detail={words.pause.hardText} onPress={() => choose("hard")} />

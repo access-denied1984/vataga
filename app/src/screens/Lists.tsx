@@ -16,7 +16,7 @@ export function AllTasks({ lists, status, around, onStatus, children }: Props) {
   const [query, ask] = useState("");
   const wanted = query.trim().toLowerCase().replace("#", "");
   const hits = (tasks: Task[]) => tasks.filter((one) => `${one.number} ${one.title}`.toLowerCase().includes(wanted));
-  const now = lists.find((one) => one.id === status)!;
+  const now = lists.find((one) => one.id === status) ?? lists[0];   // an address of a list that is no more opens the first, which is all tasks
   const found = hits(now.tasks), before = (now.before ?? []).map((day) => ({ ...day, tasks: hits(day.tasks) })).filter((day) => day.tasks.length);
   const mine = new Set([now.tasks, ...(now.before ?? []).map((day) => day.tasks)].flat().map((one) => one.id));
   const others = wanted ? [...new Map(lists.flatMap((one) => hits([one.tasks, ...(one.before ?? []).map((day) => day.tasks)].flat())).filter((one) => !mine.has(one.id)).map((one) => [one.id, one])).values()] : [];
@@ -25,10 +25,10 @@ export function AllTasks({ lists, status, around, onStatus, children }: Props) {
     <Frame section="tasks" low reads={!children} title={now.label} back={{ label: words.nav.tasks, href: "#/" }} {...around}>
       <SearchField className="search" aria-label={words.lists.find} value={query} onChange={ask}><Icon name="find" /><Input placeholder={words.lists.placeholder} /><Button aria-label={words.find.clear}>×</Button></SearchField>
       <p className="unseen" role="status">{wanted && words.lists.found(found.length + others.length + before.reduce((sum, day) => sum + day.tasks.length, 0))}</p>
-      <nav className="chips" aria-label={words.lists.other}>{lists.map((one) => <Button key={one.id} aria-pressed={one.id === status} onPress={() => onStatus(one.id)}>{one.label} <span className="count">{size(one)}</span></Button>)}</nav>
+      <nav className="chips" aria-label={words.lists.other}>{lists.map((one) => <Button key={one.id} aria-pressed={one.id === now.id} onPress={() => onStatus(one.id)}>{one.label} <span className="count">{size(one)}</span></Button>)}</nav>
       <section className="group">
         <div className="status-line"><span>{now.label} <span className="count">{size(now)}</span></span>
-          <MenuTrigger><Button className="text-button">{words.lists.other}<Icon name="down" /></Button><Popover className="menu" placement="bottom end"><Menu aria-label={words.lists.other} selectionMode="single" selectedKeys={[status]} onAction={(key) => onStatus(String(key))}>{lists.map((one) => <MenuItem key={one.id} id={one.id} textValue={one.label} className="menu-item">{one.label}, {size(one)}</MenuItem>)}</Menu></Popover></MenuTrigger>
+          <MenuTrigger><Button className="text-button">{words.lists.other}<Icon name="down" /></Button><Popover className="menu" placement="bottom end"><Menu aria-label={words.lists.other} selectionMode="single" selectedKeys={[now.id]} onAction={(key) => onStatus(String(key))}>{lists.map((one) => <MenuItem key={one.id} id={one.id} textValue={one.label} className="menu-item">{one.label}, {size(one)}</MenuItem>)}</Menu></Popover></MenuTrigger>
         </div>
         {!wanted && children ? children : found.length ? <div className="rows">{found.map((one) => <TaskRow key={one.id} task={one} />)}</div> : (nothing || !wanted) && <p className="empty">{wanted ? words.connect.notFound : words.lists.none}</p>}
       </section>

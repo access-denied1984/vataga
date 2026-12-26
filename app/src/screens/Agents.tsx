@@ -12,6 +12,7 @@ import { Sortable } from "../parts/Sortable";
 import { Stepper } from "../parts/Stepper";
 import { Switch } from "../parts/Switch";
 import { Group } from "../parts/TaskRow";
+import { type Sending, useSend } from "../parts/useSend";
 import { Undo } from "../parts/Undo";
 import { useWords } from "../words";
 import { Frame } from "./Frame";
@@ -38,11 +39,12 @@ export function Agents({ data, around, onParallel }: { data: AgentsData; around:
 
 export type Said = { id: string; by?: string; text: string; state?: string; /** what can be made of the owner's words */ turn?: { label: string } | { done: string } };
 export type AgentData = { name: string; task: string; taskHref: string; waits?: string; now?: string; result?: { title: string; text: string }; talk: Said[]; steps: { id: string; title: string; detail?: string }[]; role: string; roleHref: string };
-export function Agent({ data, around, onSay, onTurn, onStop }: { data: AgentData; around: Around; onSay: (text: string) => void; onTurn: (id: string) => void; onStop: () => void }) {
+export function Agent({ data, around, onSay, onTurn, onStop }: { data: AgentData; around: Around; onSay: (text: string) => Sending; onTurn: (id: string) => void; onStop: () => void }) {
   const all = useWords();
   const words = all.agent;
   const [text, write] = useState("");
   const [stops, setStops] = useState(false);
+  const { busy, failed, send } = useSend();
   const field = useRef<HTMLTextAreaElement>(null);
   const turned = useRef<HTMLElement | null>(null);
   useEffect(() => { turned.current?.querySelector<HTMLElement>("[data-done]")?.focus(); turned.current = null; }, [data.talk]);
@@ -58,7 +60,7 @@ export function Agent({ data, around, onSay, onTurn, onStop }: { data: AgentData
         ))}</ul>}
         <div className="compose">
           <TextField className="field" aria-label={words.label} value={text} onChange={write}><TextArea ref={field} rows={2} placeholder={words.placeholder} /></TextField>
-          <div className="compose-foot"><span className="small">{words.hint}</span><Button kind="quiet" isDisabled={!text.trim()} onPress={() => { onSay(text.trim()); write(""); field.current?.focus(); }}>{words.send}</Button></div>
+          {failed && <p className="wrong" role="alert">{failed}</p>}<div className="compose-foot"><span className="small">{words.hint}</span><Button kind="quiet" isDisabled={!text.trim() || busy} onPress={() => { send(onSay(text.trim()), () => write("")); field.current?.focus(); }}>{words.send}</Button></div>
         </div>
       </Group>
       <Group title={data.now ? words.steps : words.did}>

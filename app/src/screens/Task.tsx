@@ -7,6 +7,7 @@ import { Merge, type MergeData } from "../parts/Merge";
 import { type Draft, Question, type QuestionData } from "../parts/Question";
 import { type Remark, Remarks } from "../parts/Remarks";
 import { Choice, Sheet } from "../parts/Sheet";
+import type { Sending } from "../parts/useSend";
 import { type Step, Steps } from "../parts/Steps";
 import { Group, type Task as Row, TaskRow } from "../parts/TaskRow";
 import { useWords } from "../words";
@@ -20,14 +21,14 @@ export type TaskData = {
 };
 export type TaskActions = {
   draft: Draft; onDraft: (draft: Draft) => void; onAnswer: (answer: { option?: string; text?: string }) => void; onMerge: () => void; onReturn: (remark: string) => void;
-  /** an act of `now`; `restart` is asked about here and comes as `onRestart` */ onAct: (id: string) => void; onRestart: (keepBranch: boolean) => void; onRemark: (text: string) => void; onOffer: (id: string, yes: boolean) => void; onStop: () => void; onNewSteps?: () => void; onPause: () => void; onAdd: () => void;
+  /** an act of `now`; `restart` is asked about here and comes as `onRestart` */ onAct: (id: string) => void; onRestart: (keepBranch: boolean) => void; onRemark: (text: string) => Sending; onOffer: (id: string, yes: boolean) => void; onStop: () => void; onNewSteps?: () => void; onPause: () => void; onAdd: () => void;
 };
 type Props = { data: TaskData; waiting: number; notices: number; offlineSince?: string } & TaskActions;
 
 export function Task({ data, waiting, notices, offlineSince, ...on }: Props) {
   const words = useWords();
   const { now } = data;
-  const [asks, ask] = useState<"stop" | "restart" | null>(null);
+  const [asks, ask] = useState<"stop" | "restart" | "steps" | null>(null);
   const place = useRef<HTMLDivElement>(null);
   const acted = useRef(false);
   const title = now.kind === "ask" ? now.question.title : now.kind === "merge" ? words.merge.title(now.merge.branch) : now.title;
@@ -62,11 +63,14 @@ export function Task({ data, waiting, notices, offlineSince, ...on }: Props) {
         {data.journal && <Line label={words.task.journal} detail={words.task.journalText} href={data.journal} />}
         {data.changes && <Line label={words.merge.changes} detail={data.changes.text} href={data.changes.href} outside />}
         {data.tracker && <Line label={words.task.open(data.tracker.name)} href={data.tracker.href} outside />}
-        {data.oldSteps && <Line label={words.task.newSteps} detail={words.task.newStepsText} onPress={on.onNewSteps} />}
+        {data.oldSteps && <Line label={words.task.newSteps} detail={words.task.newStepsText} onPress={() => ask("steps")} />}
         {data.canStop && <Line label={words.task.stop} detail={words.task.stopText} danger onPress={() => ask("stop")} />}
       </Group>}
       <Sheet title={words.task.stopSure} text={words.task.stopText} isOpen={asks === "stop"} onClose={() => ask(null)}>
         <div className="acts sheet-acts"><Button kind="danger" onPress={() => close(on.onStop)}>{words.task.stopYes}</Button><Button kind="quiet" onPress={() => ask(null)}>{words.task.keep}</Button></div>
+      </Sheet>
+      <Sheet title={words.task.newStepsSure} text={words.task.newStepsWhat} isOpen={asks === "steps"} onClose={() => ask(null)}>
+        <div className="acts sheet-acts"><Button onPress={() => close(() => on.onNewSteps?.())}>{words.task.newStepsYes}</Button><Button kind="quiet" onPress={() => ask(null)}>{words.form.keep}</Button></div>
       </Sheet>
       <Sheet title={words.task.restart} text={words.task.restartText} isOpen={asks === "restart"} onClose={() => ask(null)}>
         <Choice label={words.task.old} detail={words.task.oldText} onPress={() => close(() => on.onRestart(true))} />

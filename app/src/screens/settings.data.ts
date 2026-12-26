@@ -5,13 +5,13 @@ import type { Language } from "../words";
 import type { Bar, Period, ReportData } from "./Report";
 import type { Found, Notice } from "./Settings";
 
-export type Page = "project" | "work" | "code" | "tracker" | "languages" | "settings" | "look" | "notices" | "machines" | "access" | "engine" | "machine" | "writes" | "rare";
+export type Page = "project" | "work" | "code" | "tracker" | "languages" | "settings" | "look" | "notices" | "machines" | "access" | "engine" | "machine" | "writes" | "rare" | "machineRare";
 const pick = (language: Language) => (en: string, ru: string) => (language === "ru" ? ru : en);
 
 export const valuesOf = (language: Language): Record<string, Value> => ({
   mode: "always", hours: "09:00 – 21:00", parallel: 3, merge: "me", push: "me", corrections: "self", review: "me", reply: "me", file: "self", questions: "helper", always: ["money", "keys"],
   queue: true, others: true, remarks: true, left: false, mentions: true, findings: "look",
-  base: "main", how: "merge", epic: "one", fresh: true, where: "both", command: "npm test", live: true, statuses: "ready, working, done", hook: true, mirror: false, tasks: language, prs: "en", owner: language,
+  base: "main", how: "merge", epic: "one", fresh: true, where: "both", command: "npm test", live: true, statuses: "ready, working, done", hook: true, assign: true, mirror: false, tasks: language, prs: "en", owner: language,
   theme: "kochet", light: "clock", size: "usual", dense: "airy", font: "onest", language, firstPhone: "tasks", firstComputer: "tasks",
   telegram: true, what: ["questions", "merges", "tries", "stands"], quiet: "23:00 – 08:00", digest: "09:00", internet: false, who: "me", update: true, "takes.vataga": true, "takes.site": false, poll: 60, wait: 10, disk: "512", naming: "feat/sp-{id}/{slug}", history: 7,
 });
@@ -39,7 +39,8 @@ export function pageOf(page: Page, values: Record<string, Value>, seen: Seen & {
     access: () => ({ ...inSettings, title: say("Access", "Доступ"), sections: fields.access(!!values.internet) }),
     engine: () => ({ ...inSettings, title: say("Engine", "Движок"), text: say("Works", "Работает"), sections: fields.engine(say("25 December", "25 декабря"), say("2, the last at 15:31", "2, последняя в 15:31")) }),
     writes: () => ({ back: { label: say("Engine", "Движок"), href: "#/settings/engine" }, title: say("Writes without an answer", "Незаконченные записи"), sections: fields.writes([{ id: "w1", text: say("A comment on #1527", "Комментарий к #1527"), at: "15:31" }, { id: "w2", text: say("The merge of PR #1539", "Слияние PR #1539"), at: "13:15" }]) }),
-    machine: () => ({ back: { label: say("Machines", "Машины"), href: "#/settings/machines" }, title: say("Laptop", "Ноутбук"), text: say("Two agents work on it", "На ней работают 2 агента"), sections: fields.machine({ version: say("20 December", "20 декабря"), main: false, old: true, projects: [{ id: "vataga", name: "vataga" }, { id: "site", name }] }) }),
+    machine: () => ({ back: { label: say("Machines", "Машины"), href: "#/settings/machines" }, title: say("Laptop", "Ноутбук"), text: say("Two agents work on it", "На ней работают 2 агента"), sections: fields.machine({ id: "laptop", version: say("20 December", "20 декабря"), main: false, old: true, projects: [{ id: "vataga", name: "vataga" }, { id: "site", name }] }) }),
+    machineRare: () => ({ back: { label: say("Laptop", "Ноутбук"), href: "#/settings/machines/laptop" }, title: say("Settings of the laptop", "Настройки машины «Ноутбук»"), text: say("They change this machine only", "Меняют только эту машину"), sections: fields.rare() }),
     rare: () => ({ back: { label: say("Settings", "Настройки"), href: "#/settings" }, title: say("Rare settings", "Редкие настройки"), sections: fields.rare() }),
   };
   return pages[page]();

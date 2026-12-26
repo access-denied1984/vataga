@@ -95,7 +95,7 @@ export const ModelTakenOutAndBack = story((language) => <LiveRole language={lang
   await userEvent.click(page().getByRole("button", { name: "Заменить" }));
   await userEvent.click(await page().findByRole("button", { name: "Готово" }));
   await closed();
-  await userEvent.click(canvas.getByRole("button", { name: "Вернуть" }));
+  await userEvent.click(await canvas.findByRole("button", { name: "Вернуть" }));
   await waitFor(() => expect(rows().map((one: HTMLElement) => one.textContent!.slice(0, 6))).toEqual(["Sonnet", "TerraC"]));
 });
 export const RoleInMyOrder = story((language) => <LiveRole language={language} first="list" />, async (canvas, root) => {
@@ -115,6 +115,13 @@ export const OneSubscription = story((language) => <LiveModel language={language
   await visible(await page().findByText(/Она уйдёт из 6 ролей/));
   await userEvent.click(page().getByRole("button", { name: "Оставить" }));
   expect(did.leave).not.toHaveBeenCalled();
+});
+export const LocalModelHeld = story((language) => { const ru = language === "ru"; return <Model around={around} onSpare={fn()} onPause={fn()} onSignIn={fn()} onWithout={fn()} onDisconnect={fn()} onOffer={fn()} onRelease={did.signIn} onStopRuns={did.stop}
+  data={{ ...sourceOf(language), id: "local", name: ru ? "Ноутбук" : "Laptop", kind: ru ? "Локальная модель" : "Local model", limits: [], spare: undefined, resets: undefined, canSignIn: false, roles: [], offers: ["Qwen4 35B"], held: ru ? "Модель отказала три раза подряд" : "The model refused three times in a row", runs: 2 }} />; }, async (canvas) => {
+  await userEvent.click(canvas.getByRole("button", { name: "Открыть снова" }));
+  expect(did.signIn).toHaveBeenCalledTimes(1);
+  await userEvent.click(canvas.getByRole("button", { name: /Остановить агентов на ней/ }));
+  expect(did.stop).toHaveBeenCalledTimes(1);
 });
 export const LimitsNotRead = story((language) => <LiveModel language={language} bad />, async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Войти заново" })); expect(did.signIn).toHaveBeenCalledTimes(1); });
 export const English: StoryObj = { ...story((language) => <LiveRole language={language} />, undefined, { language: "en" }), play: async ({ canvasElement }) => expect(canvasElement.textContent).not.toMatch(/[а-яё]/i) };

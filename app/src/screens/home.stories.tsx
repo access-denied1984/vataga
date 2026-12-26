@@ -71,7 +71,7 @@ export const QueueBeyondWhatIsShown = story("many", async (canvas, root) => {
   await userEvent.click(await page().findByRole("menuitem", { name: "Убрать из очереди" }));
   await waitFor(() => expect(order()).toEqual(["#1528", "#1288", "#1537"]));
   await waitFor(() => expect(canvas.getByRole("button", { name: /Передвинуть: Отчёт считает/ })).toHaveFocus());
-  await userEvent.click(canvas.getByRole("button", { name: "Вернуть" }));
+  await userEvent.click(await canvas.findByRole("button", { name: "Вернуть" }));
   await waitFor(() => expect(order()).toEqual(["#1528", "#1542", "#1288"]));
 });
 export const StandsStill = story("stopped", async (canvas) => {

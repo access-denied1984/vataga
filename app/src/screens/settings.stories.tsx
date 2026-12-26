@@ -21,9 +21,9 @@ export default { title: "3 Screens/Projects, report, settings", parameters: { sc
 const answers = (language: Language): Record<string, string> => language === "ru"
   ? { test: "Отправлено, проверь Telegram", look: "Это последняя версия", check: "Всё в порядке: доступы, инструменты, место на диске", restart: "Перезапущен, агенты работают", recheck: "Обе записи дошли до GitHub", updateMachine: "Обновится, когда закончит начатое" }
   : { test: "Sent, look into Telegram", look: "This is the newest version", check: "All is well: access, tools, room on the disk", restart: "Restarted, the agents work", recheck: "Both came to GitHub", updateMachine: "It is updated when the work under way ends" };
-const Live = ({ show, language, phone = false, telegram, offlineSince }: { show: Page; language: Language; phone?: boolean; telegram?: boolean; offlineSince?: string }) => {
+const Live = ({ show, language, phone = false, telegram, offlineSince, refuses }: { refuses?: boolean; show: Page; language: Language; phone?: boolean; telegram?: boolean; offlineSince?: string }) => {
   const [values, set] = useState(() => valuesOf(language));
-  return <Settings {...pageOf(show, values, { language, phone, telegram })} values={values} around={{ ...around, offlineSince }} onChange={(id, value) => set((all) => ({ ...all, [id]: value }))} onAct={(id) => { acted(id); const text = answers(language)[id]; return text ? new Promise((done) => setTimeout(() => done({ text }), 60)) : undefined; }} />;
+  return <Settings {...pageOf(show, values, { language, phone, telegram })} values={values} around={{ ...around, offlineSince }} onChange={(id, value) => { if (refuses) return Promise.resolve({ ok: false as const, text: language === "ru" ? "Не сохранено: движок не ответил. Осталось как было, попробуй ещё раз." : "Not saved: the engine did not answer. It is as it was, try once more." }); set((all) => ({ ...all, [id]: value })); }} onAct={(id) => { acted(id); const text = answers(language)[id]; return text ? new Promise((done) => setTimeout(() => done({ text }), 60)) : undefined; }} />;
 };
 const LiveReport = ({ language }: { language: Language }) => { const [period, set] = useState<Period>("week"); return <Report data={reportOf(period, language)} around={around} onPeriod={set} onMove={acted} />; };
 const back = (language: Language) => ({ label: language === "ru" ? "Настройки" : "Settings", href: "#/settings" });
@@ -71,9 +71,18 @@ export const SavedAndPutBack = story((language) => <Live show="project" language
   await userEvent.click(page().getByRole("button", { name: "Готово" }));
   await closed();
   expect(canvas.getByRole("button", { name: /Слить готовый код/ })).toHaveTextContent("Сами");
-  await userEvent.click(canvas.getByRole("button", { name: "Вернуть" }));
+  await userEvent.click(await canvas.findByRole("button", { name: "Вернуть" }));
   expect(canvas.getByRole("button", { name: /Слить готовый код/ })).toHaveTextContent("Спросить меня");
 });
+export const NotSaved = story((language) => <Live show="work" language={language} refuses />, async (canvas) => {
+  const put = canvas.getByRole("switch", { name: /Отложенное/ });
+  await userEvent.click(put);
+  expect(await canvas.findByRole("alert")).toHaveTextContent("Не сохранено");
+  expect(put).not.toBeChecked();
+  expect(canvas.queryByText("Сохранено")).toBeNull();
+});
+export const SettingsOfAMachine = story((language) => <Live show="machineRare" language={language} />, async (canvas) => expect(canvas.getByRole("heading", { level: 1, name: "Настройки машины «Ноутбук»" })).toBeVisible());
+export const MachineOnAPhone = story((language) => <Live show="machine" language={language} phone />, async (canvas) => { expect(canvas.getByRole("switch", { name: "Мой сайт" })).toBeDisabled(); expect(canvas.queryByRole("button", { name: /Удалить машину/ })).toBeNull(); }, { viewport: { value: "phone" } });
 export const NoConnection = story((language) => <Live show="project" language={language} offlineSince="15:54" />, async (canvas) => {
   expect(canvas.getByText(/Нет связи с движком/)).toBeVisible();
   expect(canvas.getByRole("button", { name: /Когда работать/ })).toBeDisabled();

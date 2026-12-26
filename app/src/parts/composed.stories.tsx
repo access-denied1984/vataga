@@ -14,10 +14,10 @@ export const Rows: StoryObj = {
   play: async ({ canvasElement }) => expect(within(canvasElement).getByRole("link", { name: /Show the discount/ })).toHaveAttribute("href", "#/task/12"),
 };
 
-const WORDS = { list: "Queue", move: "Move", first: "Make it the first", higher: "Higher", lower: "Lower", remove: "Take out of the queue" };
+const WORDS = { removed: "Taken out", putBack: "Put back", list: "Queue", move: "Move", first: "Make it the first", higher: "Higher", lower: "Lower", remove: "Take out of the queue" };
 const Live = () => {
   const [tasks, set] = useState(QUEUE);
-  return <Group title="Queue" count={tasks.length}><Queue words={WORDS} tasks={tasks} onOrder={(ids) => set(ids.map((id) => tasks.find((one) => one.id === id)!))} onRemove={(id) => set(tasks.filter((one) => one.id !== id))} /></Group>;
+  return <Group title="Queue" count={tasks.length}><Queue words={WORDS} tasks={tasks} onOrder={(ids) => set(ids.map((id) => tasks.find((one) => one.id === id)!))} onRemove={(id) => set(tasks.filter((one) => one.id !== id))} onReturn={() => {}} empty="Empty" /></Group>;
 };
 const order = (root: HTMLElement) => [...root.querySelectorAll(".queue .number")].map((one) => one.textContent);
 const grip = (root: HTMLElement, title: RegExp) => within(root).getByRole("button", { name: title });

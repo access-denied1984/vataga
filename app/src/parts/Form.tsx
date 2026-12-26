@@ -6,6 +6,7 @@ import { Pick, type PickOption, SheetEnd } from "./Pick";
 import { Sheet } from "./Sheet";
 import { Stepper } from "./Stepper";
 import { Switch } from "./Switch";
+import type { Sending } from "./useSend";
 import { Group } from "./TaskRow";
 
 type Base = { id: string; label: string; detail?: string; /** shown, but not changed from here: why */ locked?: string };
@@ -18,7 +19,7 @@ export type Value = string | number | boolean | string[];
 export type FormWords = { done: string; save: string; close: string; less: string; more: string; none: string; keep: string; busy: string; saved: string; putBack: string };
 /** What came of an act; it stands in the row. */
 export type Outcome = { text: string; bad?: boolean };
-type Props = { sections: Section[]; values: Record<string, Value>; words: FormWords; onChange: (id: string, value: Value) => void; /** an answer is shown in the row that was pressed */ onAct: (id: string) => void | Promise<Outcome> };
+type Props = { sections: Section[]; values: Record<string, Value>; words: FormWords; onChange: (id: string, value: Value) => Sending; /** an answer is shown in the row that was pressed */ onAct: (id: string) => void | Promise<Outcome> };
 
 /** Settings as rows: each is changed where it stands or in a sheet. What a row is comes from the data, so a new setting needs no new part. */
 export const Form = ({ sections, ...rest }: Props) => <>{sections.map((one) => {

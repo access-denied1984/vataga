@@ -141,13 +141,24 @@ export const WriteATask = only((language) => <Writing language={language} />, as
   await press("Создать и в очередь");
   expect(did.create).toHaveBeenCalledWith({ text: "Показать скидку", project: "site", queue: true });
 });
+export const TaskWasNotCreated = only((language) => <NewTask isOpen onClose={did.done} project="site" projects={[{ id: "site", label: "shelf", tracker: "GitHub" }]} onCreate={() => Promise.resolve({ ok: false, text: language === "ru" ? "Не создана: GitHub не отвечает. Текст остался здесь." : "Not created: GitHub does not answer. The text is still here." })} />, async () => {
+  await userEvent.type(await field("Что сделать"), "Показать скидку");
+  await press("Создать и в очередь");
+  expect(await page().findByRole("alert")).toHaveTextContent("Не создана");
+  expect(await field("Что сделать")).toHaveValue("Показать скидку");
+  expect(did.done).not.toHaveBeenCalled();
+});
 const Adding = ({ language }: { language: Language }) => {
   const say = pick(language);
   const [queued, set] = useState<string[]>(["1528"]);
-  const task = (id: string, title: string) => ({ id, number: `#${id}`, title, queued: queued.includes(id) });
-  return <AddTasks isOpen onClose={fn()} onNew={fn()} onPut={(id, on) => { did.put(id, on); set(on ? [...queued, id] : queued.filter((one) => one !== id)); }} groups={[{ title: say("Agents do their work well", "Агенты работают надёжно"), tasks: [task("1528", say("The author of a correction cannot change the test", "Автор исправления не может менять тест ошибки")), task("1542", say("A long answer of the tracker does not hold the other tasks", "Долгий опрос трекера не задерживает остальные задачи"))] }, { title: say("New", "Новые"), tasks: [task("1544", say("A task that breaks the rules is not started", "Задача, которая нарушает правила, не запускается"))] }]} />;
+  const task = (id: string, title: string, assignee?: string) => ({ id, number: `#${id}`, title, assignee, queued: queued.includes(id) });
+  return <AddTasks isOpen onClose={fn()} onNew={fn()} onPut={(id, on) => { did.put(id, on); set(on ? [...queued, id] : queued.filter((one) => one !== id)); }} groups={[{ title: say("Agents do their work well", "Агенты работают надёжно"), tasks: [task("1528", say("The author of a correction cannot change the test", "Автор исправления не может менять тест ошибки"), "me"), task("1542", say("A long answer of the tracker does not hold the other tasks", "Долгий опрос трекера не задерживает остальные задачи"), say("Anna", "Анна"))] }, { title: say("New", "Новые"), tasks: [task("1544", say("A task that breaks the rules is not started", "Задача, которая нарушает правила, не запускается"))] }]} />;
 };
 export const AddToTheQueue = only((language) => <Adding language={language} />, async () => {
+  await press("В очередь: Долгий опрос трекера не задерживает остальные задачи");
+  await visible(await page().findByText(/назначена другому человеку/));
+  expect(did.put).not.toHaveBeenCalled();
+  await press("Не брать");
   await userEvent.type(await field("Найти задачу"), "1544");
   expect(page().queryByText(/Долгий опрос/)).toBeNull();
   await press("В очередь: Задача, которая нарушает правила, не запускается");

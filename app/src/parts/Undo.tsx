@@ -1,14 +1,45 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 
-type Props = { text: string; action?: string; onUndo?: () => void; onGone: () => void; seconds?: number };
+type Props = { text: string; action?: string; bad?: boolean; onUndo?: () => void; onGone: () => void; seconds?: number };
+const writing = (element: Element | null) => !!element?.matches("input:not([type=checkbox]):not([type=radio]), textarea");
 
-/** Says what was done and, with an `action`, lets it be taken back for a while. Give it a new `key` for each thing done. */
-export function Undo({ text, action, onUndo, onGone, seconds = 8 }: Props) {
+/**
+ * Says what was done and, with an `action`, lets it be taken back for a while, also by Ctrl+Z. Give it a new `key` for each thing done.
+ * It waits until an open sheet is closed, or it would be neither seen nor read out, and it does not go while the pointer or the focus is on it.
+ */
+export function Undo({ text, action, bad, onUndo, onGone, seconds = 10 }: Props) {
+  const [shown, show] = useState(false);
+  const [held, hold] = useState(false);
+  const before = useRef<Element | null>(null);
   useEffect(() => {
+    const look = setInterval(() => {
+      if (document.querySelector('[role="dialog"]')) return;
+      clearInterval(look);
+      before.current = document.activeElement;
+      show(true);
+    }, 80);
+    return () => clearInterval(look);
+  }, []);
+  useEffect(() => {
+    if (!shown || held) return;
     const wait = setTimeout(onGone, seconds * 1000);
     return () => clearTimeout(wait);
-    // the time is counted once, from when it is shown
-  }, []);
-  return <div className="undo" role="status"><span>{text}</span>{action && <Button onPress={onUndo}>{action}</Button>}</div>;
+  }, [shown, held]);
+  const undo = () => {
+    const back = before.current;
+    onUndo?.();
+    setTimeout(() => { if (back instanceof HTMLElement && back.isConnected && document.activeElement === document.body) back.focus(); }, 30);
+  };
+  useEffect(() => {
+    if (!shown || !action) return;
+    const key = (event: KeyboardEvent) => { if (event.key.toLowerCase() === "z" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !writing(document.activeElement)) { event.preventDefault(); undo(); } };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  });
+  return (
+    <div className="undo" role="status" data-shown={shown || undefined} data-bad={bad || undefined} onPointerEnter={() => hold(true)} onPointerLeave={() => hold(false)} onFocus={() => hold(true)} onBlur={() => hold(false)}>
+      {shown && <><span>{text}</span>{action && <Button onPress={undo} aria-keyshortcuts="Control+Z">{action}</Button>}</>}
+    </div>
+  );
 }

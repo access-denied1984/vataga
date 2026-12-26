@@ -6,6 +6,7 @@ import { Icon } from "../parts/Icon";
 import { Pick, type PickOption, SheetEnd } from "../parts/Pick";
 import { Choice, Sheet } from "../parts/Sheet";
 import { Switch } from "../parts/Switch";
+import { type Sending, useSend } from "../parts/useSend";
 import { useWords } from "../words";
 
 /** What the engine says of a try: what it found, or what is wrong and whether a sign-in would help. */
@@ -118,39 +119,49 @@ export function FirstTask({ isOpen, onClose, tasks, tracker, deal, onStart }: Fi
   );
 }
 
-type NewTaskProps = Window & { projects: (PickOption & { tracker: string })[]; project: string; onCreate: (task: { text: string; project: string; queue: boolean }) => void };
+type NewTaskProps = Window & { projects: (PickOption & { tracker: string })[]; project: string; onCreate: (task: { text: string; project: string; queue: boolean }) => Sending };
 /** A task in the owner's words; what is typed stays when the sheet is closed. */
 export function NewTask({ isOpen, onClose, projects, project: at, onCreate }: NewTaskProps) {
   const words = useWords().connect;
   const [project, setProject] = useState(at);
   const [text, write] = useState("");
-  const create = (queue: boolean) => { onCreate({ text: text.trim(), project, queue }); write(""); onClose(); };
+  const { busy, failed, send } = useSend();
+  const create = (queue: boolean) => send(onCreate({ text: text.trim(), project, queue }), () => { write(""); onClose(); });
   return (
     <Sheet title={words.newTask} isOpen={isOpen} onClose={onClose}>
       {projects.length > 1 && <div className="sheet-lines"><Pick label={words.inProject} value={project} options={projects} done={words.done} onChange={setProject} /></div>}
       <TextField className="field sheet-field" aria-label={words.what} value={text} onChange={write} autoFocus><TextArea rows={5} placeholder={words.what} /></TextField>
       <p>{words.newText(projects.find((one) => one.id === project)?.tracker ?? "")}</p>
-      <div className="acts sheet-acts"><Button isDisabled={!text.trim()} onPress={() => create(true)}>{words.createQueue}</Button><Button kind="quiet" isDisabled={!text.trim()} onPress={() => create(false)}>{words.create}</Button></div>
+      {failed && <p className="wrong" role="alert">{failed}</p>}
+      <div className="acts sheet-acts"><Button isDisabled={!text.trim() || busy} onPress={() => create(true)}>{words.createQueue}</Button><Button kind="quiet" isDisabled={!text.trim() || busy} onPress={() => create(false)}>{words.create}</Button></div>
       <SheetEnd label={words.close} onPress={onClose} />
     </Sheet>
   );
 }
 
-export type OpenTask = { id: string; number: string; title: string; queued: boolean };
+/** `assignee`: `me`, a name, or nobody. */
+export type OpenTask = { id: string; number: string; title: string; queued: boolean; assignee?: string };
 type AddProps = Window & { groups: { title: string; tasks: OpenTask[] }[]; onPut: (id: string, queued: boolean) => void; onNew: () => void };
-/** The open tasks, put into the queue one by one. */
+/** Every open task, chosen by its words and by whose it is, put into the queue one by one. A task of somebody else is asked about first. */
 export function AddTasks({ isOpen, onClose, groups, onPut, onNew }: AddProps) {
   const words = useWords().connect;
   const [query, ask] = useState("");
+  const [whose, setWhose] = useState("all");
+  const [sure, setSure] = useState<OpenTask>();
   const wanted = query.trim().toLowerCase().replace("#", "");
-  const found = groups.map((one) => ({ ...one, tasks: one.tasks.filter((task) => `${task.number} ${task.title}`.toLowerCase().includes(wanted)) })).filter((one) => one.tasks.length);
+  const fits = (task: OpenTask) => whose === "all" || (whose === "me" ? task.assignee === "me" : whose === "nobody" ? !task.assignee : !!task.assignee && task.assignee !== "me");
+  const put = (task: OpenTask) => (!task.queued && task.assignee && task.assignee !== "me" ? setSure(task) : onPut(task.id, !task.queued));
+  const found = groups.map((one) => ({ ...one, tasks: one.tasks.filter((task) => fits(task) && `${task.number} ${task.title}`.toLowerCase().includes(wanted)) })).filter((one) => one.tasks.length);
   return (
-    <Sheet title={words.addTitle} isOpen={isOpen} onClose={onClose}>
+    <Sheet title={sure ? words.takeSure(sure.assignee!) : words.addTitle} text={sure ? words.takeText(sure.title) : undefined} isOpen={isOpen} onClose={() => { setSure(undefined); onClose(); }} step={sure?.id}>
+      {sure ? <div className="acts sheet-acts"><Button onPress={() => { onPut(sure.id, true); setSure(undefined); }}>{words.takeYes}</Button><Button kind="quiet" onPress={() => setSure(undefined)}>{words.takeNo}</Button></div> : <>
       <div className="sheet-field"><Field label={words.find} value={query} onChange={ask} autoComplete="off" /></div>
+      <div className="sheet-lines"><Pick label={words.whose2} value={whose} options={words.whoseOptions} done={words.done} onChange={setWhose} /></div>
       <div className="put-list">{found.length ? found.map((one) => <section key={one.title}><h3 className="sheet-part">{one.title}</h3>{one.tasks.map((task) => (
-        <div key={task.id} className="put"><span>{task.title}<span className="small">{task.number}</span></span><Plain className="button" data-kind="quiet" aria-pressed={task.queued} aria-label={`${task.queued ? words.queued : words.put}: ${task.title}`} onPress={() => onPut(task.id, !task.queued)}>{task.queued ? <><Icon name="ok" />{words.queued}</> : words.put}</Plain></div>
-      ))}</section>) : <p>{query ? words.notFound : words.allQueued}</p>}</div>
+        <div key={task.id} className="put"><span>{task.title}<span className="small">{task.number}, {task.assignee === "me" ? words.yours : task.assignee ?? words.nobodys}</span></span><Plain className="button" data-kind="quiet" aria-pressed={task.queued} aria-label={`${task.queued ? words.queued : words.put}: ${task.title}`} onPress={() => put(task)}>{task.queued ? <><Icon name="ok" />{words.queued}</> : words.put}</Plain></div>
+      ))}</section>) : <p>{query || whose !== "all" ? words.notFound : words.allQueued}</p>}</div>
       <div className="acts sheet-acts stays"><Button onPress={onClose}>{words.done}</Button><Button kind="quiet" onPress={onNew}>{words.newTask}</Button></div>
+      </>}
     </Sheet>
   );
 }
