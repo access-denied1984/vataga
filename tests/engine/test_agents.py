@@ -688,11 +688,12 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
     env = {k: v for k, v in os.environ.items() if k != processes.TOKEN_ENV}
     survivor = runner.tmp / "survivor"
     leader = subprocess.Popen(["sh", "-c", f"setsid sh -c 'echo $$ > {survivor}; exec sleep 60' & exec sleep infinity"], env=env, start_new_session=True)
-    old_handle(agent, "o", leader.pid)
-    until(lambda: survivor.exists() and survivor.read_text().strip())
-    stray = subprocess.Popen(["sleep", "infinity"], env=env, start_new_session=True) # an old child in another session
-    cgroup = fake_cgroup(runner.tmp, monkeypatch, [leader.pid, stray.pid])
+    stray = None
     try:
+        old_handle(agent, "o", leader.pid)
+        until(lambda: survivor.exists() and survivor.read_text().strip())
+        stray = subprocess.Popen(["sleep", "infinity"], env=env, start_new_session=True) # an old child in another session
+        cgroup = fake_cgroup(runner.tmp, monkeypatch, [leader.pid, stray.pid])
         assert agent.stop("o") == "signalled" and leader.poll() is None and stray.poll() is None       # drained, nothing signalled
         leader.kill()
         leader.wait()
@@ -713,7 +714,7 @@ def test_old_handle_drained(runner, monkeypatch):                # and `test_old
         monkeypatch.setattr(processes, "SELF_CGROUP", runner.tmp / "missing")
         assert agent.stop("o") == "unknown"                  # no readable service cgroup
     finally:
-        for process in (leader, stray):
+        for process in filter(None, (leader, stray)):
             process.kill()
             process.wait()
         if survivor.exists() and survivor.read_text().strip():
