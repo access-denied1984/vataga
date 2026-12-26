@@ -95,7 +95,7 @@ export const ModelTakenOutAndBack = story((language) => <LiveRole language={lang
   await userEvent.click(await page().findByRole("button", { name: "Готово" }));
   await closed();
   await userEvent.click(canvas.getByRole("button", { name: "Вернуть" }));
-  await waitFor(() => expect(rows().map((one) => one.textContent!.slice(0, 6))).toEqual(["Sonnet", "TerraC"]));
+  await waitFor(() => expect(rows().map((one: HTMLElement) => one.textContent!.slice(0, 6))).toEqual(["Sonnet", "TerraC"]));
 });
 export const RoleInMyOrder = story((language) => <LiveRole language={language} first="list" />, async (canvas, root) => {
   await userEvent.click(canvas.getByRole("button", { name: "Передвинуть: Sonnet, Claude, вторая" }));

@@ -8,15 +8,15 @@ import { type Draft, Question, type QuestionData } from "../parts/Question";
 import { type Remark, Remarks } from "../parts/Remarks";
 import { Choice, Sheet } from "../parts/Sheet";
 import { type Step, Steps } from "../parts/Steps";
-import { Group } from "../parts/TaskRow";
+import { Group, type Task as Row, TaskRow } from "../parts/TaskRow";
 import { useWords } from "../words";
 import { Frame } from "./Frame";
 
 /** What stands first: a question, a merge to decide, or how it goes with what can be done. */
-export type Now = { kind: "ask"; question: QuestionData } | { kind: "merge"; merge: MergeData } | { kind: "state"; over: string; live?: boolean; title: string; text?: string; acts?: Act[] };
+export type Now = { kind: "ask"; question: QuestionData } | { kind: "merge"; merge: MergeData } | { kind: "state"; over: string; live?: boolean; title: string; text?: string; /** what an agent wrote for the owner to publish */ quotes?: string[]; acts?: Act[] };
 export type TaskData = {
-  title: string; where: string; now: Now; agents: { id: string; name: string; note: string; live?: boolean }[]; remarks: Remark[]; idle: boolean;
-  what?: string; steps: Step[]; journal?: string; changes?: { href: string; text: string }; tracker: { name: string; href: string }; canStop: boolean;
+  title: string; where: string; now: Now; agents: { id: string; name: string; note: string; live?: boolean }[]; /** none: nothing can be added to it, as to a mention */ remarks?: Remark[]; idle: boolean; /** the tasks of an epic */ tasks?: Row[];
+  what?: string; steps: Step[]; journal?: string; changes?: { href: string; text: string }; tracker?: { name: string; href: string }; canStop: boolean;
 };
 export type TaskActions = {
   draft: Draft; onDraft: (draft: Draft) => void; onAnswer: (answer: { option?: string; text?: string }) => void; onMerge: () => void; onReturn: (remark: string) => void;
@@ -47,22 +47,23 @@ export function Task({ data, waiting, notices, ...on }: Props) {
   const first: Record<Now["kind"], () => ReactNode> = {
     ask: () => now.kind === "ask" && <Question {...now.question} words={words.question} draft={on.draft} onDraft={on.onDraft} onAnswer={act(on.onAnswer)} />,
     merge: () => now.kind === "merge" && <Merge data={now.merge} words={words.merge} onMerge={act(on.onMerge)} onReturn={act(on.onReturn)} />,
-    state: () => now.kind === "state" && <Lead {...now} onAct={(id) => (id === "restart" ? ask("restart") : act(on.onAct)(id))} />,
+    state: () => now.kind === "state" && <Lead {...now} onAct={(id) => (id === "restart" ? ask("restart") : act(on.onAct)(id))}>{now.quotes && <div className="quotes">{now.quotes.map((one) => <p key={one}>{one}</p>)}</div>}</Lead>,
   };
   return (
     <Frame section="tasks" title={data.title} text={data.where} waiting={waiting} notices={notices} paused={false} back={{ label: words.nav.tasks, href: "#/" }} onPause={on.onPause} onAdd={on.onAdd}>
       <div ref={place}>{first[now.kind]()}</div>
       <p className="unseen" role="status">{said}</p>
       {data.agents.length > 0 && <Group title={words.task.agents} count={data.agents.length}>{data.agents.map((one) => <Line key={one.id} label={one.name} detail={one.note} live={one.live} value={words.task.write} href={`#/agent/${one.id}`} />)}</Group>}
-      <Remarks remarks={data.remarks} words={{ ...words.remarks, placeholder: data.idle ? words.remarks.idlePlaceholder : words.remarks.placeholder }} hint={data.idle ? words.remarks.idleHint : undefined} onAdd={on.onRemark} onOffer={(id, yes) => (yes ? act(on.onOffer)(id, yes) : on.onOffer(id, yes))} />
+      {data.tasks && <Group title={words.task.parts} count={data.tasks.length}>{data.tasks.map((one) => <TaskRow key={one.id} task={one} />)}</Group>}
+      {data.remarks && <Remarks remarks={data.remarks} words={{ ...words.remarks, placeholder: data.idle ? words.remarks.idlePlaceholder : words.remarks.placeholder }} hint={data.idle ? words.remarks.idleHint : undefined} onAdd={on.onRemark} onOffer={(id, yes) => (yes ? act(on.onOffer)(id, yes) : on.onOffer(id, yes))} />}
       {data.what && <Group title={words.task.what}><p className="what">{data.what}</p></Group>}
       {data.steps.length > 0 && <Group title={words.task.plan}><Steps steps={data.steps} /></Group>}
-      <Group title={words.task.actions}>
+      {(data.journal || data.changes || data.tracker || data.canStop) && <Group title={words.task.actions}>
         {data.journal && <Line label={words.task.journal} detail={words.task.journalText} href={data.journal} />}
         {data.changes && <Line label={words.merge.changes} detail={data.changes.text} href={data.changes.href} outside />}
-        <Line label={words.task.open(data.tracker.name)} href={data.tracker.href} outside />
+        {data.tracker && <Line label={words.task.open(data.tracker.name)} href={data.tracker.href} outside />}
         {data.canStop && <Line label={words.task.stop} detail={words.task.stopText} danger onPress={() => ask("stop")} />}
-      </Group>
+      </Group>}
       <Sheet title={words.task.stopSure} text={words.task.stopText} isOpen={asks === "stop"} onClose={() => ask(null)}>
         <div className="acts sheet-acts"><Button kind="danger" onPress={() => close(on.onStop)}>{words.task.stopYes}</Button><Button kind="quiet" onPress={() => ask(null)}>{words.task.keep}</Button></div>
       </Sheet>

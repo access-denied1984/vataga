@@ -14,9 +14,9 @@ function Live({ state, language }: { state: TaskState; language: Language }) {
   const sent = language === "ru" ? "Отправлено" : "Sent";
   return <Task data={data} waiting={2} notices={2} draft={draft} onDraft={onDraft} 
     onAnswer={(answer) => { did.answer(answer); set(goesOn(data, answer.text ?? (data.now.kind === "ask" ? data.now.question.options.find((one) => one.id === answer.option)!.label : ""), language)); }} onMerge={() => { did.merge(); set(taskOf("merging", language)); }} onReturn={(remark) => { did.back(remark); set(goesOn(data, remark, language)); }} onAct={(id) => { did.act(id); if (id === "cancel") set(taskOf(state, language)); }} 
-    onOffer={(id, yes) => { did.offer(id, yes); const next = { ...data, remarks: data.remarks.map((one) => (one.id === id && one.answer ? { ...one, answer: { ...one.answer, offer: false } } : one)) }; set(yes ? goesOn(next, "", language) : next); }}
+    onOffer={(id, yes) => { did.offer(id, yes); const next = { ...data, remarks: data.remarks!.map((one) => (one.id === id && one.answer ? { ...one, answer: { ...one.answer, offer: false } } : one)) }; set(yes ? goesOn(next, "", language) : next); }}
     onStop={() => { did.stop(); set(taskOf("stopped", language)); }} onRestart={(keep) => { did.restart(keep); set(goesOn(data, "", language)); }} onPause={fn()} onAdd={fn()}
-    onRemark={(text) => set({ ...data, remarks: [...data.remarks, { id: String(data.remarks.length + 1), text, state: sent }] })} />;
+    onRemark={(text) => set({ ...data, remarks: [...data.remarks!, { id: String(data.remarks!.length + 1), text, state: sent }] })} />;
 }
 type Canvas = ReturnType<typeof within>;
 const story = (state: TaskState, play: (canvas: Canvas, root: HTMLElement) => Promise<void> = async () => {}): StoryObj => ({
@@ -88,6 +88,11 @@ export const Done = story("done", async (canvas) => {
   expect(canvas.queryByRole("button", { name: /Остановить/ })).toBeNull();
 });
 export const AsksBeforeAChange = story("offered", async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Да, браться" })); expect(did.offer).toHaveBeenCalledWith("1", true); await waitFor(() => expect(canvas.queryByRole("button", { name: "Да, браться" })).toBeNull()); });
+export const AttemptsAreUsedUp = story("tries", async (canvas) => { await userEvent.click(canvas.getByRole("radio", { name: /Дать ещё одну/ })); await userEvent.click(canvas.getByRole("button", { name: "Отправить" })); expect(did.answer).toHaveBeenCalledWith({ option: "more" }); });
+export const ReviewToPublish = story("review", async (canvas) => { expect(canvas.getByText(/проверь пустой список/)).toBeVisible(); await userEvent.click(canvas.getByRole("button", { name: "Опубликовать" })); expect(did.act).toHaveBeenCalledWith("publish"); });
+export const Mentioned = story("mention", async (canvas) => { expect(canvas.getByRole("link", { name: /Открыть в Forgejo/ })).toBeVisible(); expect(canvas.queryByRole("textbox")).toBeNull(); await userEvent.click(canvas.getByRole("button", { name: "Прочитано" })); expect(did.act).toHaveBeenCalledWith("read"); });
+export const Finding = story("finding", async (canvas) => { await userEvent.click(canvas.getByRole("button", { name: "Завести задачу" })); expect(did.act).toHaveBeenCalledWith("file"); });
+export const Epic = story("epic", async (canvas) => { expect(canvas.getByRole("link", { name: /Лендинг/ })).toHaveAttribute("href", "#/task/1522"); await userEvent.click(canvas.getByRole("button", { name: "Поставить весь эпик" })); expect(did.act).toHaveBeenCalledWith("queue"); });
 export const OnAPhone: StoryObj = { ...story("ask", async (canvas) => {
   // the answer is in sight before anything is scrolled, above the bar of the sections
   const box = canvas.getByRole("button", { name: "Выбери ответ" }).getBoundingClientRect();

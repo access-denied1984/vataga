@@ -24,7 +24,7 @@ export const en = {
     title: "Remarks", label: "A remark on the task", placeholder: "What to mind in this task", add: "Add", yes: "Yes, take it on", no: "No", idlePlaceholder: "Ask, or say what to change",
     idleHint: "Nobody works on it now. A question is answered; before a change the agent asks you.",
   },
-  task: { agents: "Agents", write: "Write", what: "What to do", plan: "Plan", actions: "Actions", journal: "Journal", journalText: "All that happened with the task", open: (name: string) => `Open in ${name}`, stop: "Stop the task", stopText: "What the agents saved in the branch stays", stopSure: "Stop the task?", stopYes: "Stop", keep: "Do not stop",
+  task: { agents: "Agents", write: "Write", what: "What to do", plan: "Plan", actions: "Actions", parts: "Tasks of the epic", journal: "Journal", journalText: "All that happened with the task", open: (name: string) => `Open in ${name}`, stop: "Stop the task", stopText: "What the agents saved in the branch stays", stopSure: "Stop the task?", stopYes: "Stop", keep: "Do not stop",
     restart: "Start again", restartText: "What to do with what is written already?", fresh: "Begin anew", freshText: "On a new branch; the old one stays", old: "Go on from what is written", oldText: "On the same branch", cancel: "Do not start" },
   agents: {
     title: "Agents", working: (n: number, of: number) => `${n} of ${of} work`, nobody: "Nobody works now", nobodyText: "Agents appear here when they take a task from the queue.", now: "At work now", write: "Write",
@@ -50,6 +50,32 @@ export const en = {
     signInText: "When the access was withdrawn or the password changed", disconnect: "Disconnect", disconnectSure: (name: string) => `Disconnect ${name}?`, disconnectText: (n: number) => (n ? `It leaves ${count(n, "role", "roles")}. The agents go on with the other models.` : "No role uses it."), keep: "Keep it",
     unread: "The limits cannot be read", unreadText: "The subscription is closed until the engine knows how much is left. After a sign-in it opens by itself.", without: "Work without it", done: "Done",
   },
+  form: { done: "Done", save: "Save", close: "Close", less: "Less", more: "More", none: "Nothing", keep: "Leave it as it is" },
+  projects: { title: "Projects", connected: "Connected", connect: "Connect a project", none: "No project yet.", flow: "How a task goes", steps: "Steps", flowText: "The order is not changed here: a mistake in it would stop every task of the project. It is written in the settings file." },
+  find: { title: "Find a setting", placeholder: "Language, limit, merge…", clear: "Clear", nothing: "Nothing found. Try another word.", count: (n: number) => `${count(n, "setting", "settings")} found` },
+  notices: { waits: "Wait for you", today: "Today", nothing: "Nothing so far.", what: "What to send and when" },
+  report: {
+    period: "Period", day: "Day", week: "Week", month: "Month", earlier: "Earlier", later: "Later", held: "What held the work up", merged: "Merged", all: (n: number) => `All: ${count(n, "task", "tasks")}`, nothing: "Nothing was merged.",
+    writers: "Who writes better", writes: "Who writes now", writersText: "How much of the author's work the reviewer accepted.", helped: "Could not do it alone", dear: "The dearest tasks", dearText: "The share of a subscription's week.", runs: "How often the roles ran",
+  },
+  start: {
+    title: "Kochet brings tasks to finished code", text: "Agents on Claude, Codex or a local model write the code in a branch of its own and check each other. It gets into the main branch only with your yes.", steps: "Three steps", project: "Choose a project", projectText: "A folder with code or a link to a repository",
+    model: "Connect a model", modelText: "A subscription, an API key or a model on this computer", needsChecker: (names: string) => `${names}. One more is needed to check the code`, task: "Give the first task", taskText: "Choose an open one or write your own", add: "Add", change: "Change",
+    needs: "You need a project in git, access to GitHub or another tracker, and a subscription or an API key. A local model can write code but not check it.",
+  },
+  connect: {
+    project: "Connect a project", otherProject: "Another project", projectText: "Kochet finds the main branch, the tasks and the command of the check by itself.", address: "Folder or link to the repository", addressExample: "github.com/name/project", check: "Check", checking: "Checking", folder: "Choose a folder", signInTracker: "Sign in", connected: "Connected", close: "Close", done: "Done",
+    model: "Connect a model", found: "Found on this computer, signed in already", subscription: "Subscription", otherSubscription: "Another subscription", subscriptionText: "Claude or Codex, you sign in through the browser", subscriptionOf: (name: string) => `Subscription of ${name}`, whose: "Whose subscription", key: "API key", keyText: "You pay for each use", keyLabel: "Key", keyHint: "It is not shown after it is saved. Agents spend money with it: set a limit where you got the key.",
+    local: "Local model", localText: "Works on your computer, without limits", localPhone: "It is connected on the computer", localLabel: "Address of the model", signIn: "Sign in through the browser", signInAgain: "Sign in again", signInText: "Kochet does not see the password.", signed: "You are signed in",
+    roles: "Which roles to add it to", firstRoles: "This model will write and check the code. It can be changed later.", firstLocal: "This model will write the code. To check it, a subscription or a key is needed too.", weak: "For the other roles a local model is too weak.", checkAndConnect: "Check and connect", other: "Choose another way",
+    firstTask: "The first task", openTasks: (tracker: string) => `Open tasks of ${tracker}`, noTasks: (tracker: string) => `There are no open tasks in ${tracker}.`, writeNew: "Write a new one", newTask: "New task", what: "What to do", alone: "Without asking, the agents", asks: "They ask you", start: "Begin the work", otherTask: "Another task",
+    aloneList: (deal: { spare?: { hours: number; week: number }; pays?: boolean }) => ["make a branch and open a pull request", "run the commands of the project on this computer", "file tasks when they find mistakes", ...(deal.spare ? [`spend the limit of the subscription and leave you ${deal.spare.hours} % for 5 hours and ${deal.spare.week} % for the week`] : []), ...(deal.pays ? ["spend money with the API key"] : [])],
+    asksList: (deal: { branch: string }) => [`before the code is merged into ${deal.branch}`, "when the task cannot be done as it is written"], calls: (where: string) => `When you are needed, a message comes to ${where}.`, callsHere: "When you are needed, it is seen here, in the app. Telegram can be connected in the settings.",
+    inProject: "Project", newText: (tracker: string) => `The first line becomes the name. The task appears in ${tracker} too.`, createQueue: "Create and queue", create: "Only create", addTitle: "Add to the queue", find: "Find a task", put: "Queue", queued: "In the queue", notFound: "There is no such task.", allQueued: "All open tasks are in the queue already.",
+    telegram: "Connect Telegram", telegramText: "Kochet writes through a bot of your own. Make one in Telegram with @BotFather and put its key here.", botKey: "Key of the bot", further: "Next", writeToBot: "Write to your bot", writeToBotText: "Send it any word. So Kochet knows you and answers nobody else.", wrote: "I have written", onComputer: "It is done on the computer.",
+    machine: "Add a machine", machineText: "Install kochet on the new machine and enter this code there.", codeText: (minutes: number) => `The code works for ${count(minutes, "minute", "minutes")}.`,
+  },
+  lists: { find: "Find a task", placeholder: "Name or number", other: "Another status", none: "There is nothing here.", found: (n: number) => `${count(n, "task", "tasks")} found`, task: "Task" },
   all: { title: "All tasks", text: "Search, epics, what was done before, what the agents noticed" },
 };
 export type Words = typeof en;

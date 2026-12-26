@@ -8,20 +8,21 @@ export type Section = "tasks" | "agents" | "projects" | "report";
 const SECTIONS: [Section, string, IconName][] = [["tasks", "#/", "tasks"], ["agents", "#/agents", "agents"], ["projects", "#/projects", "projects"], ["report", "#/report", "report"]];
 
 type Props = {
-  section: Section; title: string; text?: string; waiting: number; notices: number; paused: boolean; dim?: boolean; offline?: boolean;
+  /** none: the settings and the notifications belong to no section */ section?: Section; title: string; text?: string; waiting: number; notices: number; paused: boolean; dim?: boolean; offline?: boolean;
   /** a screen inside of a section: where Back leads */ back?: { label: string; href: string };
   /** without the rooster, and lower: every screen but the tasks */ low?: boolean;
+  /** the first start: there is nothing to pause or to add yet */ bare?: boolean;
   scope?: ReactNode; onPause: () => void; onAdd: () => void; children: ReactNode;
 };
 
 /** What every top screen has: the sections, the pause, adding a task, the notifications, the settings; on a phone the sections are at the bottom. */
-export function Frame({ section, title, text, waiting, notices, paused, dim, offline, back, low, scope, onPause, onAdd, children }: Props) {
+export function Frame({ section, title, text, waiting, notices, paused, dim, offline, back, low, bare, scope, onPause, onAdd, children }: Props) {
   const words = useWords();
   const badge = (count: number) => count > 0 && <span className="badge" aria-hidden="true">{count}</span>;
   const pause = paused ? words.pause.resume : words.pause.button;
   return (
     <>
-      <header className="top" data-inside={back ? true : undefined} data-low={low || undefined} data-dim={dim || undefined}>
+      <header className="top" data-inside={back ? true : undefined} data-low={low || undefined} data-bare={bare || undefined} data-dim={dim || undefined}>
         <div className="scene" />
         <div className="wide">
           <div className="bar">
@@ -32,8 +33,8 @@ export function Frame({ section, title, text, waiting, notices, paused, dim, off
               ))}
             </nav>
             <div className="tools">
-              <Button aria-label={pause} onPress={onPause} isDisabled={offline}><Icon name={paused ? "play" : "pause"} /><span className="word">{pause}</span></Button>
-              <Button aria-label={words.queue.add} onPress={onAdd} isDisabled={offline}><Icon name="plus" /><span className="word">{words.queue.add}</span></Button>
+              {!bare && <><Button aria-label={pause} onPress={onPause} isDisabled={offline}><Icon name={paused ? "play" : "pause"} /><span className="word">{pause}</span></Button>
+              <Button aria-label={words.queue.add} onPress={onAdd} isDisabled={offline}><Icon name="plus" /><span className="word">{words.queue.add}</span></Button></>}
               <Link href="#/notifications" aria-label={notices ? `${words.nav.notices}, ${words.nav.waiting(notices)}` : words.nav.notices}><Icon name="bell" />{badge(notices)}</Link>
               <Link href="#/settings" aria-label={words.nav.settings}><Icon name="settings" /></Link>
             </div>

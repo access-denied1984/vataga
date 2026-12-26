@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Language } from "../words";
 import type { TaskData } from "./Task";
 
-export type TaskState = "ask" | "merge" | "mergeUnseen" | "merging" | "run" | "queued" | "failed" | "stopped" | "done" | "offered";
+export type TaskState = "ask" | "merge" | "mergeUnseen" | "merging" | "run" | "queued" | "failed" | "stopped" | "done" | "offered" | "tries" | "review" | "mention" | "finding" | "epic";
 
 const Cart = ({ language, sale }: { language: Language; sale?: boolean }) => {
   const ru = language === "ru";
@@ -52,7 +52,7 @@ export function taskOf(state: TaskState, language: Language): TaskData {
   const still = finding.steps.map((one) => (one.status === "run" ? { ...one, status: "queue" as const, note: say("Waits", "Ждёт") } : one));
   const state_ = (over: string, title: string, text?: string, acts?: { id: string; label: string; kind?: "quiet" }[]): TaskData["now"] => ({ kind: "state", over, title, text, acts });
   const merged: TaskData = { ...cart, canStop: false, changes: { href: "https://example.com/changes", text: say("3 files, 41 lines added, 6 removed", "3 файла, 41 строка добавлена, 6 удалено") }, now: state_(say("Done", "Сделано"), say("Merged into main at 14:52", "Слито в main в 14:52"), say("It took 32 min", "Заняло 32 мин")) };
-  const states: Record<TaskState, () => TaskData> = {
+  const states: Partial<Record<TaskState, () => TaskData>> = {
     run: () => finding, merge: () => cart, done: () => merged,
     ask: () => ({ ...finding, title: say("A task is not merged while its examples are off", "Не сливать задачу, пока её примеры выключены"), where: "#1526, vataga", tracker: issue(1526), agents: [wrote(1526, "15:47 – 15:54")], journal: "#/task/1526/journal",
       now: { kind: "ask", question: { askHref: "#/agent/1526/author",
@@ -73,5 +73,16 @@ export function taskOf(state: TaskState, language: Language): TaskData {
     stopped: () => ({ ...finding, steps: still, agents: [wrote(1527, "15:12 – 15:31")], idle: true, canStop: false, now: state_(say("Stopped by you", "Остановлена тобой"), say("No agent works on it", "Агенты над ней не работают"), undefined, [{ id: "restart", label: say("Start again", "Запустить снова") }]) }),
     offered: () => ({ ...merged, remarks: [{ id: "1", text: say("Show the discount in the letter to the buyer too", "Покажи скидку и в письме покупателю"), state: say("Read by Claude, 15:02", "Прочитал Claude, 15:02"), answer: { by: "Claude", text: say("The letter is made in another place, about an hour of work. Shall I take it on?", "Письмо собирается в другом месте, нужна отдельная правка. Взяться за это?"), offer: true } }] }),
   };
-  return states[state]();
+  const site = say("My site", "Мой сайт");
+  const bare: TaskData = { ...cart, remarks: undefined, what: undefined, agents: [], journal: undefined, tracker: undefined, canStop: false };
+  states.tries = () => ({ ...finding, title: say("Pushing a branch does not go round in circles", "Отправка ветки не ходит по кругу"), where: "#1336, vataga", tracker: issue(1336), what: undefined, agents: [wrote(1336, say("three attempts", "три попытки")), checked(1336, say("three checks", "три проверки"))], steps: [], now: { kind: "ask", question: {
+    askHref: "#/agent/1336/author", over: say("The reviewer returned the work a third time", "Ревьюер вернул работу третий раз"), title: say("The attempts are used up. What now?", "Попытки кончились. Как быть?"), text: say("The last remark: when the branch was moved during the push, the engine tries again.", "Последнее замечание: если ветку сдвинули во время отправки, движок всё ещё пробует снова."),
+    options: [{ id: "more", label: say("One more attempt", "Дать ещё одну попытку"), detail: say("The agent gets all the remarks", "Агент получит все замечания") }, { id: "accept", label: say("Accept as it is", "Принять как есть"), detail: say("The checks and the merge come next", "Дальше проверки и слияние") }] } } });
+  states.review = () => ({ ...bare, title: say("Make the catalogue load faster", "Ускорить загрузку каталога"), where: `PR #12, ${site}`, journal: "#/task/12/journal", tracker: { name: "Forgejo", href: "https://example.com/pulls/12" }, agents: [{ id: "12/reviewer", name: say("Claude wrote the review", "Claude писал ревью"), note: say("4 min ago", "4 мин назад") }],
+    now: { kind: "state", over: say("Author of the PR: Anna", "Автор PR: Анна"), title: say("Publish this review?", "Опубликовать это ревью?"), quotes: [say("In general: there are fewer requests, but with an empty catalogue the page fails.", "Общее: запросов стало меньше, но при пустом каталоге страница падает."), say("catalog.js, line 48: check for an empty list before sorting.", "catalog.js, строка 48: проверь пустой список до сортировки.")], acts: [{ id: "publish", label: say("Publish", "Опубликовать"), kind: "need" }, { id: "drop", label: say("Do not publish", "Не публиковать"), kind: "quiet" }] } });
+  states.mention = () => ({ ...bare, title: say("Mentioned in \"The cart loses goods\"", "Упомянули в «Корзина теряет товары»"), where: say(`Mention, ${site}`, `Упоминание, ${site}`), tracker: { name: "Forgejo", href: "https://example.com/issues/9" }, now: { kind: "state", over: say("Anna, 14:20", "Анна, 14:20"), title: say("Have a look, please: is it like the last mistake with the cart?", "Посмотри, пожалуйста, это похоже на прошлую ошибку с корзиной?"), acts: [{ id: "read", label: say("I have read it", "Прочитано"), kind: "need" }] } });
+  states.finding = () => ({ ...bare, title: say("The test of the settings barely keeps to its time", "Тест настроек едва укладывается в предел времени"), where: say("Finding, vataga", "Находка, vataga"), now: { kind: "state", over: say("Noticed by an agent, #1526", "Заметил агент, #1526"), title: say("28 seconds of 30; under load it fails", "28 секунд при пределе 30, под нагрузкой не проходит"), text: say("It may fail in a task that did not touch it.", "Может упасть у задачи, которая его не трогала."), acts: [{ id: "file", label: say("File a task", "Завести задачу") }, { id: "drop", label: say("Not needed", "Не нужно"), kind: "quiet" }] } });
+  states.epic = () => ({ ...bare, title: say("The brand of kochet", "Бренд kochet"), where: "#1518, vataga", tracker: issue(1518), now: { kind: "state", over: say("Epic", "Эпик"), title: say("Not in the queue yet", "Ещё не в очереди"), acts: [{ id: "queue", label: say("Queue the whole epic", "Поставить весь эпик") }] },
+    tasks: ([[1519, "Rules and files of the brand", "Правила и файлы бренда"], [1520, "Icon", "Иконка"], [1521, "README", "README"], [1522, "Landing page", "Лендинг"]] as const).map(([id, en, ru]) => ({ id: String(id), number: `#${id}`, title: say(en, ru), status: "queue", statusLabel: say("Not in the queue", "Не в очереди"), note: say("Not in the queue", "Не в очереди") })) });
+  return states[state]!();
 }
