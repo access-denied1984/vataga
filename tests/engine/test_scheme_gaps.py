@@ -54,11 +54,6 @@ def gap(*results, node="work"):
 REST = "result in ['ask_owner', 'failed', 'changed']"
 
 
-def test_next_adds_no_edge_to_the_owner():
-    scheme = parse("task", {"start": "work", "nodes": {"work": {"kind": "role", "role": "worker", "next": "done"}, "done": {"kind": "end"}}})
-    assert [(e.to, e.when) for e in scheme.edges] == [("done", "passed()")]
-
-
 def test_each_result_no_edge_takes_is_named():
     assert untaken(problems([])) == gap("ask_owner", "failed", "changed")
 

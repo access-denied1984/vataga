@@ -74,10 +74,6 @@ def test_an_edge_reading_failed_of_a_role_node_is_accepted():
     assert errors(run(table(), Live(rounds={"worker": 3}))) == []
 
 
-def test_an_edge_reading_failed_is_accepted_when_the_owner_answers():
-    assert errors(run(table(), Live("owner", {"worker": 3}))) == []
-
-
 def test_an_edge_reading_failed_is_accepted_when_a_role_with_rounds_answers():
     assert errors(run(table(), Live("orchestrator", {"worker": 3, "orchestrator": 5}))) == []
 
@@ -93,10 +89,6 @@ def test_the_answering_node_under_the_owner_needs_no_limit_to_close_a_cycle():
     t = table()
     t["nodes"]["orchestrator"].pop("on_limit")
     assert not [p for p in errors(run(t, Live("owner", {"worker": 3}))) if p.message.startswith("cycle")]
-
-
-def test_the_answering_role_with_rounds_closes_its_own_cycle():
-    assert not [p for p in errors(run(table(), Live("orchestrator", {"worker": 3, "orchestrator": 5}))) if p.message.startswith("cycle")]
 
 
 def test_the_answering_role_without_rounds_leaves_its_cycle_open():

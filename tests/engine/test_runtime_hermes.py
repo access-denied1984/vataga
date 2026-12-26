@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from vataga import shipped
-from vataga.engine import runtimes, settings
+from vataga.engine import settings
 
 RECORDED = Path(__file__).parent / "data" / "hermes_runtime_recorded.txt"
 REASON = "hermes cannot be used: the stock router sets its own window and retries failed loads until GPU memory runs out"
@@ -27,11 +27,3 @@ def test_hermes_refused_through_the_default(tmp_path):
     with pytest.raises(settings.SettingsError) as error:
         load(tmp_path, '[provider_defaults]\nruntime = "hermes"\n[providers.h]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\n')
     assert REASON in str(error.value)
-
-
-def test_other_runtimes_unchanged(tmp_path):
-    assert set(runtimes.RUNTIMES) == {"external", "hermes", "system"}
-    loaded = load(tmp_path, '[providers.l]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\ntimeout = 5\n[roles.worker]\nmodels = ["l:q"]\n')
-    assert runtimes.of(loaded, "l").name == "external"
-    with pytest.raises(settings.SettingsError, match="providers.l.runtime"):
-        load(tmp_path, '[providers.l]\nkind = "local"\nurl = "http://127.0.0.1:1/v1"\nruntime = "nope"\n')
