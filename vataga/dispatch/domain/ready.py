@@ -140,3 +140,9 @@ def leaves_queue(listed: bool, starts_from: str, begun: bool) -> bool:
     """Whether a known task left the queue before it was begun: a pass no longer lists it, its workflow takes from the queue, and it was not
     begun."""
     return not listed and starts_from in FROM_THE_QUEUE and not begun
+
+
+def left_before_start(starts_from: str, listed: Callable[[], bool]) -> bool:
+    """Whether a task about to be begun left the queue. `listed()` tells whether the queue, read now, still lists it; it is asked only of a task
+    of the queue."""
+    return starts_from in FROM_THE_QUEUE and leaves_queue(listed(), starts_from, False)

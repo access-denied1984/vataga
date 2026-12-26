@@ -5,8 +5,8 @@
 from typing import Callable, ContextManager, Iterable, Protocol
 
 from vataga.dispatch.domain.lease import Executor, Generation, Lease, Ready, continues
-from vataga.dispatch.domain.ready import (EVENT_KINDS, FROM_THE_QUEUE, Read, after, base_moved, blockers_moved, leaves_queue, pause_notices, records_over, tell_again,
-                                          unlisted_to_read, with_repairs, yields_to_a_read)
+from vataga.dispatch.domain.ready import (EVENT_KINDS, Read, after, base_moved, blockers_moved, leaves_queue, left_before_start, pause_notices, records_over,
+                                          tell_again, unlisted_to_read, with_repairs, yields_to_a_read)
 
 __all__ = ["Read", "base_moved", "blockers_moved", "found", "hang", "leave_queue", "left_before_start", "pause_notices", "record_event", "records_over", "release", "report_done", "run_ended",
            "settle", "sweep", "take_off", "tell_again", "unlisted_to_read", "with_repairs", "yields_to_a_read"]
@@ -78,11 +78,6 @@ def leave_queue(store: QueueStore, repository: str, listed: set[str], starts_fro
             tx.drop_ready(reference)
             left.append(reference)
     return left
-
-
-def left_before_start(starts_from: str, listed: Callable[[], bool]) -> bool:
-    """Whether a task about to be begun left the queue. `listed()` reads the queue as it is now; it is asked only of a task of the queue."""
-    return starts_from in FROM_THE_QUEUE and leaves_queue(listed(), starts_from, False)
 
 
 def take_off(store: QueueStore, reference: str) -> None:

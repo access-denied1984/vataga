@@ -14,10 +14,10 @@ from tests.product.update_world import UpdateWorld
 from vataga.dispatch.adapters.listened import Listened
 from vataga.dispatch.adapters.store import NO_GENERATION
 from vataga.dispatch.application import problems as cases
-from vataga.dispatch.application.ready import Read, record_event, yields_to_a_read
+from vataga.dispatch.application.ready import Read, found, record_event, yields_to_a_read
 from vataga.dispatch.domain import problems as rules
 from vataga.dispatch.domain.lease import Executor, Lease
-from vataga.dispatch.domain.ready import leaves_queue
+from vataga.dispatch.domain.ready import left_before_start, leaves_queue
 from vataga.engine import inbox, problems, refs
 from vataga.engine.adapters import github
 from vataga.engine.decisions import Step, Wait
@@ -518,6 +518,18 @@ def test_which_tasks_leave_the_queue(listed, starts_from, begun, left):
     assert leaves_queue(listed, starts_from, begun) is left
 
 
+@pytest.mark.parametrize("starts_from, listed, left, asked", [
+    ("tracker queue", False, True, 1),
+    ("epics", False, True, 1),
+    ("tracker queue", True, False, 1),
+    ("our PRs", False, False, 0),
+], ids=["removed", "removed with its epic", "still listed", "not from the queue: no read"])
+def test_the_queue_is_read_before_a_start_only_for_a_task_of_the_queue(starts_from, listed, left, asked):
+    reads = []
+    assert left_before_start(starts_from, lambda: reads.append(1) or listed) is left
+    assert len(reads) == asked
+
+
 def core_with_a_ready_task(tmp_path):
     """A core that is never started, where a pass has made `alpha#1` ready. `core.listed` is the tracker's queue as it is now, `core.made`
     the tasks a step was made of."""
@@ -559,6 +571,17 @@ def test_a_task_still_in_the_queue_is_begun(tmp_path):
     core = core_with_a_ready_task(tmp_path)
     turn(core)
     assert core.made == ["alpha#1"] and core.calls.count("queue") == 1
+
+
+def test_a_task_that_came_back_to_the_queue_is_begun(tmp_path):
+    core = core_with_a_ready_task(tmp_path)
+    core.listed = []
+    turn(core)
+    assert core.made == []
+    core.listed = [1]
+    found(core.store, "alpha", [("alpha#1", "task", False)], core.now[0])      # a pass lists it again
+    turn(core)
+    assert core.made == ["alpha#1"]
 
 
 def test_a_begun_task_is_stepped_without_a_read_of_the_queue(tmp_path):
