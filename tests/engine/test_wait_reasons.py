@@ -8,7 +8,7 @@ import pytest
 
 from vataga import shipped
 from vataga.dispatch.adapters import notices
-from vataga.dispatch.domain.wait_notices import wait_notice_changes
+from vataga.dispatch.domain.wait_notices import standing_waits, unread_tokens, wait_notice_changes
 from vataga.engine import daemon, inbox, run, scheme, settings
 from vataga.engine.decisions import Wait
 from vataga.engine.journal import Journal
@@ -161,6 +161,17 @@ def test_the_notice_of_a_task_that_cannot_be_read_stays(tmp_path):
     stands(ctx)
     ask, = look(tmp_path, ctx)
     assert look(tmp_path, ctx, listed=False, unknown=True) == [ask]
+
+
+def test_the_waits_told_in_the_inbox_are_marked_by_their_entries_in_journal_order():
+    late, early = {"waiting": "two", "reason": "b", "inbox": True}, {"waiting": "one", "reason": "a", "inbox": True}
+    quiet = {"waiting": "queued", "reason": "c"}
+    tasks = [("a/b#13", "13", [(5, late), (4, quiet), (2, early)]), ("a/b#14", "14", [(0, quiet)])]
+    assert standing_waits(tasks) == {"wait:13": ([2, 5], "a/b#13 waits: one, two", "a; b")}
+
+
+def test_a_task_that_cannot_be_read_is_named_by_its_token():
+    assert unread_tokens(["13"]) == {"wait:13"}
 
 
 def test_an_ask_closed_otherwise_than_by_seen_is_opened_again():
