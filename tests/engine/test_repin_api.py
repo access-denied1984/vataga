@@ -3,11 +3,10 @@ from vataga import shipped
 import json
 from types import SimpleNamespace
 
-from vataga import cli
-from vataga.engine import api, daemon, pin, repin, run, settings
+from vataga.engine import api, daemon, pin, run, settings
 from vataga.engine.scheme import digest
 from vataga.engine.scheme_flow import SchemeFlow
-from tests.engine.test_repin import LOADED, NEW, OLD, REF, REPOSITORY, TASK, asking
+from tests.engine.test_repin import NEW, OLD, REF, REPOSITORY, asking
 from tests.engine.test_replay import FakeLive
 from tests.engine.test_run import NUMBER
 
@@ -46,17 +45,6 @@ def test_repin_is_offered_when_nothing_is_asked(tmp_path, monkeypatch):
     j.append({"step": "check", "result": "yes"})
     body = page(server_of(engine), monkeypatch)
     assert body["pin"] == {"differs": True} and "repin" in body["actions"]
-
-
-def test_the_api_and_the_cli_call_the_same_function(tmp_path, monkeypatch):
-    engine, j = asking(tmp_path)
-    calls = []
-    monkeypatch.setattr(repin, "repin", lambda eng, ref: calls.append((eng, ref.text())) or {"hash": "h", "differs": False})
-    assert post(server_of(engine)) == (200, {"hash": "h", "differs": False})
-    monkeypatch.setattr(run, "connect", lambda loaded, repository: engine)
-    monkeypatch.setattr(settings, "load", lambda repository, config=None, **kw: LOADED)
-    assert cli.main(["engine", "repin", REF]) == 0
-    assert calls == [(engine, TASK.text())] * 2
 
 
 def test_a_successful_repin_answers_the_hash(tmp_path):

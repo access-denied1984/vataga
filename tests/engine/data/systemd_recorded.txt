@@ -1,8 +1,9 @@
 # Recorded 2026-12-15 on the developer machine (systemd 257.13, Debian 13) by the first step of task #962 (L2a).
 # The laptop's own recording (systemd 259) is quoted in the task: `Running as unit: vataga-probe-plan.service`,
 # ActiveState=active SubState=running, after stop with --collect LoadState=not-found ActiveState=inactive. The lines below agree with it.
-# Not recorded (owner decision, #962): `llama-server --help` and `mem_info_gtt_*` are built from the vendors' published contracts,
-# in the two `[contract]` sections at the end of this file; there is no live check of these two boundaries.
+# Not recorded (owner decision, #962): `llama-server --help` is built from the vendor's published contract, in the `[contract]`
+# section at the end of this file; the tests' fake `mem_info_gtt_*` files follow the Linux kernel docs of amdgpu (sysfs: plain
+# decimal byte counts followed by a newline). There is no live check of these two boundaries.
 
 ## systemd-run --user --unit=vataga-probe-l2a --property=Type=exec --collect --setenv=PYTHONPATH=/x --setenv=PATH=/usr/bin:/bin -- sleep 5
 Running as unit: vataga-probe-l2a.service; invocation ID: 9774cbfa27174af686309bb720052e8c
@@ -33,9 +34,3 @@ MemAvailable:   25750951 kB
 --port PORT          port to listen on (default: 8080)
 -a, --alias STRING   set alias for model name (to be used by REST API)
 --api-key-file FNAME path to file containing API keys (default: none)
-
-## contract: amdgpu mem_info_gtt
-# Source: Linux kernel docs, drivers/gpu/drm/amdgpu (sysfs): /sys/class/drm/card*/device/mem_info_gtt_total and mem_info_gtt_used
-# are plain decimal byte counts followed by a newline.
-mem_info_gtt_total: 17179869184
-mem_info_gtt_used: 1073741824

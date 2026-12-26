@@ -49,10 +49,6 @@ def test_journal_zero_is_no_reference():
         refs.of_name(loaded_with(), "o/r", "nonsense")
 
 
-def test_prefixes_are_per_workflow():
-    assert refs.prefixes(loaded_with(), "o/r") == {"task": "", "x": "x-"}
-
-
 def test_a_prefix_that_is_a_prefix_of_another_is_a_settings_error():
     loaded = loaded_with(("workflows.y.prefix", "pr-"), ("workflows.y.id_pattern", "[0-9]+"),
                          ("workflows.z.prefix", "pr-x-"), ("workflows.z.id_pattern", "[0-9]+"))

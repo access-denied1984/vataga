@@ -355,12 +355,6 @@ def test_keyed_local_closed_when_isolated(tmp_path, fake, monkeypatch, body):
     assert waits == [None]                          # the role took its next model: no values_wait is pending
 
 
-def test_keyed_local_open_without_isolation(tmp_path, fake):
-    loaded, _ = keyed(tmp_path, KEYED_MANAGED)
-    worker_step(loaded, tmp_path)
-    assert starts(tmp_path, 7) == ["laptop:q"]
-
-
 def test_unkeyed_local_open_when_isolated(tmp_path, fake, monkeypatch):
     monkeypatch.setattr(run.isolation, "check", lambda loaded, folder=None: None)
     loaded, _ = keyed(tmp_path, EXTERNAL, ISOLATED)

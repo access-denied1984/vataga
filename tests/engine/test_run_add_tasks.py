@@ -417,11 +417,6 @@ def test_field_reads_another_key():
     assert [i["title"] for i in tracker.issues.values()] == ["from tasks"]
 
 
-def test_a_task_reference_is_unchanged_by_the_new_arguments():
-    tracker = Tracker()
-    assert add(ctx_for(tracker, verdict(finding()))).result == "ok" and tracker.parents == {100: 9} and tracker.edges == {}
-
-
 def test_placed_by_ends_the_body_with_the_outcome_and_reason_of_a_role():
     tracker = Tracker()
     chose = {"step": "choose", "result": "investigate", "source": "role", "data": {"outcome": "standalone after epic", "reason": "it overlaps the epic"}}

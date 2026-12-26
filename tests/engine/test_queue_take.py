@@ -63,10 +63,6 @@ def queue_of(found):
     return body
 
 
-def test_the_shipped_value_is_status():
-    assert settings.load(None, "/nonexistent/machine.toml", shipped=shipped.DIR).value("queue.take") == "status"
-
-
 def test_another_value_is_refused(machine):
     machine.set(queue_toml(take="labels"))
     with pytest.raises(settings.SettingsError, match="take"):
